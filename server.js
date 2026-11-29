@@ -106,6 +106,7 @@ import {
 	usagePage,
 	agendaPage,
 	agendaAdminPage,
+	agendaEntryPage,
 	bookmarksPage,
 	historyPage,
 	chatPage,
@@ -138,6 +139,7 @@ import {
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
 import {
+	agendaEntryBySlug,
 	agendaSubjects,
 	agendaUpcoming,
 	createAgendaEntry,
@@ -3610,6 +3612,8 @@ const AGENDA_ERRORS = {
 	notfound: "La entrada ya no existe.",
 	reason: "Explica brevemente el error (mínimo 4 caracteres).",
 	empty: "Pega al menos una línea CSV.",
+	slug: "La URL personalizada no es válida.",
+	"slug-taken": "Esa URL ya está en uso por otra entrada.",
 };
 
 const AGENDA_OK = {
@@ -3694,6 +3698,38 @@ app.get("/agenda", (req, res) => {
 	);
 });
 
+app.get("/agenda/e/:slug", (req, res) => {
+	const entry = agendaEntryBySlug(
+		req.params.slug,
+		req.user.username,
+		req.user.role,
+		req.user.group,
+	);
+	if (!entry || !agendaCanTouch(req, entry)) {
+		return sendHttpError(
+			req,
+			res,
+			404,
+			"Entrada no encontrada",
+			"Esa entrada no existe o no pertenece a tu grupo.",
+		);
+	}
+	const group = getGroup(entry.groupId);
+	const memberCount = group
+		? listUsers().filter((user) => user.group === group.id).length
+		: 0;
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		agendaEntryPage({
+			user: req.user,
+			entry,
+			group,
+			memberCount,
+			returnTo: `/agenda/e/${entry.slug}`,
+		}),
+	);
+});
+
 app.get("/api/agenda", (req, res) => {
 	const canPickGroup = agendaCanPickGroup(req.user);
 	const groupId = canPickGroup
@@ -3726,6 +3762,7 @@ app.post("/api/agenda", sameOrigin, (req, res) => {
 		dueDate: req.body.dueDate || req.body.date,
 		dueTime: req.body.dueTime || req.body.time,
 		link: req.body.link,
+		requestedSlug: req.body.slug,
 	});
 	if (result.error) return res.redirect(303, agendaBack(req, next, { error: result.error }));
 	audit(req, "agenda.create", result.entry.title, `${getGroup(groupId)?.name || groupId} · ${result.entry.dueDate}`);
@@ -3751,11 +3788,21 @@ app.post("/api/agenda/:id/update", sameOrigin, (req, res) => {
 			dueDate: req.body.dueDate || req.body.date,
 			dueTime: req.body.dueTime || req.body.time,
 			link: req.body.link,
+			slug: req.body.slug,
 		},
 	});
 	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
 	audit(req, "agenda.update", result.entry.title, `${result.entry.dueDate}`);
-	res.redirect(303, agendaBack(req, "/agenda", { ok: "updated" }));
+	let target = safeNext(req.body?.next || "/agenda");
+	if (raw.slug && result.entry.slug !== raw.slug) {
+		const oldPath = `/agenda/e/${raw.slug}`;
+		if (target.startsWith(oldPath)) {
+			target = `/agenda/e/${result.entry.slug}${target.slice(oldPath.length)}`;
+		}
+	}
+	const url = new URL(target, "http://local.invalid");
+	url.searchParams.set("ok", "updated");
+	res.redirect(303, `${url.pathname}${url.search}`);
 });
 
 app.post("/api/agenda/:id/delete", sameOrigin, (req, res) => {

@@ -43,7 +43,7 @@
 				const parts = String(entry.dueDate || "").split("-");
 				const item = document.createElement("a");
 				item.className = `agenda-preview-item type-${entry.type}`;
-				item.href = "/agenda";
+				item.href = entry.slug ? `/agenda/e/${encodeURIComponent(entry.slug)}` : "/agenda";
 				item.title = `${TYPES[entry.type] || "Tarea"}: ${entry.title}`;
 
 				const date = document.createElement("span");

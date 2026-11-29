@@ -148,6 +148,27 @@ function normalizeType(value) {
 	return "tarea";
 }
 
+export function slugify(value) {
+	return String(value || "")
+		.toLowerCase()
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.slice(0, 60);
+}
+
+function uniqueSlug(base, ignoreId = "") {
+	const clean = slugify(base) || "entrada";
+	let candidate = clean;
+	let suffix = 2;
+	while (db.entries.some((entry) => entry.id !== ignoreId && entry.slug === candidate)) {
+		candidate = `${clean}-${suffix}`.slice(0, 64);
+		suffix += 1;
+	}
+	return candidate;
+}
+
 function sortKey(entry) {
 	return `${entry.dueDate}T${entry.dueTime || "23:59"}`;
 }
@@ -177,6 +198,7 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 	return {
 		id: entry.id,
 		groupId: entry.groupId,
+		slug: entry.slug || "",
 		subject: entry.subject,
 		title: entry.title,
 		notes: entry.notes,
@@ -298,6 +320,7 @@ export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14) 
 		.slice(0, Math.max(1, Math.min(5, Number(limit) || 5)))
 		.map((entry) => ({
 			id: entry.id,
+			slug: entry.slug || "",
 			subject: entry.subject,
 			title: entry.title,
 			type: entry.type,
@@ -319,6 +342,7 @@ export function createAgendaEntry({
 	dueDate,
 	dueTime,
 	link,
+	requestedSlug = "",
 	bulk = false,
 }) {
 	const cleanGroupId = String(groupId || "");
@@ -330,6 +354,14 @@ export function createAgendaEntry({
 	if (!bulk && createdToday(viewer) >= MAX_PER_DAY) return { error: "rate" };
 	const data = validate({ subject, title, notes, type, dueDate, dueTime, link });
 	if (data.error) return { error: data.error };
+	let slug = "";
+	if (String(requestedSlug || "").trim()) {
+		slug = slugify(requestedSlug);
+		if (!slug) return { error: "slug" };
+		if (db.entries.some((entry) => entry.slug === slug)) return { error: "slug-taken" };
+	} else {
+		slug = uniqueSlug(`${data.subject}-${data.title}`);
+	}
 	const duplicate = duplicateOf({
 		groupId: cleanGroupId,
 		subject: data.subject,
@@ -341,6 +373,7 @@ export function createAgendaEntry({
 	const entry = {
 		id: crypto.randomBytes(8).toString("hex"),
 		groupId: cleanGroupId,
+		slug,
 		subject: data.subject,
 		title: data.title,
 		notes: data.notes,
@@ -365,6 +398,15 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
 	if (!canEdit(entry, viewer, role, viewerGroup)) return { error: "forbidden" };
+	let nextSlug = entry.slug || uniqueSlug(`${entry.subject}-${entry.title}`, entry.id);
+	if (data.slug !== undefined) {
+		const wanted = slugify(data.slug);
+		if (!wanted) return { error: "slug" };
+		if (db.entries.some((item) => item.id !== entry.id && item.slug === wanted)) {
+			return { error: "slug-taken" };
+		}
+		nextSlug = wanted;
+	}
 	const merged = {
 		subject: data.subject === undefined ? entry.subject : data.subject,
 		title: data.title === undefined ? entry.title : data.title,
@@ -386,6 +428,7 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 		entry.id,
 	);
 	if (duplicate) return { error: "duplicate" };
+	entry.slug = nextSlug;
 	entry.subject = clean.subject;
 	entry.title = clean.title;
 	entry.notes = clean.notes;
@@ -481,12 +524,20 @@ export function listAgendaAdmin({
 		.map((entry) => decorate(entry, "", role, viewerGroup));
 }
 
+export function agendaEntryBySlug(slug, viewer = "", role = "user", viewerGroup = "") {
+	const wanted = String(slug || "").toLowerCase();
+	const entry = db.entries.find((item) => String(item.slug || "").toLowerCase() === wanted);
+	if (!entry) return null;
+	return decorate(entry, viewer, role, viewerGroup);
+}
+
 export function getAgendaEntry(id) {
 	const entry = findEntry(id);
 	if (!entry) return null;
 	return {
 		id: entry.id,
 		groupId: entry.groupId,
+		slug: entry.slug || "",
 		createdBy: entry.createdBy,
 		status: entry.status,
 	};
@@ -580,4 +631,15 @@ export function flushAgenda() {
 	save();
 }
 
+function backfillSlugs() {
+	let changed = false;
+	for (const entry of db.entries) {
+		if (entry.slug) continue;
+		entry.slug = uniqueSlug(`${entry.subject}-${entry.title}`, entry.id);
+		changed = true;
+	}
+	if (changed) save();
+}
+
 load();
+backfillSlugs();

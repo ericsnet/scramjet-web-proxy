@@ -1386,6 +1386,11 @@ function agendaEditForm(entry, returnTo) {
       <label for="ag-${esc(entry.id)}-title">Título</label>
       <input id="ag-${esc(entry.id)}-title" name="title" value="${esc(entry.title)}" maxlength="120" required>
     </div>
+    <div style="grid-column:1/-1">
+      <label for="ag-${esc(entry.id)}-slug">URL personalizada</label>
+      <div class="slug-field"><span>/agenda/e/</span><input id="ag-${esc(entry.id)}-slug" name="slug" value="${esc(entry.slug)}" maxlength="60" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>
+      <p class="hint">Minúsculas, números y guiones. No cambia si editas el título.</p>
+    </div>
     <div>
       <label for="ag-${esc(entry.id)}-date">Fecha</label>
       <input id="ag-${esc(entry.id)}-date" name="dueDate" type="date" value="${esc(entry.dueDate)}" required>
@@ -1409,7 +1414,7 @@ function agendaEditForm(entry, returnTo) {
 </details>`;
 }
 
-function agendaItem(entry, { today, memberCount, returnTo }) {
+function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }) {
 	const total = Math.max(memberCount || 0, entry.done || 0, 1);
 	const percent = Math.min(100, Math.round(((entry.done || 0) / total) * 100));
 	const due = agendaDueLabel(entry, today);
@@ -1420,7 +1425,7 @@ function agendaItem(entry, { today, memberCount, returnTo }) {
     </form>`;
 	const deleteForm = entry.canDelete
 		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/delete" onsubmit="return confirm('¿Eliminar esta entrada de la agenda?')">
-      <input type="hidden" name="next" value="${esc(returnTo)}">
+      <input type="hidden" name="next" value="${esc(deleteTo)}">
       <button class="small danger" type="submit">Eliminar</button>
     </form>`
 		: "";
@@ -1455,7 +1460,7 @@ function agendaItem(entry, { today, memberCount, returnTo }) {
       <span class="agenda-subject">${esc(entry.subject)}</span>
       ${due ? `<span class="agenda-due">${esc(due)}</span>` : ""}
     </div>
-    <h3>${esc(entry.title)}</h3>
+    <h3>${entry.slug ? `<a class="agenda-title-link" href="/agenda/e/${encodeURIComponent(entry.slug)}">${esc(entry.title)}</a>` : esc(entry.title)}</h3>
     ${entry.notes ? `<p class="agenda-notes">${esc(entry.notes)}</p>` : ""}
     ${entry.link ? `<a class="agenda-link" href="${esc(entry.link)}" target="_blank" rel="noopener noreferrer">Abrir enlace</a>` : ""}
     <div class="agenda-progress" title="${esc(entry.done)} de ${esc(total)} han terminado">
@@ -1540,6 +1545,11 @@ export function agendaPage({
       <label for="agenda-new-title">Título</label>
       <input id="agenda-new-title" name="title" maxlength="120" placeholder="Ejercicios del tema 4" required>
     </div>
+    <div style="grid-column:1/-1">
+      <label for="agenda-new-slug">URL personalizada (opcional)</label>
+      <div class="slug-field"><span>/agenda/e/</span><input id="agenda-new-slug" name="slug" maxlength="60" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="se genera sola"></div>
+      <p class="hint">Si la dejas vacía, se crea a partir de la asignatura y el título.</p>
+    </div>
     <div>
       <label for="agenda-new-date">Fecha</label>
       <input id="agenda-new-date" name="dueDate" type="date" required>
@@ -1603,6 +1613,54 @@ ${sections || '<div class="card"><p class="empty">No hay entradas en la agenda c
 	return shell("Agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
+export function agendaEntryPage({
+	user,
+	entry,
+	group = null,
+	memberCount = 0,
+	returnTo = "",
+} = {}) {
+	const today = todayKey();
+	const back = group ? `/agenda?group=${encodeURIComponent(group.id)}` : "/agenda";
+	const body = `
+<div class="page-head">
+  <div>
+    <h1>Entrada de la agenda</h1>
+    <p class="muted">${group ? `<a href="${back}">${esc(group.name)}</a> · ` : ""}${esc(entry.subject)}</p>
+  </div>
+  <div class="actions"><a class="small" href="${back}">Volver a la agenda</a></div>
+</div>
+<div class="agenda-permalink">
+  <div>
+    <span class="agenda-permalink-label">Enlace permanente</span>
+    <code>/agenda/e/${esc(entry.slug)}</code>
+  </div>
+  <button class="small" type="button" data-copy-url>Copiar enlace</button>
+</div>
+<ul class="agenda-list">${agendaItem(entry, {
+		today,
+		memberCount,
+		returnTo: returnTo || `/agenda/e/${entry.slug}`,
+		deleteTo: back,
+	})}</ul>
+<script>
+(() => {
+	const button = document.querySelector("[data-copy-url]");
+	if (!button) return;
+	button.addEventListener("click", async () => {
+		try {
+			await navigator.clipboard.writeText(location.origin + location.pathname);
+			button.textContent = "Copiado";
+		} catch {
+			button.textContent = "No se pudo copiar";
+		}
+		setTimeout(() => { button.textContent = "Copiar enlace"; }, 1800);
+	});
+})();
+</script>`;
+	return shell("Entrada de la agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
 export function agendaAdminPage({
 	user,
 	groups = [],
@@ -1618,8 +1676,8 @@ export function agendaAdminPage({
 		.map(
 			(entry) => `<tr>
       <td class="mono">${esc(entry.dueDate)}${entry.dueTime ? ` · ${esc(entry.dueTime)}` : ""}</td>
-      <td>${esc(groupsById.get(entry.groupId) || "—")}</td>
-      <td><a href="/agenda?group=${encodeURIComponent(entry.groupId)}"><strong>${esc(entry.title)}</strong></a><br><span class="muted">${esc(entry.subject)}</span></td>
+      <td>${groupsById.has(entry.groupId) ? `<a href="/agenda?group=${encodeURIComponent(entry.groupId)}">${esc(groupsById.get(entry.groupId))}</a>` : "—"}</td>
+      <td><a href="/agenda/e/${encodeURIComponent(entry.slug)}"><strong>${esc(entry.title)}</strong></a><br><span class="muted">${esc(entry.subject)}</span></td>
       <td>${agendaTypeBadge(entry.type)}</td>
       <td>${agendaStatusBadge(entry.status)}</td>
       ${canPickGroup ? `<td>${entry.author ? `${esc(entry.author)}<br><span class="muted">${esc(roleLabel(entry.authorRole))}</span>` : "—"}</td>` : ""}

@@ -334,6 +334,7 @@ export function pageKey(value) {
 	if (/^\/admin\/security\/alerts\/[^/]+$/.test(pathname)) return "/admin/security/alerts/:id";
 	if (/^\/u\/[^/]+$/.test(pathname)) return "/u/:user";
 	if (/^\/invite\/[^/]+$/.test(pathname)) return "/invite/:token";
+	if (/^\/agenda\/e\/[^/]+$/.test(pathname)) return "/agenda/e/:slug";
 	return "/other";
 }
 
