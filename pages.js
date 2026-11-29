@@ -1386,11 +1386,6 @@ function agendaEditForm(entry, returnTo) {
       <label for="ag-${esc(entry.id)}-title">Título</label>
       <input id="ag-${esc(entry.id)}-title" name="title" value="${esc(entry.title)}" maxlength="120" required>
     </div>
-    <div style="grid-column:1/-1">
-      <label for="ag-${esc(entry.id)}-slug">URL personalizada</label>
-      <div class="slug-field"><span>/agenda/e/</span><input id="ag-${esc(entry.id)}-slug" name="slug" value="${esc(entry.slug)}" maxlength="60" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div>
-      <p class="hint">Minúsculas, números y guiones. No cambia si editas el título.</p>
-    </div>
     <div>
       <label for="ag-${esc(entry.id)}-date">Fecha</label>
       <input id="ag-${esc(entry.id)}-date" name="dueDate" type="date" value="${esc(entry.dueDate)}" required>
@@ -1545,11 +1540,6 @@ export function agendaPage({
       <label for="agenda-new-title">Título</label>
       <input id="agenda-new-title" name="title" maxlength="120" placeholder="Ejercicios del tema 4" required>
     </div>
-    <div style="grid-column:1/-1">
-      <label for="agenda-new-slug">URL personalizada (opcional)</label>
-      <div class="slug-field"><span>/agenda/e/</span><input id="agenda-new-slug" name="slug" maxlength="60" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="se genera sola"></div>
-      <p class="hint">Si la dejas vacía, se crea a partir de la asignatura y el título.</p>
-    </div>
     <div>
       <label for="agenda-new-date">Fecha</label>
       <input id="agenda-new-date" name="dueDate" type="date" required>
@@ -1630,34 +1620,13 @@ export function agendaEntryPage({
   </div>
   <div class="actions"><a class="small" href="${back}">Volver a la agenda</a></div>
 </div>
-<div class="agenda-permalink">
-  <div>
-    <span class="agenda-permalink-label">Enlace permanente</span>
-    <code>/agenda/e/${esc(entry.slug)}</code>
-  </div>
-  <button class="small" type="button" data-copy-url>Copiar enlace</button>
-</div>
 <ul class="agenda-list">${agendaItem(entry, {
 		today,
 		memberCount,
 		returnTo: returnTo || `/agenda/e/${entry.slug}`,
 		deleteTo: back,
 	})}</ul>
-<script>
-(() => {
-	const button = document.querySelector("[data-copy-url]");
-	if (!button) return;
-	button.addEventListener("click", async () => {
-		try {
-			await navigator.clipboard.writeText(location.origin + location.pathname);
-			button.textContent = "Copiado";
-		} catch {
-			button.textContent = "No se pudo copiar";
-		}
-		setTimeout(() => { button.textContent = "Copiar enlace"; }, 1800);
-	});
-})();
-</script>`;
+`;
 	return shell("Entrada de la agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
