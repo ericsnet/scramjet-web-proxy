@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import net from "node:net";
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -5709,14 +5709,77 @@ app.get("/admin/logs", requireAdmin, async (req, res) => {
 	res.type("html").send(adminLogsPage({ user: req.user, unit, lines, output, error }));
 });
 
-app.get("/admin/system", requireAdmin, async (req, res) => {
-	let disk = { total: 0, used: 0, free: 0 };
+function diskStats(target) {
 	try {
-		const stat = fs.statfsSync("/");
+		const stat = fs.statfsSync(target);
 		const total = stat.blocks * stat.bsize;
 		const free = stat.bfree * stat.bsize;
-		disk = { total, used: total - free, free };
+		return { total, used: total - free, free };
+	} catch {
+		return { total: 0, used: 0, free: 0 };
+	}
+}
+
+function mountInfo(target) {
+	try {
+		const wanted = path.resolve(target);
+		for (const line of fs.readFileSync("/proc/mounts", "utf8").split("\n")) {
+			const parts = line.split(" ");
+			if (parts.length < 3) continue;
+			const mountpoint = parts[1].replace(/\\040/g, " ");
+			if (path.resolve(mountpoint) !== wanted) continue;
+			return { source: parts[0], fstype: parts[2] };
+		}
 	} catch {}
+	return { source: "", fstype: "" };
+}
+
+function firstAddress() {
+	try {
+		const output = execFileSync("hostname", ["-I"], {
+			encoding: "utf8",
+			timeout: 1000,
+		}).trim();
+		const first = output.split(/\s+/).find((value) => value && !value.includes(":"));
+		if (first) return first;
+	} catch {}
+	try {
+		for (const list of Object.values(os.networkInterfaces())) {
+			for (const item of list || []) {
+				if ((item.family === "IPv4" || item.family === 4) && !item.internal) {
+					return item.address;
+				}
+			}
+		}
+	} catch {}
+	return "";
+}
+
+async function workerStatus() {
+	const url = process.env.WISP_WORKER_STATUS_URL || "http://192.168.1.250:3031/status";
+	try {
+		const response = await fetch(url, { signal: AbortSignal.timeout(1200) });
+		if (!response.ok) return null;
+		const data = await response.json();
+		return { ...data, address: new URL(url).hostname };
+	} catch {
+		return null;
+	}
+}
+
+app.get("/admin/system", requireAdmin, async (req, res) => {
+	const disk = diskStats("/");
+	const dataPath = (() => {
+		try {
+			return fs.realpathSync(path.join(__dirname, "data"));
+		} catch {
+			return path.join(__dirname, "data");
+		}
+	})();
+	const dataMount = path.dirname(dataPath);
+	const mount = mountInfo(dataMount);
+	const dataDisk = diskStats(dataMount);
+	const worker = await workerStatus();
 	let funnel = { ok: false, output: "" };
 	try {
 		const { stdout } = await execFileAsync(
@@ -5728,6 +5791,34 @@ app.get("/admin/system", requireAdmin, async (req, res) => {
 	} catch (err) {
 		funnel = { ok: false, output: String(err.stdout || err.message || "").trim() };
 	}
+	const appNode = {
+		hostname: os.hostname(),
+		address: firstAddress(),
+		platform: `${os.type()} ${os.release()}`,
+		arch: os.arch(),
+		uptime: process.uptime(),
+		load: os.loadavg(),
+		memTotal: os.totalmem(),
+		memFree: os.freemem(),
+		disk,
+		node: process.version,
+	};
+	const dataNode = {
+		hostname: worker?.hostname || mount.source.split(":")[0] || "Este equipo",
+		address: mount.source.split(":")[0] || "",
+		platform: worker?.platform || "",
+		arch: worker?.arch || "",
+		node: worker?.node || "",
+		source: mount.source || dataMount,
+		mountpoint: dataMount,
+		fstype: mount.fstype || "",
+		disk: dataDisk,
+		online: Boolean(mount.source),
+	};
+	const workerNode = worker
+		? { ...worker, online: true }
+		: { online: false, hostname: "PC", address: "" };
+	const nodes = { app: appNode, data: dataNode, worker: workerNode };
 	const stats = {
 		uptime: process.uptime(),
 		load: os.loadavg(),
@@ -5754,6 +5845,7 @@ app.get("/admin/system", requireAdmin, async (req, res) => {
 		systemPage({
 			user: req.user,
 			stats,
+			nodes,
 			services,
 			funnel,
 			counts,

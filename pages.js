@@ -4119,18 +4119,71 @@ export function systemPage({
 	counts = {},
 	url = "",
 	backups = [],
+	nodes = {},
 } = {}) {
 	const serviceRow = (name, state) =>
 		`<tr><td><strong>${esc(name)}</strong></td><td><span class="badge${state === "active" ? " current" : " blocked"}">${esc(state)}</span></td></tr>`;
 	const diskPercent = stats.disk.total
 		? Math.round((stats.disk.used / stats.disk.total) * 100)
 		: 0;
+	const appNode = nodes.app || {};
+	const dataNode = nodes.data || {};
+	const workerNode = nodes.worker || {};
+	const diskLabel = (disk) =>
+		disk?.total ? `${fmtBytes(disk.free)} libres de ${fmtBytes(disk.total)}` : "—";
+	const loadLabel = (load) =>
+		Array.isArray(load) && load.length
+			? load.map((value) => Number(value).toFixed(2)).join(" · ")
+			: "—";
+	const nodeBadge = (online, text) =>
+		`<span class="badge${online ? " current" : " blocked"}">${esc(text)}</span>`;
 
 	const body = `
 ${adminTabs("system")}
 <div class="card">
   <h1>Sistema</h1>
   <p class="muted">Estado del servidor y del proxy.</p>
+  <div class="system-nodes">
+    <section class="system-node">
+      <span class="badge">Aplicación y Wisp principal</span>
+      <h2>${esc(appNode.hostname || "—")}</h2>
+      <p class="node-host">${esc(appNode.address || "")}</p>
+      <dl>
+        <dt>Sistema</dt><dd>${esc(appNode.platform || "—")} · ${esc(appNode.arch || "")}</dd>
+        <dt>Node</dt><dd>${esc(appNode.node || "—")}</dd>
+        <dt>Uptime</dt><dd>${appNode.uptime ? esc(fmtDuration(appNode.uptime)) : "—"}</dd>
+        <dt>Carga</dt><dd>${esc(loadLabel(appNode.load))}</dd>
+        <dt>RAM</dt><dd>${appNode.memTotal ? `${esc(fmtBytes(appNode.memFree))} libres de ${esc(fmtBytes(appNode.memTotal))}` : "—"}</dd>
+        <dt>Disco del sistema</dt><dd>${esc(diskLabel(appNode.disk))}</dd>
+      </dl>
+    </section>
+    <section class="system-node">
+      <span class="badge">Datos y copias</span>
+      <h2>${esc(dataNode.hostname || "—")}</h2>
+      <p class="node-host">${esc(dataNode.source || "")}</p>
+      <dl>
+        <dt>Estado</dt><dd>${nodeBadge(dataNode.online, dataNode.online ? "montado" : "sin montar")}</dd>
+        <dt>Montaje en la Pi</dt><dd class="mono">${esc(dataNode.mountpoint || "—")}</dd>
+        <dt>Sistema de archivos</dt><dd>${esc(dataNode.fstype || "—")}</dd>
+        <dt>Espacio</dt><dd>${esc(diskLabel(dataNode.disk))}</dd>
+        <dt>Uso</dt><dd>${dataNode.disk?.total ? `${Math.round((dataNode.disk.used / dataNode.disk.total) * 100)} %` : "—"}</dd>
+      </dl>
+    </section>
+    <section class="system-node">
+      <span class="badge">Wisp secundario</span>
+      <h2>${esc(workerNode.hostname || "PC")}</h2>
+      <p class="node-host">${esc(workerNode.address || "")}</p>
+      <dl>
+        <dt>Estado</dt><dd>${nodeBadge(workerNode.online, workerNode.online ? "en espera" : "sin conexión")}</dd>
+        <dt>Sistema</dt><dd>${workerNode.online ? `${esc(workerNode.platform || "—")} · ${esc(workerNode.arch || "")}` : "—"}</dd>
+        <dt>Uptime</dt><dd>${workerNode.online ? esc(fmtDuration(workerNode.uptime || 0)) : "—"}</dd>
+        <dt>Carga</dt><dd>${workerNode.online ? esc(loadLabel(workerNode.load)) : "—"}</dd>
+        <dt>RAM</dt><dd>${workerNode.online ? `${esc(fmtBytes(workerNode.memFree || 0))} libres de ${esc(fmtBytes(workerNode.memTotal || 0))}` : "—"}</dd>
+        <dt>Conexiones</dt><dd>${workerNode.online ? `${esc(workerNode.connections || 0)} · ${esc(workerNode.streams || 0)} streams` : "—"}</dd>
+      </dl>
+    </section>
+  </div>
+  <p class="hint">La aplicación y el Wisp principal corren en la Pi. Los datos viven en el PC por NFS. El Wisp secundario del PC está encendido con peso 0 y solo entra cuando el balanceador lo activa.</p>
   <div class="stats">
     <div class="stat"><div class="k">Uptime</div><div class="v">${esc(fmtDuration(stats.uptime))}</div></div>
     <div class="stat"><div class="k">Memoria del proceso</div><div class="v">${esc(fmtBytes(stats.procRss))}</div></div>

@@ -1,4 +1,6 @@
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
 import {
 	server as wisp,
 	logging as wispLogging,
@@ -186,7 +188,40 @@ function deny(socket, status = "401 Unauthorized") {
 	socket.destroy();
 }
 
+const startedAt = new Date().toISOString();
+
+function statusPayload() {
+	let disk = { total: 0, used: 0, free: 0 };
+	try {
+		const stat = fs.statfsSync("/srv/webproxy-data");
+		const total = stat.blocks * stat.bsize;
+		const free = stat.bfree * stat.bsize;
+		disk = { total, used: total - free, free };
+	} catch {}
+	return {
+		hostname: os.hostname(),
+		platform: `${os.type()} ${os.release()}`,
+		arch: os.arch(),
+		node: process.version,
+		uptime: process.uptime(),
+		startedAt,
+		load: os.loadavg(),
+		memTotal: os.totalmem(),
+		memFree: os.freemem(),
+		disk,
+		dataPath: "/srv/webproxy-data",
+		port: PORT,
+		connections: [...connections.values()].reduce((sum, n) => sum + n, 0),
+		streams: [...streams.values()].reduce((sum, n) => sum + n, 0),
+	};
+}
+
 const server = http.createServer((req, res) => {
+	if (req.url === "/status") {
+		res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+		res.end(JSON.stringify(statusPayload()));
+		return;
+	}
 	if (req.url === "/healthz" || req.url === "/health") {
 		res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
 		res.end('{"ok":true}');

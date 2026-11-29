@@ -2223,3 +2223,49 @@ html.admin-motion-ready .app-content .wrap > * {
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
+
+.system-nodes {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
+	gap: 12px;
+	margin: 18px 0 14px;
+}
+
+.system-node {
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--surface);
+}
+
+.system-node h2 {
+	margin: 8px 0 2px;
+	font-size: 16px;
+	line-height: 1.2;
+}
+
+.system-node .node-host {
+	margin: 0;
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	word-break: break-all;
+}
+
+.system-node dl {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 5px 10px;
+	margin: 12px 0 0;
+	font-size: 12px;
+}
+
+.system-node dt {
+	color: var(--muted);
+}
+
+.system-node dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+	color: var(--text-soft);
+}
