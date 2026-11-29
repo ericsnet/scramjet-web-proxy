@@ -92,6 +92,8 @@ function hashToken(token) {
 
 let db = { users: {} };
 let userIndex = new Map();
+let usersMtime = 0;
+let lastUsersCheck = 0;
 
 function rebuildUserIndex() {
 	userIndex = new Map(
@@ -101,6 +103,19 @@ function rebuildUserIndex() {
 
 function canonicalUser(username) {
 	return userIndex.get(String(username || "").toLowerCase()) || null;
+}
+
+function refreshUsersFromDisk() {
+	const now = Date.now();
+	if (now - lastUsersCheck < 5000) return;
+	lastUsersCheck = now;
+	try {
+		const mtime = fs.statSync(USERS_FILE).mtimeMs;
+		if (mtime === usersMtime) return;
+		usersMtime = mtime;
+		seedIfNeeded();
+		rebuildUserIndex();
+	} catch {}
 }
 
 function save() {
@@ -228,6 +243,9 @@ function seedIfNeeded() {
 
 seedIfNeeded();
 rebuildUserIndex();
+try {
+	usersMtime = fs.statSync(USERS_FILE).mtimeMs;
+} catch {}
 
 function isEffectivelyBlocked(user) {
 	if (!user) return false;
@@ -255,6 +273,7 @@ export function setUserNotify(username, value) {
 }
 
 export function listUsers() {
+	refreshUsersFromDisk();
 	const now = Date.now();
 	return Object.entries(db.users)
 		.map(([username, u]) => {
@@ -294,6 +313,7 @@ export function listUsers() {
 }
 
 export function listUserChatMeta() {
+	refreshUsersFromDisk();
 	return Object.keys(db.users).map((username) => {
 		const user = db.users[username];
 		return {
@@ -306,6 +326,7 @@ export function listUserChatMeta() {
 }
 
 export function getUser(username) {
+	refreshUsersFromDisk();
 	if (!username) return null;
 	const name = canonicalUser(username);
 	if (!name) return null;

@@ -10,3 +10,9 @@ README.local.md
 *.pem
 *.key
 *.crt
+
+# Enlace al almacenamiento compartido del PC
+/data
+/backups
+/data.local-*
+/backups.local-*

@@ -56,3 +56,21 @@ con reconexión automática en lugar del 503 genérico de Apache.
 El proxy debe publicarse por HTTPS (reverse proxy con TLS, Tailscale Funnel,
 Cloudflare Tunnel, etc.). Los service workers solo funcionan en HTTPS o
 `localhost`.
+
+## Reparto Pi + PC
+
+Arquitectura usada en producción:
+
+- La Pi mantiene la URL pública, Apache, HAProxy, la aplicación y el Wisp principal.
+- El PC guarda todos los datos (`/srv/webproxy-data`) por NFS y ejecuta un Wisp secundario en el puerto 3031.
+- HAProxy manda `/wisp/` a la Pi y, si se supera el umbral, al PC. El Wisp del PC arranca con peso 0 y el autoscale lo activa.
+
+Pasos:
+
+1. En el PC: `nfs-kernel-server`, exportar `/srv/webproxy-data` solo a la IP de la Pi, Node 22 y `wisp-worker.service`.
+2. En la Pi: montar `/srv/webproxy-data` por NFS y apuntar `data` y `backups` allí. El servicio usa `WEBPROXY_REQUIRE_SHARED_DATA=1` para no escribir en la microSD si falta el montaje.
+3. Instalar `haproxy-webproxy.cfg` como `/etc/haproxy/haproxy.cfg`.
+4. Instalar `webproxy-autoscale` y su timer.
+5. Ajustar `AUTOSCALE_HIGH` y `AUTOSCALE_LOW` según el uso real.
+
+El Wisp del PC comparte el secreto de tokens desde `data/wisp-secret`. Los tokens viajan en una cookie HttpOnly con alcance `/wisp/`.

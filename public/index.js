@@ -414,6 +414,9 @@ async function init() {
 		(location.protocol === "https:" ? "wss://" : "ws://") +
 		location.host +
 		"/wisp/";
+	try {
+		await fetch("/api/wisp-token", { cache: "no-store" });
+	} catch {}
 	const transport = new LibcurlTransport.LibcurlClient({ wisp: wispUrl });
 
 	controller = new $scramjetController.Controller({

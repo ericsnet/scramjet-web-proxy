@@ -104,6 +104,8 @@ const LIMITS = {
 };
 
 let settings = { ...DEFAULTS, quickLinks: DEFAULTS.quickLinks.map((l) => ({ ...l })) };
+let settingsMtime = 0;
+let lastSettingsCheck = 0;
 
 function clone(value) {
 	return JSON.parse(JSON.stringify(value));
@@ -434,6 +436,20 @@ function normalize(input, silent = false) {
 }
 
 export function getSettings() {
+	const now = Date.now();
+	if (now - lastSettingsCheck > 5000) {
+		lastSettingsCheck = now;
+		try {
+			const mtime = fs.statSync(FILE).mtimeMs;
+			if (mtime !== settingsMtime) {
+				settingsMtime = mtime;
+				load();
+try {
+	settingsMtime = fs.statSync(FILE).mtimeMs;
+} catch {}
+			}
+		} catch {}
+	}
 	return clone(settings);
 }
 

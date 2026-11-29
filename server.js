@@ -1,3 +1,5 @@
+import "./data-guard.js";
+
 import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
@@ -139,6 +141,8 @@ import {
 	flushAudit,
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
+import { checkHostPolicy, checkUrlPolicy, groupRulesForUser, isUserScheduleOpen, matchSite } from "./host-policy.js";
+import { createWispToken } from "./wisp-token.js";
 import {
 	agendaEntryBySlug,
 	agendaSubjects,
@@ -1559,164 +1563,6 @@ function closeNonAdminConnections() {
 		wispConnections.delete(id);
 	}
 }
-function matchSite(host, list) {
-	const clean = String(host || "").toLowerCase().replace(/\.$/, "");
-	for (const item of list || []) {
-		const value = String(item || "").toLowerCase().replace(/\.$/, "");
-		if (!value) continue;
-		if (clean === value || clean.endsWith(`.${value}`)) return value;
-	}
-	return null;
-}
-
-function groupForUser(user) {
-	return user?.group ? getGroup(user.group) : null;
-}
-
-function groupRulesForUser(user) {
-	return user?.groupRules === false ? null : groupForUser(user);
-}
-
-function isUserScheduleOpen(user, timezone) {
-	const group = groupRulesForUser(user);
-	const groupSchedule = group?.rules?.schedule || null;
-	return (
-		isWithinSchedule(user, timezone) &&
-		isWithinSchedule({ schedule: groupSchedule }, timezone)
-	);
-}
-
-function checkHostPolicy(user, hostname) {
-	const settings = getSettings();
-	const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
-	if (!host) return { blocked: false };
-
-	if (settings.blockAds && isAdHost(host)) {
-		metric("ads_blocked_total");
-		return {
-			blocked: true,
-			reason: "adblock",
-			message: "Anuncio o rastreador bloqueado para acelerar la navegación.",
-		};
-	}
-
-	if (!user || isAdminRole(user.role)) return { blocked: false };
-	const group = groupRulesForUser(user);
-	const rules = group?.rules || {};
-
-	if (matchSite(host, user.unblockOverrides)) return { blocked: false };
-
-	if (net.isIP(host) && settings.accessMode !== "allowlist") {
-		return {
-			blocked: true,
-			reason: "direct-ip",
-			message: "No se permite navegar directamente por dirección IP.",
-		};
-	}
-
-	if (settings.accessMode === "allowlist") {
-		const allowed = settings.allowedSites || [];
-		if (!allowed.length || !matchSite(host, allowed)) {
-			return {
-				blocked: true,
-				reason: "allowlist",
-				message: settings.allowlistMessage || "Este sitio no está permitido.",
-			};
-		}
-	}
-
-	if (rules.accessMode === "allowlist") {
-		const allowed = rules.allowedSites || [];
-		if (!allowed.length || !matchSite(host, allowed)) {
-			return {
-				blocked: true,
-				reason: "group-allowlist",
-				message:
-					rules.allowlistMessage ||
-					"Este sitio no está permitido para tu grupo.",
-			};
-		}
-	}
-
-	const groupMatch = matchSite(host, rules.blockedSites);
-	if (groupMatch) {
-		return {
-			blocked: true,
-			reason: "group",
-			message:
-				(rules.siteMessages || {})[groupMatch] ||
-				settings.defaultBlockMessage ||
-				"Este sitio está bloqueado para tu grupo.",
-		};
-	}
-
-	const userMatch = matchSite(host, user.blockedSites);
-	if (userMatch) {
-		return {
-			blocked: true,
-			reason: "user",
-			message:
-				(user.siteMessages || {})[userMatch] ||
-				settings.defaultBlockMessage ||
-				"Este sitio está bloqueado.",
-		};
-	}
-
-	if (settings.accessMode === "allowlist") return { blocked: false };
-
-	const globalMatch = matchSite(host, settings.blockedSites);
-	if (globalMatch) {
-		return {
-			blocked: true,
-			reason: "blocked",
-			message:
-				(settings.siteMessages || {})[globalMatch] ||
-				settings.defaultBlockMessage ||
-				"Este sitio está bloqueado.",
-		};
-	}
-
-	const category = categoryBlocked(host, settings.categories || []);
-	if (category) {
-		return {
-			blocked: true,
-			reason: "category",
-			category,
-			message:
-				(settings.categoryMessages || {})[category] ||
-				settings.defaultBlockMessage ||
-				"Este sitio está bloqueado.",
-		};
-	}
-
-	return { blocked: false };
-}
-
-function checkUrlPolicy(user, value) {
-	const settings = getSettings();
-	if (!user || isAdminRole(user.role)) return { blocked: false };
-	if (settings.quarantineMode) {
-		return {
-			blocked: true,
-			reason: "quarantine",
-			message: settings.quarantineMessage || "El proxy está en cuarentena.",
-		};
-	}
-	if (!isUserScheduleOpen(user, settings.timezone)) {
-		return {
-			blocked: true,
-			reason: "schedule",
-			message: "El acceso está fuera del horario permitido para tu cuenta.",
-		};
-	}
-	let host;
-	try {
-		host = new URL(value).hostname;
-	} catch {
-		return { blocked: false };
-	}
-	return checkHostPolicy(user, host);
-}
 const LOGIN_ERRORS = {
 	1: "Usuario o contraseña incorrectos.",
 	password: "La contraseña no es correcta.",
@@ -2259,7 +2105,10 @@ app.post("/logout", sameOrigin, (req, res) => {
 		destroySession(session.token);
 		closeSessionConnections(session.id);
 	}
-	res.setHeader("Set-Cookie", clearSessionCookie(req));
+	res.setHeader("Set-Cookie", [
+		...clearSessionCookie(req),
+		`wisp_token=; Path=/wisp/; Max-Age=0; HttpOnly; SameSite=Lax${isSecureRequest(req) ? "; Secure" : ""}`,
+	]);
 	res.redirect(303, "/login");
 });
 
@@ -4542,6 +4391,34 @@ app.post("/api/account/usage", sameOrigin, (req, res) => {
 	setUserUsageOptOut(req.user.username, !enabled);
 	if (!enabled) clearUsage(req.user.username);
 	res.redirect(303, "/account?ok=usage");
+});
+
+app.get("/api/wisp-token", (req, res) => {
+	const settings = getSettings();
+	const user = getUser(req.user.username);
+	const staff = isStaffRole(req.user.role);
+	if (
+		(staff && !settings.proxyAllowStaffBrowsing) ||
+		(settings.maintenanceMode && !isAdminRole(req.user.role)) ||
+		(settings.quarantineMode && !isAdminRole(req.user.role)) ||
+		(!isAdminRole(req.user.role) && !isUserScheduleOpen(user, settings.timezone))
+	) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const limits = effectiveWispLimits(req.user.username);
+	const token = createWispToken({
+		username: req.user.username,
+		maxStreams: limits.maxStreams,
+		maxConnections: limits.maxConnections,
+		bandwidthKbps: limits.bandwidthKbps,
+		ttlSeconds: 4 * 60 * 60,
+	});
+	res.set("Cache-Control", "no-store");
+	res.setHeader(
+		"Set-Cookie",
+		`wisp_token=${token}; Path=/wisp/; HttpOnly; SameSite=Lax; Max-Age=14400${isSecureRequest(req) ? "; Secure" : ""}`,
+	);
+	res.json({ ok: true });
 });
 
 app.get("/api/push/config", (req, res) => {

@@ -1,0 +1,10 @@
+[Unit]
+Description=Ejecuta el autoscale del proxy cada 10 segundos
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

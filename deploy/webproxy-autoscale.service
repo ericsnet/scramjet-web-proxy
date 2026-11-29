@@ -1,0 +1,7 @@
+[Unit]
+Description=Activa el Wisp del PC cuando la Pi se satura
+After=haproxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/webproxy-autoscale

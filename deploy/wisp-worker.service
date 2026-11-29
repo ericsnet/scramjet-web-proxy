@@ -1,0 +1,23 @@
+[Unit]
+Description=Wisp proxy worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ericsf
+Group=ericsf
+WorkingDirectory=/home/ericsf/web-proxy
+Environment=NODE_ENV=production
+Environment=WISP_PORT=3031
+ExecStart=/usr/bin/node /home/ericsf/web-proxy/wisp-worker.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

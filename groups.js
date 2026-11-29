@@ -22,6 +22,8 @@ export const DEFAULT_GROUP_RULES = Object.freeze({
 });
 
 let db = { groups: [] };
+let groupsMtime = 0;
+let lastGroupsCheck = 0;
 
 function save() {
 	fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -147,13 +149,30 @@ function load() {
 	}
 }
 
+function refreshGroupsFromDisk() {
+	const now = Date.now();
+	if (now - lastGroupsCheck < 5000) return;
+	lastGroupsCheck = now;
+	try {
+		const mtime = fs.statSync(FILE).mtimeMs;
+		if (mtime === groupsMtime) return;
+		groupsMtime = mtime;
+		load();
+try {
+	groupsMtime = fs.statSync(FILE).mtimeMs;
+} catch {}
+	} catch {}
+}
+
 export function listGroups() {
+	refreshGroupsFromDisk();
 	return [...db.groups].sort((a, b) =>
 		String(a.name).localeCompare(String(b.name), "es"),
 	);
 }
 
 export function getGroup(id) {
+	refreshGroupsFromDisk();
 	return db.groups.find((group) => group.id === String(id || "")) || null;
 }
 
