@@ -4387,44 +4387,61 @@ ${adminTabs("settings", user.role)}
 	return shell("Plantillas · Administración", body, { user, topbar: topbar(user) });
 }
 
-export function maintenancePage({ settings, user = null } = {}) {
-	const body = `<div class="card login-card">
-  <div class="login-logo">${LOGO}</div>
-  <h1>En mantenimiento</h1>
-  <p class="muted">${esc(settings.maintenanceMessage)}</p>
-  ${
-		user
-			? `<form method="post" action="/logout"><button class="primary" type="submit">Cerrar sesión</button></form>`
-			: '<a class="small" href="/login">Volver al login</a>'
-	}
+function statusScreen({ code = 503, family = "Servidor", title = "", message = "", actions = "", hint = "", icon = "" } = {}) {
+	const body = `<div class="error-screen">
+  <div class="error-card" role="alert">
+    <div class="error-top">
+      <div class="error-orbit" aria-hidden="true">${icon || ERROR_ICONS[code] || ERROR_ICON}</div>
+      <span class="error-family">${esc(family)}</span>
+    </div>
+    <div class="error-code">${esc(code)}</div>
+    <h1>${esc(title)}</h1>
+    <p>${esc(message)}</p>
+    <div class="error-actions">${actions}</div>
+    ${hint ? `<p class="hint">${esc(hint)}</p>` : ""}
+  </div>
 </div>`;
+	return shell(title, body);
+}
+
+export function maintenancePage({ settings, user = null } = {}) {
+	const actions = `${user ? '<form method="post" action="/logout" class="inline-form"><button class="small" type="submit">Cerrar sesión</button></form>' : '<a class="small primary-small" href="/login">Volver al login</a>'}
+  <button class="small" type="button" onclick="location.reload()">Reintentar</button>`;
+	const body = statusScreen({
+		code: 503,
+		family: "Servidor",
+		title: "En mantenimiento",
+		message: settings.maintenanceMessage,
+		actions,
+		hint: "El acceso se restablecerá automáticamente cuando termine el mantenimiento.",
+	});
 	return shell("En mantenimiento · Proxy Web", body);
 }
 
 export function quarantinePage({ settings, user = null } = {}) {
-	const body = `<div class="card login-card">
-  <div class="login-logo">${LOGO}</div>
-  <h1>Cuarentena activa</h1>
-  <p class="muted">${esc(settings.quarantineMessage)}</p>
-  ${
-		user
-			? `<form method="post" action="/logout"><button class="primary" type="submit">Cerrar sesión</button></form>`
-			: '<a class="small" href="/login">Volver al login</a>'
-	}
-</div>`;
+	const actions = `${user ? '<form method="post" action="/logout" class="inline-form"><button class="small" type="submit">Cerrar sesión</button></form>' : '<a class="small primary-small" href="/login">Volver al login</a>'}
+  <button class="small" type="button" onclick="location.reload()">Reintentar</button>`;
+	const body = statusScreen({
+		code: 503,
+		family: "Seguridad",
+		title: "Cuarentena activa",
+		message: settings.quarantineMessage,
+		actions,
+		hint: "Solo los administradores pueden entrar mientras la cuarentena esté activa.",
+		icon: ERROR_ICONS[403],
+	});
 	return shell("Cuarentena · Proxy Web", body);
 }
 
 export function blockedPage({ title = "Cuenta bloqueada", message = "", user = null } = {}) {
-	const body = `<div class="card login-card">
-  <div class="login-logo">${LOGO}</div>
-  <h1>${esc(title)}</h1>
-  <p class="muted">${esc(message || "Esta cuenta está bloqueada. Contacta con el administrador.")}</p>
-  ${
-		user
-			? `<form method="post" action="/logout"><button class="primary" type="submit">Cerrar sesión</button></form>`
-			: '<a class="small" href="/login">Volver al login</a>'
-	}
-</div>`;
+	const actions = `${user ? '<form method="post" action="/logout" class="inline-form"><button class="small" type="submit">Cerrar sesión</button></form>' : '<a class="small primary-small" href="/login">Volver al login</a>'}`;
+	const body = statusScreen({
+		code: 403,
+		family: "Permisos",
+		title,
+		message: message || "Esta cuenta está bloqueada. Contacta con el administrador.",
+		actions,
+		hint: "Si crees que es un error, habla con el administrador del centro.",
+	});
 	return shell(`${esc(title)} · Proxy Web`, body);
 }
