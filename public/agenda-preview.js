@@ -4,7 +4,21 @@
 	if (!wrap || !box) return;
 
 	const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-	const STATUS = { clase: "De la clase", confirmada: "Confirmada", oficial: "Oficial" };
+	const STATUS = { confirmada: "Confirmada", oficial: "Oficial" };
+	const TYPES = { tarea: "Tarea", examen: "Examen", trabajo: "Trabajo", aviso: "Aviso" };
+
+	function whenLabel(dateKey) {
+		const [year, month, day] = String(dateKey || "").split("-").map(Number);
+		if (!year || !month || !day) return "";
+		const now = new Date();
+		const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+		const due = new Date(year, month - 1, day);
+		const diff = Math.round((due - today) / 86_400_000);
+		if (diff === 0) return "Hoy";
+		if (diff === 1) return "Mañana";
+		if (diff > 1 && diff <= 7) return `En ${diff} días`;
+		return "";
+	}
 
 	fetch("/api/agenda?preview=1", { cache: "no-store" })
 		.then((response) => (response.ok ? response.json() : null))
@@ -15,26 +29,42 @@
 			for (const entry of entries) {
 				const parts = String(entry.dueDate || "").split("-");
 				const item = document.createElement("a");
-				item.className = "agenda-preview-item";
+				item.className = `agenda-preview-item type-${entry.type}`;
 				item.href = "/agenda";
+				item.title = `${TYPES[entry.type] || "Tarea"}: ${entry.title}`;
 
 				const date = document.createElement("span");
 				date.className = "agenda-preview-date";
-				date.textContent = `${Number(parts[2]) || "?"} ${MONTHS[Number(parts[1]) - 1] || ""}`;
+				const day = document.createElement("strong");
+				day.textContent = String(Number(parts[2]) || "?");
+				const month = document.createElement("span");
+				month.textContent = MONTHS[Number(parts[1]) - 1] || "";
+				date.append(day, month);
 
 				const body = document.createElement("span");
 				body.className = "agenda-preview-body";
-				const subject = document.createElement("small");
-				subject.textContent = entry.subject || "";
+				const meta = document.createElement("small");
+				meta.textContent = [
+					TYPES[entry.type] || "Tarea",
+					entry.subject,
+					STATUS[entry.status],
+				]
+					.filter(Boolean)
+					.join(" · ");
 				const title = document.createElement("strong");
 				title.textContent = entry.title || "";
-				body.append(subject, title);
+				body.append(meta, title);
 
-				const badge = document.createElement("span");
-				badge.className = `badge agenda-status status-${entry.status}`;
-				badge.textContent = STATUS[entry.status] || "";
+				const when = document.createElement("span");
+				when.className = "agenda-preview-when";
+				when.textContent = whenLabel(entry.dueDate);
 
-				item.append(date, body, badge);
+				const go = document.createElement("span");
+				go.className = "agenda-preview-go";
+				go.setAttribute("aria-hidden", "true");
+				go.textContent = "›";
+
+				item.append(date, body, when, go);
 				box.append(item);
 			}
 			wrap.hidden = false;
