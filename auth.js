@@ -1037,6 +1037,7 @@ export function getSession(req) {
 		expires: session.expires,
 		mustChangePassword: !!user.mustChangePassword,
 		lang: user.lang || "",
+		group: user.group || "",
 		usageOptOut: !!user.usageOptOut,
 	};
 }

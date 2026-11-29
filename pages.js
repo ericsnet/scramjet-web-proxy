@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { countOpenAlerts } from "./security.js";
 import { adblockStats } from "./adblock.js";
 import { getSettings } from "./settings.js";
+import { AGENDA_STATUS, AGENDA_TYPES, addDays, todayKey } from "./agenda.js";
 import {
 	canAssignRole,
 	canCreateInvites,
@@ -310,6 +311,7 @@ function appSidebar(user) {
 	const principal = [
 		navLink("/", "Inicio", NAV_ICON.home),
 		navLink("/chat", "Chat", NAV_ICON.chat),
+		navLink("/agenda", "Agenda", NAV_ICON.calendar),
 		navLink("/bookmarks", "Favoritos", NAV_ICON.star),
 		navLink("/history", "Historial", NAV_ICON.clock),
 		navLink("/vault", "Bóveda", NAV_ICON.lock),
@@ -331,6 +333,7 @@ function appSidebar(user) {
 	}
 	if (isStaff) {
 		admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
+		admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.calendar));
 		admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
 		admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.inbox));
 	}
@@ -475,6 +478,7 @@ const ADMIN_TABS = [
 	["traffic", "/admin/traffic", "Tráfico"],
 	["monitor", "/admin/monitor", "Vigilancia"],
 	["activity", "/admin/activity", "Actividad"],
+	["agenda", "/admin/agenda", "Agenda"],
 	["audit", "/admin/audit", "Auditoría"],
 	["requests", "/admin/requests", "Solicitudes"],
 	["reports", "/admin/reports", "Informes"],
@@ -1324,6 +1328,375 @@ function fmtChatDate(at, timezone = "Europe/Madrid") {
 	} catch {
 		return String(at || "");
 	}
+}
+
+const AGENDA_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+function agendaDayDiff(a, b) {
+	const [ay, am, ad] = String(a || "").split("-").map(Number);
+	const [by, bm, bd] = String(b || "").split("-").map(Number);
+	return Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / 86_400_000);
+}
+
+function agendaDueLabel(entry, today) {
+	const diff = agendaDayDiff(entry.dueDate, today);
+	if (diff === 0) return entry.dueTime ? `Hoy · ${entry.dueTime}` : "Hoy";
+	if (diff === 1) return entry.dueTime ? `Mañana · ${entry.dueTime}` : "Mañana";
+	if (diff < 0) {
+		const days = Math.abs(diff);
+		return `Vencida hace ${days} día${days === 1 ? "" : "s"}`;
+	}
+	if (diff <= 7) return `En ${diff} días`;
+	return "";
+}
+
+function agendaTypeBadge(type) {
+	const label = AGENDA_TYPES[type] || "Tarea";
+	return `<span class="badge agenda-type type-${esc(type)}">${esc(label)}</span>`;
+}
+
+function agendaStatusBadge(status) {
+	const label = AGENDA_STATUS[status] || "De la clase";
+	return `<span class="badge agenda-status status-${esc(status)}">${esc(label)}</span>`;
+}
+
+function agendaDateBlock(entry) {
+	const parts = String(entry.dueDate || "").split("-");
+	const day = Number(parts[2]) || 1;
+	const month = AGENDA_MONTHS[Math.max(0, Math.min(11, Number(parts[1]) - 1))] || "";
+	return `<div class="agenda-date" aria-hidden="true"><strong>${esc(day)}</strong><span>${esc(month)}</span></div>`;
+}
+
+function agendaEditForm(entry, returnTo) {
+	return `<details class="agenda-edit">
+  <summary>Editar</summary>
+  <form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/update" class="grid">
+    <input type="hidden" name="next" value="${esc(returnTo)}">
+    <div>
+      <label for="ag-${esc(entry.id)}-subject">Asignatura</label>
+      <input id="ag-${esc(entry.id)}-subject" name="subject" value="${esc(entry.subject)}" maxlength="40" list="agenda-subjects" required>
+    </div>
+    <div>
+      <label for="ag-${esc(entry.id)}-type">Tipo</label>
+      <select id="ag-${esc(entry.id)}-type" name="type">
+        ${Object.entries(AGENDA_TYPES).map(([key, label]) => `<option value="${esc(key)}"${entry.type === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
+      </select>
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="ag-${esc(entry.id)}-title">Título</label>
+      <input id="ag-${esc(entry.id)}-title" name="title" value="${esc(entry.title)}" maxlength="120" required>
+    </div>
+    <div>
+      <label for="ag-${esc(entry.id)}-date">Fecha</label>
+      <input id="ag-${esc(entry.id)}-date" name="dueDate" type="date" value="${esc(entry.dueDate)}" required>
+    </div>
+    <div>
+      <label for="ag-${esc(entry.id)}-time">Hora (opcional)</label>
+      <input id="ag-${esc(entry.id)}-time" name="dueTime" type="time" value="${esc(entry.dueTime)}">
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="ag-${esc(entry.id)}-link">Enlace (opcional)</label>
+      <input id="ag-${esc(entry.id)}-link" name="link" value="${esc(entry.link)}" placeholder="https://…" maxlength="2048">
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="ag-${esc(entry.id)}-notes">Notas (opcional)</label>
+      <textarea id="ag-${esc(entry.id)}-notes" name="notes" maxlength="1000" style="min-height:70px">${esc(entry.notes)}</textarea>
+    </div>
+    <div class="actions" style="grid-column:1/-1">
+      <button class="small primary-small" type="submit">Guardar cambios</button>
+    </div>
+  </form>
+</details>`;
+}
+
+function agendaItem(entry, { today, memberCount, returnTo }) {
+	const total = Math.max(memberCount || 0, entry.done || 0, 1);
+	const percent = Math.min(100, Math.round(((entry.done || 0) / total) * 100));
+	const due = agendaDueLabel(entry, today);
+	const doneForm = `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/done" class="agenda-done">
+      <input type="hidden" name="next" value="${esc(returnTo)}">
+      <input type="hidden" name="done" value="${entry.mine ? "0" : "1"}">
+      <button class="small${entry.mine ? " primary-small" : ""}" type="submit">${entry.mine ? "Hecho" : "Marcar hecho"}</button>
+    </form>`;
+	const deleteForm = entry.canDelete
+		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/delete" onsubmit="return confirm('¿Eliminar esta entrada de la agenda?')">
+      <input type="hidden" name="next" value="${esc(returnTo)}">
+      <button class="small danger" type="submit">Eliminar</button>
+    </form>`
+		: "";
+	const verifyForm = entry.canVerify
+		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/verify">
+      <input type="hidden" name="next" value="${esc(returnTo)}">
+      <button class="small" type="submit">Marcar fiable</button>
+    </form>`
+		: "";
+	const report = entry.author
+		? (entry.reportList || []).length
+			? `<details class="agenda-reports"><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((item) => `<li><strong>${esc(item.username)}</strong>: ${esc(item.reason)}</li>`).join("")}</ul></details>`
+			: ""
+		: `<details class="agenda-report">
+      <summary>Avisar de un error</summary>
+      <form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/report">
+        <input type="hidden" name="next" value="${esc(returnTo)}">
+        <label for="rep-${esc(entry.id)}">¿Qué está mal?</label>
+        <input id="rep-${esc(entry.id)}" name="reason" maxlength="200" placeholder="La fecha no es correcta…" required>
+        <button class="small" type="submit">Enviar aviso</button>
+      </form>
+    </details>`;
+	const author = entry.author
+		? `<span class="agenda-author">Creada por ${esc(entry.author)} · ${esc(roleLabel(entry.authorRole))}</span>`
+		: "";
+	return `<li class="agenda-item${entry.mine ? " is-done" : ""}">
+  ${agendaDateBlock(entry)}
+  <div class="agenda-body">
+    <div class="agenda-meta">
+      ${agendaTypeBadge(entry.type)}
+      ${agendaStatusBadge(entry.status)}
+      <span class="agenda-subject">${esc(entry.subject)}</span>
+      ${due ? `<span class="agenda-due">${esc(due)}</span>` : ""}
+    </div>
+    <h3>${esc(entry.title)}</h3>
+    ${entry.notes ? `<p class="agenda-notes">${esc(entry.notes)}</p>` : ""}
+    ${entry.link ? `<a class="agenda-link" href="${esc(entry.link)}" target="_blank" rel="noopener noreferrer">Abrir enlace</a>` : ""}
+    <div class="agenda-progress" title="${esc(entry.done)} de ${esc(total)} han terminado">
+      <span class="agenda-progress-bar"><i style="width:${percent}%"></i></span>
+      <small>${esc(entry.done)} de ${esc(total)} han terminado</small>
+    </div>
+    <div class="agenda-actions">
+      ${doneForm}
+      ${entry.canEdit ? agendaEditForm(entry, returnTo) : ""}
+      ${verifyForm}
+      ${deleteForm}
+      ${report}
+    </div>
+    ${author}
+  </div>
+</li>`;
+}
+
+export function agendaPage({
+	user,
+	group = null,
+	groups = [],
+	entries = [],
+	subjects = [],
+	filters = {},
+	memberCount = 0,
+	notice = "",
+	error = "",
+} = {}) {
+	const today = todayKey();
+	const show = ["all", "upcoming", "past"].includes(filters.show) ? filters.show : "all";
+	const params = new URLSearchParams();
+	if (group && isStaffRole(user.role) && group.id) params.set("group", group.id);
+	if (show !== "all") params.set("show", show);
+	if (filters.subject) params.set("subject", filters.subject);
+	if (filters.type) params.set("type", filters.type);
+	const query = params.toString();
+	const returnTo = `/agenda${query ? `?${query}` : ""}`;
+	const buckets = [
+		["Hoy", entries.filter((entry) => entry.dueDate === today)],
+		["Esta semana", entries.filter((entry) => entry.dueDate > today && entry.dueDate <= addDays(today, 7))],
+		["Más adelante", entries.filter((entry) => entry.dueDate > addDays(today, 7))],
+		["Pasado", entries.filter((entry) => entry.dueDate < today)],
+	];
+	const sections = buckets
+		.filter(([, list]) => list.length)
+		.map(
+			([label, list]) => `<section class="agenda-section">
+  <h2>${esc(label)}</h2>
+  <ul class="agenda-list">${list.map((entry) => agendaItem(entry, { today, memberCount, returnTo })).join("")}</ul>
+</section>`,
+		)
+		.join("");
+	const staff = isStaffRole(user.role);
+	const canPick = isAdminRole(user.role);
+	const groupSelector =
+		canPick && groups.length
+			? `<div class="field-inline">
+      <label for="agenda-group">Grupo</label>
+      <select id="agenda-group" name="group" aria-label="Grupo">
+        ${groups.map((item) => `<option value="${esc(item.id)}"${group?.id === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}
+      </select>
+    </div>`
+			: "";
+	const newForm = group
+		? `<details class="agenda-new"${entries.length ? "" : " open"}>
+  <summary>Añadir tarea o examen</summary>
+  <form method="post" action="/api/agenda" class="grid">
+    <input type="hidden" name="next" value="${esc(returnTo)}">
+    ${canPick ? `<div><label for="agenda-new-group">Grupo</label><select id="agenda-new-group" name="group" required>${groups.map((item) => `<option value="${esc(item.id)}"${group.id === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}</select></div>` : ""}
+    <div>
+      <label for="agenda-new-subject">Asignatura</label>
+      <input id="agenda-new-subject" name="subject" maxlength="40" list="agenda-subjects" placeholder="Matemáticas" required>
+    </div>
+    <div>
+      <label for="agenda-new-type">Tipo</label>
+      <select id="agenda-new-type" name="type">
+        ${Object.entries(AGENDA_TYPES).map(([key, label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join("")}
+      </select>
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="agenda-new-title">Título</label>
+      <input id="agenda-new-title" name="title" maxlength="120" placeholder="Ejercicios del tema 4" required>
+    </div>
+    <div>
+      <label for="agenda-new-date">Fecha</label>
+      <input id="agenda-new-date" name="dueDate" type="date" required>
+    </div>
+    <div>
+      <label for="agenda-new-time">Hora (opcional)</label>
+      <input id="agenda-new-time" name="dueTime" type="time">
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="agenda-new-link">Enlace (opcional)</label>
+      <input id="agenda-new-link" name="link" placeholder="https://…" maxlength="2048">
+    </div>
+    <div style="grid-column:1/-1">
+      <label for="agenda-new-notes">Notas (opcional)</label>
+      <textarea id="agenda-new-notes" name="notes" maxlength="1000" style="min-height:70px"></textarea>
+    </div>
+    <div class="actions" style="grid-column:1/-1">
+      <button class="primary" type="submit">Añadir a la agenda</button>
+    </div>
+  </form>
+  <p class="hint">Cualquiera puede añadir. Las entradas del staff se marcan como confirmadas u oficiales.</p>
+</details>`
+		: "";
+	const body = `
+<div class="page-head">
+  <div>
+    <h1>Agenda de clase</h1>
+    <p class="muted">${group ? `Tareas y exámenes de <strong>${esc(group.name)}</strong>.` : "Tareas y exámenes de tu grupo."} ${group ? `${esc(memberCount)} personas en el grupo.` : ""}</p>
+  </div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+${
+	group
+		? `<div class="card">
+  <form method="get" action="/agenda" class="filter" style="flex-wrap:wrap">
+    ${groupSelector}
+    <label class="muted" for="agenda-show" style="font-size:12px">Ver</label>
+    <select id="agenda-show" name="show" aria-label="Periodo">
+      <option value="all"${show === "all" ? " selected" : ""}>Todo</option>
+      <option value="upcoming"${show === "upcoming" ? " selected" : ""}>Solo próximas</option>
+      <option value="past"${show === "past" ? " selected" : ""}>Solo pasadas</option>
+    </select>
+    <select name="subject" aria-label="Asignatura">
+      <option value="">Todas las asignaturas</option>
+      ${subjects.map((subject) => `<option value="${esc(subject)}"${filters.subject === subject ? " selected" : ""}>${esc(subject)}</option>`).join("")}
+    </select>
+    <select name="type" aria-label="Tipo">
+      <option value="">Todos los tipos</option>
+      ${Object.entries(AGENDA_TYPES).map(([key, label]) => `<option value="${esc(key)}"${filters.type === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
+    </select>
+    <button class="small" type="submit">Filtrar</button>
+    ${query ? '<a href="/agenda">Quitar filtros</a>' : ""}
+  </form>
+</div>
+<datalist id="agenda-subjects">${subjects.map((subject) => `<option value="${esc(subject)}"></option>`).join("")}</datalist>
+${newForm}
+${sections || '<div class="card"><p class="empty">No hay entradas en la agenda con estos filtros.</p></div>'}`
+		: `<div class="card"><p class="empty">${staff ? "Crea un grupo y asígnale alumnos para empezar a usar la agenda." : "Todavía no tienes un grupo asignado. Pide a tu administrador que te añada a uno."}</p></div>`
+}`;
+	return shell("Agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function agendaAdminPage({
+	user,
+	groups = [],
+	canPickGroup = true,
+	entries = [],
+	filters = {},
+	notice = "",
+	error = "",
+	importResult = null,
+} = {}) {
+	const groupsById = new Map(groups.map((group) => [group.id, group.name]));
+	const rows = entries
+		.map(
+			(entry) => `<tr>
+      <td class="mono">${esc(entry.dueDate)}${entry.dueTime ? ` · ${esc(entry.dueTime)}` : ""}</td>
+      <td>${esc(groupsById.get(entry.groupId) || "—")}</td>
+      <td><a href="/agenda?group=${encodeURIComponent(entry.groupId)}"><strong>${esc(entry.title)}</strong></a><br><span class="muted">${esc(entry.subject)}</span></td>
+      <td>${agendaTypeBadge(entry.type)}</td>
+      <td>${agendaStatusBadge(entry.status)}</td>
+      <td>${entry.author ? `${esc(entry.author)}<br><span class="muted">${esc(roleLabel(entry.authorRole))}</span>` : "—"}</td>
+      <td class="num">${esc(entry.done)}</td>
+      <td>${entry.reports ? `<details><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((report) => `<li><strong>${esc(report.username)}</strong>: ${esc(report.reason)}</li>`).join("")}</ul></details>` : "—"}</td>
+      <td class="actions">
+        ${
+					entry.canVerify
+						? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/verify"><input type="hidden" name="next" value="/admin/agenda"><button class="small" type="submit">Fiable</button></form>`
+						: ""
+				}
+        <form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/delete" onsubmit="return confirm('¿Eliminar esta entrada?')"><input type="hidden" name="next" value="/admin/agenda"><button class="small danger" type="submit">Borrar</button></form>
+      </td>
+    </tr>`,
+		)
+		.join("");
+	const importBox = importResult
+		? `<div class="msg ${importResult.errors?.length ? "warn" : "ok"}">
+  <p>Importadas ${esc(importResult.created)} · saltadas ${esc(importResult.skipped)} · errores ${esc(importResult.errors?.length || 0)}.</p>
+  ${importResult.errors?.length ? `<ul>${importResult.errors.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
+</div>`
+		: "";
+	const body = `
+${adminTabs("agenda", user.role)}
+<div class="page-head">
+  <div>
+    <h1>Agenda del centro</h1>
+    <p class="muted">Modera, verifica y limpia las entradas. Para editar el contenido, abre la agenda del grupo.</p>
+  </div>
+  <div class="actions"><a class="small" href="/agenda">Ver agenda</a></div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+${importBox}
+<div class="card">
+  <form method="get" action="/admin/agenda" class="filter" style="flex-wrap:wrap">
+    ${
+			canPickGroup
+				? `<select name="group" aria-label="Grupo">
+      <option value="">Todos los grupos</option>
+      ${groups.map((group) => `<option value="${esc(group.id)}"${filters.groupId === group.id ? " selected" : ""}>${esc(group.name)}</option>`).join("")}
+    </select>`
+				: `<span class="badge">${esc(groups[0]?.name || "Sin grupo")}</span>`
+		}
+    <select name="status" aria-label="Estado">
+      <option value="">Todos los estados</option>
+      ${Object.entries(AGENDA_STATUS).map(([key, label]) => `<option value="${esc(key)}"${filters.status === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
+    </select>
+    <input name="q" value="${esc(filters.query)}" placeholder="Buscar título, asignatura…" aria-label="Buscar">
+    <button class="small" type="submit">Filtrar</button>
+    <a href="/admin/agenda">Quitar filtros</a>
+  </form>
+</div>
+<div class="card">
+  <h2>Entradas (${esc(entries.length)})</h2>
+  <div class="table-wrap">
+    <table class="table agenda-admin-table">
+      <thead><tr><th>Fecha</th><th>Grupo</th><th>Título</th><th>Tipo</th><th>Estado</th><th>Autor</th><th class="num">Hecho</th><th>Avisos</th><th></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="9" class="empty">No hay entradas.</td></tr>'}</tbody>
+    </table>
+  </div>
+</div>
+${canPickGroup ? `<div class="card">
+  <details class="agenda-new">
+    <summary>Importar CSV</summary>
+    <p class="hint">Una línea por entrada: <code>grupo;asignatura;título;tipo;fecha;hora;notas;enlace</code>. La cabecera es opcional. Tipo: tarea, examen, trabajo o aviso. Fecha: 2026-12-03 o 03/12/2026.</p>
+    <form method="post" action="/api/admin/agenda/import">
+      <label for="agenda-csv">CSV</label>
+      <textarea id="agenda-csv" name="csv" rows="8" placeholder="2nA;Matemáticas;Ejercicios tema 4;tarea;2026-12-03;;Página 45;https://…" required></textarea>
+      <div class="actions"><button class="primary" type="submit">Importar</button></div>
+    </form>
+    <div class="actions" style="margin-top:10px">
+      <a class="small" href="/admin/agenda.csv">Exportar CSV</a>
+    </div>
+  </details>
+</div>` : `<div class="card"><a class="small" href="/admin/agenda.csv">Exportar CSV de mi grupo</a></div>`}`;
+	return shell("Agenda del centro · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
 export function bookmarksPage({ user, bookmarks = [], notice = "", error = "" } = {}) {

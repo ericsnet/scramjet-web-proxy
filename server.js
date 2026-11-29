@@ -104,6 +104,8 @@ import {
 	requestsPage,
 	statsPage,
 	usagePage,
+	agendaPage,
+	agendaAdminPage,
 	bookmarksPage,
 	historyPage,
 	chatPage,
@@ -135,6 +137,21 @@ import {
 	flushAudit,
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
+import {
+	agendaSubjects,
+	agendaUpcoming,
+	createAgendaEntry,
+	deleteAgendaEntry,
+	flushAgenda,
+	getAgendaEntry,
+	importAgendaCsv,
+	listAgenda,
+	listAgendaAdmin,
+	reportAgendaEntry,
+	setAgendaDone,
+	updateAgendaEntry,
+	verifyAgendaEntry,
+} from "./agenda.js";
 import {
 	affinityFor,
 	clearUsage,
@@ -2867,6 +2884,7 @@ app.get("/api/search", (req, res) => {
 	);
 	const sections = [
 		["Inicio", "/"],
+		["Agenda", "/agenda"],
 		["Favoritos", "/bookmarks"],
 		["Historial", "/history"],
 		["Chat", "/chat"],
@@ -2881,6 +2899,7 @@ app.get("/api/search", (req, res) => {
 			["Auditoría", "/admin/audit"],
 			["Solicitudes", "/admin/requests"],
 			["Estadísticas", "/admin/stats"],
+			["Agenda del centro", "/admin/agenda"],
 		);
 	}
 	if (isAdminRole(req.user.role)) {
@@ -3574,6 +3593,320 @@ app.post("/api/bookmarks/:id/delete", sameOrigin, (req, res) => {
 	audit(req, "bookmark.delete", req.params.id);
 	if (!wantsJson) return res.redirect(303, "/bookmarks?ok=deleted");
 	res.status(204).end();
+});
+
+const AGENDA_ERRORS = {
+	group: "Ese grupo no existe.",
+	subject: "Escribe una asignatura.",
+	title: "Escribe un título.",
+	date: "La fecha no es válida.",
+	"date-old": "No se pueden crear entradas con más de 60 días de antigüedad.",
+	"date-future": "La fecha está demasiado lejos.",
+	link: "El enlace debe empezar por http:// o https://.",
+	rate: "Has creado demasiadas entradas hoy. Inténtalo mañana.",
+	duplicate: "Ya existe una entrada igual para ese grupo y fecha.",
+	limit: "La agenda está llena. Avisa al administrador.",
+	forbidden: "No puedes modificar esa entrada.",
+	notfound: "La entrada ya no existe.",
+	reason: "Explica brevemente el error (mínimo 4 caracteres).",
+	empty: "Pega al menos una línea CSV.",
+};
+
+const AGENDA_OK = {
+	created: "Entrada añadida a la agenda.",
+	updated: "Entrada actualizada.",
+	deleted: "Entrada eliminada.",
+	done: "Tarea marcada como hecha.",
+	undone: "Tarea marcada como pendiente.",
+	reported: "Aviso enviado al staff.",
+	verified: "Entrada marcada como fiable.",
+	imported: "Importación terminada.",
+};
+
+const agendaImportReports = new Map();
+
+function agendaBack(req, fallback = "/agenda", params = {}) {
+	const base = safeNext(req.body?.next || fallback);
+	const url = new URL(base, "http://local.invalid");
+	for (const [key, value] of Object.entries(params)) {
+		if (value !== undefined && value !== "") url.searchParams.set(key, value);
+	}
+	return `${url.pathname}${url.search}`;
+}
+
+function agendaCanPickGroup(user) {
+	return Boolean(user) && (user.role === "admin" || user.role === "creator");
+}
+
+function agendaCanTouch(req, entry) {
+	if (!entry) return false;
+	if (agendaCanPickGroup(req.user)) return true;
+	return Boolean(req.user.group) && entry.groupId === req.user.group;
+}
+
+app.get("/agenda", (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const staff = isStaffRole(req.user.role);
+	const scope = canPickGroup ? "" : String(req.user.group || "");
+	const groups = canPickGroup
+		? listGroups()
+		: scope
+			? [getGroup(scope)].filter(Boolean)
+			: [];
+	let groupId = canPickGroup
+		? String(req.query.group || req.user.group || groups[0]?.id || "")
+		: scope;
+	if (canPickGroup && !groupId) groupId = groups[0]?.id || "";
+	const group = getGroup(groupId);
+	const show = ["all", "upcoming", "past"].includes(String(req.query.show))
+		? String(req.query.show)
+		: "all";
+	const subject = String(req.query.subject || "");
+	const type = String(req.query.type || "");
+	const entries = group
+		? listAgenda({
+				groupId: group.id,
+				viewer: req.user.username,
+				role: req.user.role,
+				viewerGroup: req.user.group,
+				show,
+				subject,
+				type,
+			})
+		: [];
+	const subjects = group ? agendaSubjects(group.id) : [];
+	const memberCount = group
+		? listUsers().filter((user) => user.group === group.id).length
+		: 0;
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		agendaPage({
+			user: req.user,
+			group,
+			groups,
+			entries,
+			subjects,
+			filters: { show, subject, type },
+			memberCount,
+			notice: AGENDA_OK[req.query.ok] || "",
+			error: AGENDA_ERRORS[req.query.error] || "",
+		}),
+	);
+});
+
+app.get("/api/agenda", (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const groupId = canPickGroup
+		? String(req.query.group || req.user.group || "")
+		: String(req.user.group || "");
+	const group = getGroup(groupId);
+	res.set("Cache-Control", "no-store");
+	res.json({
+		group: group?.name || "",
+		entries: group ? agendaUpcoming(group.id, Number(req.query.limit) || 3) : [],
+	});
+});
+
+app.post("/api/agenda", sameOrigin, (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const staff = isStaffRole(req.user.role);
+	const groupId = canPickGroup
+		? String(req.body.group || req.user.group || "")
+		: String(req.user.group || "");
+	const next = agendaBack(req, staff ? "/admin/agenda" : "/agenda");
+	const result = createAgendaEntry({
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+		groupId,
+		subject: req.body.subject,
+		title: req.body.title,
+		notes: req.body.notes,
+		type: req.body.type,
+		dueDate: req.body.dueDate || req.body.date,
+		dueTime: req.body.dueTime || req.body.time,
+		link: req.body.link,
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, next, { error: result.error }));
+	audit(req, "agenda.create", result.entry.title, `${getGroup(groupId)?.name || groupId} · ${result.entry.dueDate}`);
+	res.redirect(303, agendaBack(req, next, { ok: "created" }));
+});
+
+app.post("/api/agenda/:id/update", sameOrigin, (req, res) => {
+	const raw = getAgendaEntry(req.params.id);
+	if (!raw) return res.redirect(303, agendaBack(req, "/agenda", { error: "notfound" }));
+	if (!agendaCanTouch(req, raw)) {
+		return res.redirect(303, agendaBack(req, "/agenda", { error: "forbidden" }));
+	}
+	const result = updateAgendaEntry({
+		id: raw.id,
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+		data: {
+			subject: req.body.subject,
+			title: req.body.title,
+			notes: req.body.notes,
+			type: req.body.type,
+			dueDate: req.body.dueDate || req.body.date,
+			dueTime: req.body.dueTime || req.body.time,
+			link: req.body.link,
+		},
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
+	audit(req, "agenda.update", result.entry.title, `${result.entry.dueDate}`);
+	res.redirect(303, agendaBack(req, "/agenda", { ok: "updated" }));
+});
+
+app.post("/api/agenda/:id/delete", sameOrigin, (req, res) => {
+	const raw = getAgendaEntry(req.params.id);
+	if (!raw) return res.redirect(303, agendaBack(req, "/agenda", { error: "notfound" }));
+	if (!agendaCanTouch(req, raw)) {
+		return res.redirect(303, agendaBack(req, "/agenda", { error: "forbidden" }));
+	}
+	const result = deleteAgendaEntry({
+		id: raw.id,
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
+	audit(req, "agenda.delete", result.entry.title, `${result.entry.dueDate}`);
+	res.redirect(303, agendaBack(req, "/agenda", { ok: "deleted" }));
+});
+
+app.post("/api/agenda/:id/done", sameOrigin, (req, res) => {
+	const raw = getAgendaEntry(req.params.id);
+	if (!raw) return res.redirect(303, agendaBack(req, "/agenda", { error: "notfound" }));
+	if (!agendaCanTouch(req, raw)) {
+		return res.redirect(303, agendaBack(req, "/agenda", { error: "forbidden" }));
+	}
+	const done = req.body.done !== "0";
+	const result = setAgendaDone({
+		id: raw.id,
+		viewer: req.user.username,
+		done,
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
+	res.redirect(303, agendaBack(req, "/agenda", { ok: done ? "done" : "undone" }));
+});
+
+app.post("/api/agenda/:id/report", sameOrigin, (req, res) => {
+	const raw = getAgendaEntry(req.params.id);
+	if (!raw) return res.redirect(303, agendaBack(req, "/agenda", { error: "notfound" }));
+	if (!agendaCanTouch(req, raw)) {
+		return res.redirect(303, agendaBack(req, "/agenda", { error: "forbidden" }));
+	}
+	const result = reportAgendaEntry({
+		id: raw.id,
+		viewer: req.user.username,
+		reason: req.body.reason,
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
+	audit(req, "agenda.report", req.params.id, String(req.body.reason || "").slice(0, 120));
+	res.redirect(303, agendaBack(req, "/agenda", { ok: "reported" }));
+});
+
+app.post("/api/agenda/:id/verify", requireStaff, sameOrigin, (req, res) => {
+	const result = verifyAgendaEntry({
+		id: req.params.id,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+	});
+	if (result.error) return res.redirect(303, agendaBack(req, "/admin/agenda", { error: result.error }));
+	audit(req, "agenda.verify", result.entry.title, `${result.entry.status} · ${result.entry.dueDate}`);
+	res.redirect(303, agendaBack(req, "/admin/agenda", { ok: "verified" }));
+});
+
+app.get("/admin/agenda", requireStaff, (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const scope = canPickGroup ? "" : String(req.user.group || "");
+	const filters = {
+		groupId: canPickGroup ? String(req.query.group || "") : scope,
+		status: String(req.query.status || ""),
+		query: String(req.query.q || ""),
+	};
+	const groups = canPickGroup
+		? listGroups()
+		: scope
+			? [getGroup(scope)].filter(Boolean)
+			: [];
+	const report = agendaImportReports.get(req.user.id);
+	if (report && report.expires < Date.now()) agendaImportReports.delete(req.user.id);
+	const current = agendaImportReports.get(req.user.id);
+	if (current) agendaImportReports.delete(req.user.id);
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		agendaAdminPage({
+			user: req.user,
+			groups,
+			canPickGroup,
+			entries: listAgendaAdmin({
+				...filters,
+				role: req.user.role,
+				viewerGroup: req.user.group,
+			}),
+			filters,
+			notice: AGENDA_OK[req.query.ok] || "",
+			error: AGENDA_ERRORS[req.query.error] || "",
+			importResult: current && current.expires > Date.now() ? current.result : null,
+		}),
+	);
+});
+
+app.get("/admin/agenda.csv", requireStaff, (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const filters = {
+		groupId: canPickGroup
+			? String(req.query.group || "")
+			: String(req.user.group || ""),
+		status: String(req.query.status || ""),
+		query: String(req.query.q || ""),
+	};
+	if (!canPickGroup && !filters.groupId) {
+		return res.status(403).type("text/plain").send("No tienes grupo asignado.");
+	}
+	const groupsById = new Map(listGroups().map((group) => [group.id, group.name]));
+	const cell = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+	const rows = [
+		["grupo", "asignatura", "titulo", "tipo", "fecha", "hora", "notas", "enlace", "estado", "autor"],
+		...listAgendaAdmin({
+			...filters,
+			role: req.user.role,
+			viewerGroup: req.user.group,
+		}).map((entry) => [
+			groupsById.get(entry.groupId) || entry.groupId,
+			entry.subject,
+			entry.title,
+			entry.type,
+			entry.dueDate,
+			entry.dueTime,
+			entry.notes,
+			entry.link,
+			entry.status,
+			entry.author,
+		]),
+	];
+	res.set("Cache-Control", "no-store");
+	res.set("Content-Disposition", 'attachment; filename="agenda.csv"');
+	res.type("text/csv; charset=utf-8").send(rows.map((row) => row.map(cell).join(";")).join("\n"));
+});
+
+app.post("/api/admin/agenda/import", requireAdmin, sameOrigin, (req, res) => {
+	const result = importAgendaCsv({
+		text: req.body.csv,
+		viewer: req.user.username,
+		role: req.user.role,
+	});
+	if (result.error) {
+		return res.redirect(303, `/admin/agenda?error=${encodeURIComponent(result.error)}`);
+	}
+	agendaImportReports.set(req.user.id, {
+		expires: Date.now() + 5 * 60 * 1000,
+		result,
+	});
+	audit(req, "agenda.import", "", `creadas ${result.created} · saltadas ${result.skipped}`);
+	res.redirect(303, "/admin/agenda?ok=imported");
 });
 
 app.get("/api/history", (req, res) => {
@@ -5923,6 +6256,7 @@ function shutdown() {
 	flushPanic();
 	flushSecurity();
 	flushUsage();
+	flushAgenda();
 	process.exit(0);
 }
 process.on("SIGTERM", shutdown);

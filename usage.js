@@ -20,6 +20,7 @@ const MAX_FEATURES_PER_USER = 120;
 export const FEATURES = Object.freeze({
 	"nav.home": "Inicio",
 	"nav.chat": "Chat",
+	"nav.agenda": "Agenda",
 	"nav.bookmarks": "Favoritos",
 	"nav.history": "Historial",
 	"nav.vault": "Bóveda",
@@ -32,6 +33,7 @@ export const FEATURES = Object.freeze({
 	"nav.admin.traffic": "Tráfico",
 	"nav.admin.monitor": "Vigilancia",
 	"nav.admin.activity": "Actividad",
+	"nav.admin.agenda": "Agenda del centro",
 	"nav.admin.audit": "Auditoría",
 	"nav.admin.requests": "Solicitudes",
 	"nav.admin.reports": "Informes",
