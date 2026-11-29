@@ -24,8 +24,21 @@
 		.then((response) => (response.ok ? response.json() : null))
 		.then((data) => {
 			const entries = Array.isArray(data?.entries) ? data.entries : [];
-			if (!entries.length) return;
 			box.replaceChildren();
+			if (!entries.length) {
+				const empty = document.createElement("p");
+				empty.className = "agenda-preview-empty";
+				const title = document.createElement("strong");
+				title.textContent = "Nada pendiente";
+				const detail = document.createElement("span");
+				detail.textContent = data?.group
+					? "No hay tareas ni exámenes en las próximas dos semanas."
+					: "No tienes un grupo asignado.";
+				empty.append(title, detail);
+				box.append(empty);
+				wrap.hidden = false;
+				return;
+			}
 			for (const entry of entries) {
 				const parts = String(entry.dueDate || "").split("-");
 				const item = document.createElement("a");

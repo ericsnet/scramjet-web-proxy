@@ -1514,3 +1514,26 @@ html.motion-ready #landing-tab-bar {
 		display: none;
 	}
 }
+
+.agenda-preview-empty {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 18px 16px;
+	border: 1px dashed var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg-2);
+	text-align: center;
+}
+
+.agenda-preview-empty strong {
+	color: var(--text-soft);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.agenda-preview-empty span {
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1.5;
+}
