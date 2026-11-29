@@ -259,7 +259,7 @@ function createdToday(username) {
 	).length;
 }
 
-function validate(data) {
+function validate(data, { unlimited = false } = {}) {
 	const subject = cleanText(data.subject, 40);
 	const title = cleanText(data.title, 120);
 	const notes = cleanLongText(data.notes, 1000);
@@ -271,8 +271,8 @@ function validate(data) {
 	if (!title) return { error: "title" };
 	if (!dueDate) return { error: "date" };
 	const today = todayKey();
-	if (dueDate < addDays(today, -60)) return { error: "date-old" };
-	if (dueDate > addDays(today, FUTURE_DAYS)) return { error: "date-future" };
+	if (!unlimited && dueDate < addDays(today, -60)) return { error: "date-old" };
+	if (!unlimited && dueDate > addDays(today, FUTURE_DAYS)) return { error: "date-future" };
 	if (String(data.link || "").trim() && !link) return { error: "link" };
 	return { subject, title, notes, type, dueDate, dueTime, link };
 }
@@ -357,9 +357,15 @@ export function createAgendaEntry({
 	if (!canChooseGroup(role) && cleanGroupId !== String(viewerGroup || "")) {
 		return { error: "group" };
 	}
-	if (db.entries.length >= MAX_ENTRIES) return { error: "limit" };
-	if (!bulk && createdToday(viewer) >= MAX_PER_DAY) return { error: "rate" };
-	const data = validate({ subject, title, notes, type, dueDate, dueTime, link });
+	const unlimited = canChooseGroup(role);
+	if (!unlimited && db.entries.length >= MAX_ENTRIES) return { error: "limit" };
+	if (!bulk && !unlimited && createdToday(viewer) >= MAX_PER_DAY) {
+		return { error: "rate" };
+	}
+	const data = validate(
+		{ subject, title, notes, type, dueDate, dueTime, link },
+		{ unlimited },
+	);
 	if (data.error) return { error: data.error };
 	let slug = "";
 	if (String(requestedSlug || "").trim()) {
@@ -423,7 +429,7 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 		dueTime: data.dueTime === undefined ? entry.dueTime : data.dueTime,
 		link: data.link === undefined ? entry.link : data.link,
 	};
-	const clean = validate(merged);
+	const clean = validate(merged, { unlimited: canChooseGroup(role) });
 	if (clean.error) return { error: clean.error };
 	const duplicate = duplicateOf(
 		{
