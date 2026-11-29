@@ -93,6 +93,12 @@ function channelFor(username, channelId) {
 	return channel.members.some((member) => member.toLowerCase() === lower) ? channel : null;
 }
 
+export function getChatChannel(id) {
+	const channel = channels.find((item) => item.id === String(id || ""));
+	if (!channel) return null;
+	return { ...channel, members: [...(channel.members || [])] };
+}
+
 export function getChatSeen(message, username) {
 	if (!message || !message.channelId) return null;
 	const channel = channels.find((item) => item.id === message.channelId);

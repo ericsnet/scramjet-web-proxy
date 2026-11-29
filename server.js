@@ -47,6 +47,7 @@ import {
 	setUserLanguage,
 	setUserTheme,
 	setUserUsageOptOut,
+	setUserNotify,
 	isSecureRequest,
 	addUnblockOverride,
 	recordLoginSuccess,
@@ -154,6 +155,17 @@ import {
 	updateAgendaEntry,
 	verifyAgendaEntry,
 } from "./agenda.js";
+import {
+	claimDevice,
+	flushPush,
+	listSubscriptions,
+	pushPublicKey,
+	sendToUser,
+	subscribe as subscribePush,
+	unsubscribe as unsubscribePush,
+	unsubscribeAll as unsubscribeAllPush,
+	unsubscribeDevice as unsubscribeDevicePush,
+} from "./push.js";
 import {
 	affinityFor,
 	clearUsage,
@@ -310,6 +322,7 @@ import {
 	getChannelReadSeqs,
 	getChatAlias,
 	setChatAlias,
+	getChatChannel,
 	clearChat,
 	flushChat,
 } from "./chat.js";
@@ -1869,6 +1882,17 @@ app.get("/favicon.png", (req, res) => {
 
 app.get(["/favicon.svg", "/favicon.ico"], (req, res) => res.redirect(302, "/favicon.png"));
 
+app.get("/manifest.webmanifest", (req, res) => {
+	res.set("Cache-Control", "no-cache");
+	res.type("application/manifest+json").sendFile(path.join(__dirname, "public/manifest.webmanifest"));
+});
+
+app.get(["/icon-192.png", "/icon-512.png"], (req, res) => {
+	const name = req.path.includes("512") ? "icon-512.png" : "icon-192.png";
+	res.set("Cache-Control", "public, max-age=86400");
+	res.type("image/png").sendFile(path.join(__dirname, "public", name));
+});
+
 app.get("/page-i18n.js", (req, res) => {
 	res.set("Cache-Control", "public, max-age=3600");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/page-i18n.js"));
@@ -2200,6 +2224,7 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 		userAgent: clientUa(req),
 	});
 	for (const revokedId of session.revoked || []) closeSessionConnections(revokedId);
+	claimDevice({ deviceId: req._deviceId || "", username: user.username });
 	recordLoginSuccess(user.username, ip);
 	addAudit({
 		actor: user.username,
@@ -2226,6 +2251,10 @@ app.post("/logout", sameOrigin, (req, res) => {
 			action: "logout",
 			ip: clientIp(req),
 			userAgent: clientUa(req),
+		});
+		unsubscribeDevicePush({
+			deviceId: req._deviceId || "",
+			username: session.username,
 		});
 		destroySession(session.token);
 		closeSessionConnections(session.id);
@@ -2321,6 +2350,7 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 	clearAccountIpFailures(ip, user.username);
 	const session = createSession(user.username, { ip, userAgent: clientUa(req) });
 	for (const revokedId of session.revoked || []) closeSessionConnections(revokedId);
+	claimDevice({ deviceId: req._deviceId || "", username: user.username });
 	recordLoginSuccess(user.username, ip);
 	addAudit({
 		actor: user.username,
@@ -2604,6 +2634,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 		ip: clientIp(req),
 		userAgent: clientUa(req),
 	});
+	claimDevice({ deviceId: req._deviceId || "", username: actualName });
 	recordLoginSuccess(actualName, clientIp(req));
 	addAudit({
 		actor: actualName,
@@ -3020,6 +3051,75 @@ function chatEnriched(messages, user, meta) {
 	return messages.map((message) => enrichChatMessage(message, user, meta));
 }
 
+const lastChatPush = new Map();
+
+async function notifyChatMessage(message, sender) {
+	if (!getSettings().pushEnabled) return;
+	const channel = getChatChannel(message.channelId);
+	if (!channel) return;
+	const users = listUsers();
+	const senderInfo = users.find((user) => user.username.toLowerCase() === sender.toLowerCase());
+	const icon = senderInfo?.icon?.url || "/icon.png";
+	const mentions = new Set(
+		(Array.isArray(message.mentions) ? message.mentions : []).map((name) =>
+			String(name).toLowerCase(),
+		),
+	);
+	const text = String(message.text || "").trim();
+	const baseBody = text || (message.attachment ? "Te ha enviado un archivo" : "Nuevo mensaje");
+	const now = Date.now();
+	const busy = new Set();
+	for (const session of listSessions()) {
+		const at = new Date(session.lastActiveAt || session.lastSeenAt || 0).getTime();
+		if (now - at < 2 * 60 * 1000) {
+			busy.add(String(session.username || "").toLowerCase());
+		}
+	}
+	for (const user of users) {
+		if (user.username.toLowerCase() === sender.toLowerCase()) continue;
+		if (user.effectivelyBlocked) continue;
+		if (
+			channel.type !== "public" &&
+			!channel.members.some(
+				(member) => String(member).toLowerCase() === user.username.toLowerCase(),
+			)
+		) {
+			continue;
+		}
+		const notify = user.notify || {};
+		const mentioned = mentions.has(user.username.toLowerCase());
+		let title = "";
+		if (channel.type === "dm") {
+			if (notify.dm === false) continue;
+			title = sender;
+		} else if (mentioned) {
+			if (notify.mentions === false) continue;
+			title = `${sender} te ha mencionado`;
+		} else if (channel.type === "class" || channel.type === "group") {
+			if (notify.all !== true) continue;
+			title = `${channel.name} · ${sender}`;
+		} else {
+			continue;
+		}
+		if (busy.has(user.username.toLowerCase())) continue;
+		if (channel.type !== "dm" && !mentioned) {
+			const key = `${user.username.toLowerCase()}:${channel.id}`;
+			const last = lastChatPush.get(key) || 0;
+			if (now - last < 60_000) continue;
+			lastChatPush.set(key, now);
+		}
+		const body =
+			notify.preview === false ? "Tienes un mensaje nuevo" : baseBody.slice(0, 140);
+		await sendToUser(user.username, {
+			title,
+			body,
+			icon,
+			url: `/chat?channel=${encodeURIComponent(channel.id)}&message=${encodeURIComponent(message.id)}`,
+			tag: `chat-${channel.id}`,
+		});
+	}
+}
+
 app.get("/chat", (req, res) => {
 	const settings = getSettings();
 	const canModerate = isChatModerator(req.user);
@@ -3310,6 +3410,7 @@ app.post("/api/chat/messages", sameOrigin, (req, res) => {
 			retryAfter: result.retryAfter || 0,
 		});
 	}
+	notifyChatMessage(result.message, req.user.username).catch(() => {});
 	if (!json) return res.redirect(303, "/chat?ok=sent");
 	res.status(201).json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
 });
@@ -4041,18 +4142,31 @@ app.get("/account", (req, res) => {
 								? "Debes activar la verificación en dos pasos para usar el panel de administración."
 								: req.query.ok === "usage"
 									? "Preferencias de uso guardadas."
-									: "";
+									: req.query.ok === "notify"
+										? "Preferencias de notificaciones guardadas."
+										: req.query.ok === "push-off"
+											? "Notificaciones desactivadas en tus dispositivos."
+											: req.query.ok === "push-revoked"
+												? "Dispositivo revocado."
+												: "";
 	const error = ACCOUNT_ERRORS[req.query.error] || "";
 	const usage = {
 		enabled: usageEnabled(),
 		optOut: !!req.user.usageOptOut,
 		top: usageEnabledFor(req.user) ? affinityFor(req.user.username, 6) : [],
 	};
+	const push = {
+		enabled: settings.pushEnabled !== false,
+		publicKey: pushPublicKey(),
+		subscriptions: listSubscriptions(req.user.username, req._deviceId || ""),
+		notify: req.user.notify || {},
+	};
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		accountPage({
 			user: req.user,
 			usage,
+			push,
 			sessions,
 			currentId: req.user.id,
 			allowPasswordChange: settings.allowUserPasswordChange || isAdminRole(req.user.role),
@@ -4428,6 +4542,81 @@ app.post("/api/account/usage", sameOrigin, (req, res) => {
 	setUserUsageOptOut(req.user.username, !enabled);
 	if (!enabled) clearUsage(req.user.username);
 	res.redirect(303, "/account?ok=usage");
+});
+
+app.get("/api/push/config", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({
+		enabled: getSettings().pushEnabled !== false,
+		publicKey: pushPublicKey(),
+		notify: req.user.notify || {},
+	});
+});
+
+app.post("/api/push/subscribe", sameOrigin, (req, res) => {
+	if (getSettings().pushEnabled === false) {
+		return res.status(403).json({ error: "disabled" });
+	}
+	const result = subscribePush({
+		username: req.user.username,
+		deviceId: req._deviceId || "",
+		subscription: req.body?.subscription || req.body,
+		userAgent: req.get("user-agent") || "",
+	});
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.status(201).json({ ok: true });
+});
+
+app.post("/api/push/unsubscribe", sameOrigin, (req, res) => {
+	const result = unsubscribePush({
+		username: req.user.username,
+		endpoint: String(req.body?.endpoint || ""),
+	});
+	res.json({ ok: true, removed: result.removed });
+});
+
+app.post("/api/push/unsubscribe-device", sameOrigin, (req, res) => {
+	const result = unsubscribeDevicePush({
+		deviceId: req._deviceId || "",
+		username: req.user.username,
+	});
+	res.json({ ok: true, removed: result.removed });
+});
+
+app.post("/api/push/unsubscribe-all", sameOrigin, (req, res) => {
+	unsubscribeAllPush(req.user.username);
+	audit(req, "push.revoke_all");
+	res.redirect(303, "/account?ok=push-off");
+});
+
+app.post("/api/push/revoke", sameOrigin, (req, res) => {
+	unsubscribePush({ username: req.user.username, id: String(req.body?.id || "") });
+	audit(req, "push.revoke", String(req.body?.id || ""));
+	res.redirect(303, "/account?ok=push-revoked");
+});
+
+app.post("/api/push/test", sameOrigin, async (req, res) => {
+	const result = await sendToUser(req.user.username, {
+		title: "Notificaciones activadas",
+		body: "Todo listo. Recibirás avisos del chat.",
+		icon: "/icon.png",
+		url: "/account",
+		tag: "push-test",
+	});
+	if (!result.sent) {
+		return res.status(409).json({ error: "no-subscriptions", removed: result.removed });
+	}
+	res.json({ ok: true, sent: result.sent });
+});
+
+app.post("/api/account/notify", sameOrigin, (req, res) => {
+	setUserNotify(req.user.username, {
+		dm: req.body.dm === "on",
+		mentions: req.body.mentions === "on",
+		all: req.body.all === "on",
+		preview: req.body.preview === "on",
+	});
+	res.redirect(303, "/account?ok=notify");
 });
 
 app.post("/api/account/language", sameOrigin, (req, res) => {
@@ -5391,7 +5580,7 @@ app.get("/admin/settings", requireAdmin, (req, res) => {
 app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 	const arr = (value) => (Array.isArray(value) ? value : value ? [value] : []);
 	const has = (name) => Object.prototype.hasOwnProperty.call(req.body, name);
-	const flag = (name) => (has(name) ? req.body[name] === "on" : undefined);
+	const flag = (name) => req.body[name] === "on" || req.body[name] === "1";
 	const labels = arr(req.body.linkLabel);
 	const urls = arr(req.body.linkUrl);
 	const icons = arr(req.body.linkIcon);
@@ -5443,6 +5632,7 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		activityTotal: req.body.activityTotal,
 		usageAnalytics: flag("usageAnalytics"),
 		chatEnabled: flag("chatEnabled"),
+		pushEnabled: flag("pushEnabled"),
 		chatShowOnline: flag("chatShowOnline"),
 		chatAllowUserDelete: flag("chatAllowUserDelete"),
 		chatTitle: req.body.chatTitle,
@@ -5823,6 +6013,7 @@ app.post("/api/admin/users/:username/password", requireAdmin, sameOrigin, (req, 
 			notifySessionLogout(id, "password");
 		}
 	} else {
+		unsubscribeAllPush(targetUser.username);
 		destroySessionsOf(targetUser.username);
 		closeUserConnections(targetUser.username);
 		notifyUserLogout(targetUser.username, "password");
@@ -6206,6 +6397,7 @@ app.post("/api/admin/users/:username/logout", requireStaff, sameOrigin, (req, re
 		return res.redirect(303, "/admin?error=self-logout");
 	}
 	const count = revokeUserSessions(target.username);
+	unsubscribeAllPush(target.username);
 	closeUserConnections(target.username);
 	const notified = notifyUserLogout(target.username, "forced");
 	audit(req, "user.logout", target.username, `${count} sesiones, ${notified} pestañas`);
@@ -6230,6 +6422,7 @@ app.post("/api/admin/users/:username/delete", requireAdmin, sameOrigin, (req, re
 	deleteUserBookmarks(target);
 	deleteChatMessagesByUser(target);
 	deleteVault(target);
+	unsubscribeAllPush(target);
 	closeUserConnections(target);
 	notifyUserLogout(target, "deleted");
 	syncClassChats();
@@ -6384,6 +6577,7 @@ function shutdown() {
 	flushSecurity();
 	flushUsage();
 	flushAgenda();
+	flushPush();
 	process.exit(0);
 }
 process.on("SIGTERM", shutdown);

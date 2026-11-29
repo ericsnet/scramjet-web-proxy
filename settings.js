@@ -18,6 +18,7 @@ export const DEFAULTS = Object.freeze({
 	lockoutMinutes: 10,
 	requireMfaForStaff: true,
 	chatEnabled: true,
+	pushEnabled: true,
 	chatTitle: "Chat de usuarios",
 	chatWelcome: "Escribe un mensaje. Sé respetuoso.",
 	chatMaxLength: 500,
@@ -253,6 +254,10 @@ function normalize(input, silent = false) {
 	if (input.chatEnabled !== undefined) {
 		next.chatEnabled =
 			input.chatEnabled === true || input.chatEnabled === "1" || input.chatEnabled === "on";
+	}
+	if (input.pushEnabled !== undefined) {
+		next.pushEnabled =
+			input.pushEnabled === true || input.pushEnabled === "1" || input.pushEnabled === "on";
 	}
 	if (input.chatAllowUserDelete !== undefined) {
 		next.chatAllowUserDelete =

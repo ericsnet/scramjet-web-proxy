@@ -180,9 +180,15 @@ function shell(title, body, { topbar = "", chatFab = true, wide = false, full = 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#070b12">
+<meta name="theme-color" content="#161513">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Inici">
 <title>Inici - Classroom</title>
+<link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 ${THEME_HEAD}
 <script>
 (() => {
@@ -1143,6 +1149,7 @@ export function accountPage({
 	notice = "",
 	error = "",
 	usage = null,
+	push = null,
 } = {}) {
 	const usageTop = Array.isArray(usage?.top) ? usage.top : [];
 	const usageBars = usageTop
@@ -1152,6 +1159,23 @@ export function accountPage({
       <span class="usage-bar" aria-hidden="true"><i style="width:${Math.max(4, Math.min(100, Number(item.percent) || 4))}%"></i></span>
       <span class="usage-bar-value">${esc(item.count)}</span>
     </li>`,
+		)
+		.join("");
+	const notify = push?.notify || {};
+	const pushDevices = Array.isArray(push?.subscriptions) ? push.subscriptions : [];
+	const pushDeviceRows = pushDevices
+		.map(
+			(device) => `<li>
+  <div class="info">
+    <strong>${esc(device.label)}</strong>
+    ${device.current ? '<span class="badge current">este dispositivo</span>' : ""}
+    <div class="meta"><span>desde ${esc(fmtDate(device.createdAt))}</span></div>
+  </div>
+  <form method="post" action="/api/push/revoke" onsubmit="return confirm('¿Revocar este dispositivo?')">
+    <input type="hidden" name="id" value="${esc(device.id)}">
+    <button class="small danger" type="submit">Revocar</button>
+  </form>
+</li>`,
 		)
 		.join("");
 	const sessionItems = sessions
@@ -1292,6 +1316,36 @@ ${
   </form>
   <p class="hint">Solo se registra lo que pulsas en el panel: nunca el contenido de las webs, las direcciones que visitas ni lo que escribes. Si lo desactivas, se borra tu perfil de uso.</p>`
 			: `<p class="muted">La analítica de uso del panel está desactivada por el administrador.</p>`
+	}
+</div>
+
+<div class="card" style="max-width:620px;margin:18px auto 0" id="push-panel"
+  data-public-key="${esc(push?.publicKey || "")}"
+  data-subscriptions="${pushDevices.length}"
+  data-enabled="${push?.enabled ? "1" : "0"}">
+  <h2>Notificaciones</h2>
+  ${
+		push?.enabled
+			? `<p class="muted">Avisos del navegador para chats privados y menciones, incluso con el proxy cerrado.</p>
+  <p class="msg" id="push-status" role="status">Comprobando…</p>
+  <div class="actions">
+    <button class="small primary-small" type="button" id="push-enable">Activar en este dispositivo</button>
+    <button class="small" type="button" id="push-disable">Desactivar</button>
+    <button class="small" type="button" id="push-test">Probar</button>
+  </div>
+  <p class="hint" id="push-ios" hidden>En iPhone o iPad, para recibir avisos con la pestaña cerrada hay que añadir esta web a la pantalla de inicio.</p>
+  <form method="post" action="/api/account/notify" style="margin-top:16px">
+    <label class="check"><input type="checkbox" name="dm"${notify.dm !== false ? " checked" : ""}> Chats privados</label>
+    <label class="check"><input type="checkbox" name="mentions"${notify.mentions !== false ? " checked" : ""}> Menciones</label>
+    <label class="check"><input type="checkbox" name="all"${notify.all === true ? " checked" : ""}> Todos los mensajes de clase y grupo</label>
+    <label class="check"><input type="checkbox" name="preview"${notify.preview !== false ? " checked" : ""}> Mostrar el texto del mensaje</label>
+    <button class="small" type="submit">Guardar preferencias</button>
+  </form>
+  <h3 style="margin-top:18px">Dispositivos</h3>
+  <ul class="session-list">${pushDeviceRows || '<li class="empty">Ningún dispositivo suscrito.</li>'}</ul>
+  ${pushDevices.length ? `<form method="post" action="/api/push/unsubscribe-all" onsubmit="return confirm('¿Desactivar las notificaciones en todos los dispositivos?')" style="margin-top:10px"><button class="small danger" type="submit">Desactivar en todos</button></form>` : ""}
+  <script src="${asset("push.js")}" defer></script>`
+			: `<p class="muted">El administrador ha desactivado las notificaciones push.</p>`
 	}
 </div>
 
@@ -3739,6 +3793,7 @@ ${adminTabs("settings")}
     <label class="check"><input type="checkbox" name="chatEnabled"${settings.chatEnabled ? " checked" : ""}> Activar el chat entre usuarios</label>
     <label class="check"><input type="checkbox" name="chatShowOnline"${settings.chatShowOnline ? " checked" : ""}> Mostrar cuántos usuarios están conectados</label>
     <label class="check"><input type="checkbox" name="chatAllowUserDelete"${settings.chatAllowUserDelete ? " checked" : ""}> Permitir que cada usuario borre sus propios mensajes</label>
+    <label class="check"><input type="checkbox" name="pushEnabled"${settings.pushEnabled !== false ? " checked" : ""}> Enviar notificaciones push del chat al navegador</label>
     <div class="field-grid">
       <div>
         <label for="chatTitle">Título visible</label>

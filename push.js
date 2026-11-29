@@ -1,0 +1,242 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const webpush = require("web-push");
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.join(__dirname, "data");
+const FILE = path.join(DATA_DIR, "push.json");
+const MAX_PER_USER = 5;
+const MAX_SUBSCRIPTIONS = 5000;
+
+let db = { vapid: null, subscriptions: [] };
+
+function save() {
+	fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+	const tmp = `${FILE}.tmp`;
+	fs.writeFileSync(tmp, JSON.stringify(db, null, 2), { mode: 0o600 });
+	fs.renameSync(tmp, FILE);
+}
+
+function load() {
+	try {
+		if (!fs.existsSync(FILE)) return;
+		const data = JSON.parse(fs.readFileSync(FILE, "utf8"));
+		db = {
+			vapid:
+				data.vapid && data.vapid.publicKey && data.vapid.privateKey
+					? { publicKey: data.vapid.publicKey, privateKey: data.vapid.privateKey }
+					: null,
+			subscriptions: Array.isArray(data.subscriptions) ? data.subscriptions : [],
+		};
+	} catch (err) {
+		console.error("No se pudo cargar push.json:", err.message);
+	}
+}
+
+function ensureKeys() {
+	if (db.vapid) return;
+	db.vapid = webpush.generateVAPIDKeys();
+	save();
+}
+
+function configure() {
+	ensureKeys();
+	webpush.setVapidDetails(
+		process.env.VAPID_SUBJECT || "mailto:admin@localhost",
+		db.vapid.publicKey,
+		db.vapid.privateKey,
+	);
+}
+
+function sameUser(a, b) {
+	return String(a || "").toLowerCase() === String(b || "").toLowerCase();
+}
+
+function cleanSubscription(input) {
+	const endpoint = String(input?.endpoint || "").trim().slice(0, 2048);
+	let parsed;
+	try {
+		parsed = new URL(endpoint);
+	} catch {
+		return null;
+	}
+	if (parsed.protocol !== "https:") return null;
+	const p256dh = String(input?.keys?.p256dh || "").trim().slice(0, 512);
+	const auth = String(input?.keys?.auth || "").trim().slice(0, 256);
+	if (!p256dh || !auth) return null;
+	return { endpoint, keys: { p256dh, auth } };
+}
+
+function labelFor(userAgent) {
+	const ua = String(userAgent || "").slice(0, 160);
+	if (/iPhone|iPad|iPod/i.test(ua)) return "iPhone / iPad";
+	if (/Android/i.test(ua)) return /Firefox/i.test(ua) ? "Android · Firefox" : "Android · Chrome";
+	if (/Firefox/i.test(ua)) return "Firefox";
+	if (/Edg\//i.test(ua)) return "Edge";
+	if (/Chrome/i.test(ua)) return "Chrome";
+	if (/Safari/i.test(ua)) return "Safari";
+	return "Navegador";
+}
+
+function trim() {
+	if (db.subscriptions.length <= MAX_SUBSCRIPTIONS) return;
+	db.subscriptions = db.subscriptions.slice(db.subscriptions.length - MAX_SUBSCRIPTIONS);
+}
+
+export function pushPublicKey() {
+	ensureKeys();
+	return db.vapid.publicKey;
+}
+
+export function subscribe({
+	username,
+	deviceId = "",
+	subscription,
+	userAgent = "",
+} = {}) {
+	const clean = cleanSubscription(subscription);
+	if (!clean) return { error: "invalid" };
+	if (!username) return { error: "forbidden" };
+	const device = String(deviceId || "").slice(0, 120);
+
+	// Un dispositivo pertenece a una sola cuenta: al entrar otra persona,
+	// se retiran las suscripciones anteriores de ese navegador. Las demás
+	// suscripciones del mismo usuario (otros dispositivos) se conservan.
+	if (device) {
+		db.subscriptions = db.subscriptions.filter(
+			(entry) => entry.deviceId !== device,
+		);
+	}
+	// El mismo endpoint solo puede estar una vez.
+	db.subscriptions = db.subscriptions.filter(
+		(entry) => entry.endpoint !== clean.endpoint,
+	);
+
+	const mine = db.subscriptions.filter((entry) => sameUser(entry.username, username));
+	if (mine.length >= MAX_PER_USER) {
+		const oldest = mine.sort(
+			(a, b) => new Date(a.createdAt) - new Date(b.createdAt),
+		)[0];
+		db.subscriptions = db.subscriptions.filter((entry) => entry.id !== oldest.id);
+	}
+
+	const entry = {
+		id: crypto.randomBytes(8).toString("hex"),
+		username,
+		deviceId: device,
+		endpoint: clean.endpoint,
+		keys: clean.keys,
+		label: labelFor(userAgent),
+		userAgent: String(userAgent || "").slice(0, 200),
+		createdAt: new Date().toISOString(),
+		lastSeen: new Date().toISOString(),
+	};
+	db.subscriptions.push(entry);
+	trim();
+	save();
+	return { ok: true, id: entry.id };
+}
+
+export function claimDevice({ deviceId, username } = {}) {
+	const device = String(deviceId || "");
+	if (!device || !username) return { removed: 0 };
+	const before = db.subscriptions.length;
+	db.subscriptions = db.subscriptions.filter(
+		(entry) => entry.deviceId !== device || sameUser(entry.username, username),
+	);
+	const removed = before - db.subscriptions.length;
+	if (removed) save();
+	return { removed };
+}
+
+export function unsubscribe({ username, endpoint = "", id = "" } = {}) {
+	const before = db.subscriptions.length;
+	db.subscriptions = db.subscriptions.filter((entry) => {
+		if (!sameUser(entry.username, username)) return true;
+		if (id && entry.id === String(id)) return false;
+		if (endpoint && entry.endpoint === String(endpoint)) return false;
+		return true;
+	});
+	const removed = before - db.subscriptions.length;
+	if (removed) save();
+	return { removed };
+}
+
+export function unsubscribeDevice({ deviceId, username } = {}) {
+	const device = String(deviceId || "");
+	const before = db.subscriptions.length;
+	db.subscriptions = db.subscriptions.filter(
+		(entry) =>
+			entry.deviceId !== device || !sameUser(entry.username, username),
+	);
+	const removed = before - db.subscriptions.length;
+	if (removed) save();
+	return { removed };
+}
+
+export function unsubscribeAll(username) {
+	const before = db.subscriptions.length;
+	db.subscriptions = db.subscriptions.filter(
+		(entry) => !sameUser(entry.username, username),
+	);
+	const removed = before - db.subscriptions.length;
+	if (removed) save();
+	return { removed };
+}
+
+export function listSubscriptions(username, currentDevice = "") {
+	return db.subscriptions
+		.filter((entry) => sameUser(entry.username, username))
+		.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+		.map((entry) => ({
+			id: entry.id,
+			label: entry.label,
+			createdAt: entry.createdAt,
+			lastSeen: entry.lastSeen,
+			current: Boolean(currentDevice) && entry.deviceId === currentDevice,
+		}));
+}
+
+export function subscriptionCount(username) {
+	return db.subscriptions.filter((entry) => sameUser(entry.username, username)).length;
+}
+
+export async function sendToUser(username, payload) {
+	const targets = db.subscriptions.filter((entry) => sameUser(entry.username, username));
+	if (!targets.length) return { sent: 0, removed: 0 };
+	let sent = 0;
+	let removed = 0;
+	const body = JSON.stringify(payload);
+	await Promise.all(
+		targets.map(async (entry) => {
+			try {
+				await webpush.sendNotification(
+					{ endpoint: entry.endpoint, keys: entry.keys },
+					body,
+					{ TTL: 600, urgency: "high" },
+				);
+				sent += 1;
+				entry.lastSeen = new Date().toISOString();
+			} catch (err) {
+				if (err?.statusCode === 404 || err?.statusCode === 410) {
+					db.subscriptions = db.subscriptions.filter((item) => item.id !== entry.id);
+					removed += 1;
+				}
+			}
+		}),
+	);
+	if (removed) save();
+	return { sent, removed };
+}
+
+export function flushPush() {
+	save();
+}
+
+load();
+configure();

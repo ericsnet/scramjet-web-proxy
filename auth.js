@@ -236,6 +236,24 @@ function isEffectivelyBlocked(user) {
 	return false;
 }
 
+export function normalizeNotify(value) {
+	const input = value && typeof value === "object" ? value : {};
+	return {
+		dm: input.dm !== false,
+		mentions: input.mentions !== false,
+		all: input.all === true,
+		preview: input.preview !== false,
+	};
+}
+
+export function setUserNotify(username, value) {
+	const user = getUser(username);
+	if (!user) return { error: "notfound" };
+	db.users[user.username].notify = normalizeNotify(value);
+	save();
+	return { ok: true, notify: normalizeNotify(value) };
+}
+
 export function listUsers() {
 	const now = Date.now();
 	return Object.entries(db.users)
@@ -260,6 +278,7 @@ export function listUsers() {
 				siteMessages: u.siteMessages && typeof u.siteMessages === "object" ? u.siteMessages : {},
 				unblockOverrides: Array.isArray(u.unblockOverrides) ? u.unblockOverrides : [],
 				lang: u.lang || "",
+				notify: normalizeNotify(u.notify),
 				schedule: u.schedule || null,
 				mfaEnabled: !!u.mfa?.enabled,
 				mustChangePassword: !!u.mustChangePassword,
@@ -302,6 +321,7 @@ export function getUser(username) {
 		roles: Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role],
 		blockedUntil: until,
 		effectivelyBlocked: !!user.blocked || !!until,
+		notify: normalizeNotify(user.notify),
 		icon: avatarInfo(name),
 	};
 }
@@ -1038,6 +1058,7 @@ export function getSession(req) {
 		mustChangePassword: !!user.mustChangePassword,
 		lang: user.lang || "",
 		group: user.group || "",
+		notify: normalizeNotify(user.notify),
 		usageOptOut: !!user.usageOptOut,
 	};
 }

@@ -1223,6 +1223,7 @@
 		const url = new URL(location.href);
 		if (channelId === "general") url.searchParams.delete("channel");
 		else url.searchParams.set("channel", channelId);
+		url.searchParams.delete("message");
 		history.replaceState(null, "", url);
 		for (const item of channelList?.querySelectorAll("[data-channel-id]") || []) {
 			item.classList.toggle("active", item.dataset.channelId === channelId);
@@ -2304,6 +2305,22 @@
 			markRead();
 		}
 	});
+	const initialParams = new URLSearchParams(location.search);
+	const focusMessageId = initialParams.get("message");
+	if (focusMessageId) {
+		for (const delay of [400, 900, 1600]) {
+			setTimeout(() => {
+				const node = box.querySelector(
+					`[data-chat-id="${CSS.escape(focusMessageId)}"]`,
+				);
+				if (!node) return;
+				node.scrollIntoView({ block: "center", behavior: "smooth" });
+				node.classList.add("chat-message-focus");
+				setTimeout(() => node.classList.remove("chat-message-focus"), 3000);
+			}, delay);
+		}
+	}
+
 	markChatPresence(true);
 	setInterval(refresh, 5000);
 	setInterval(refreshChannels, 15000);

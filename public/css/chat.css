@@ -3852,3 +3852,9 @@ body.chat-body .chat-app .badge.role-qa { color: var(--role-qa-ink); }
 body.chat-body .chat-app .badge.role-moderator { color: var(--role-moderator-ink); }
 body.chat-body .chat-app .badge.role-admin { color: var(--role-admin-ink); }
 body.chat-body .chat-app .badge.role-creator { color: var(--role-creator-ink); }
+
+/* Mensaje enfocado desde una notificación. */
+.chat-message.chat-message-focus .chat-bubble {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
