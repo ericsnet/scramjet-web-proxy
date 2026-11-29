@@ -3703,7 +3703,7 @@ app.get("/api/agenda", (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.json({
 		group: group?.name || "",
-		entries: group ? agendaUpcoming(group.id, Number(req.query.limit) || 3) : [],
+		entries: group ? agendaUpcoming(group.id, Number(req.query.limit) || 5, Date.now(), 14) : [],
 	});
 });
 

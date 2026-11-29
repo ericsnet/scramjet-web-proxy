@@ -282,12 +282,18 @@ export function agendaSubjects(groupId) {
 	return [...subjects].sort((a, b) => a.localeCompare(b, "es"));
 }
 
-export function agendaUpcoming(groupId, limit = 3, now = Date.now()) {
+export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14) {
 	const today = todayKey(now);
+	const until = addDays(today, Math.max(1, Number(days) || 14));
 	return db.entries
-		.filter((entry) => entry.groupId === groupId && entry.dueDate >= today)
+		.filter(
+			(entry) =>
+				entry.groupId === groupId &&
+				entry.dueDate >= today &&
+				entry.dueDate <= until,
+		)
 		.sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
-		.slice(0, Math.max(1, Math.min(10, Number(limit) || 3)))
+		.slice(0, Math.max(1, Math.min(5, Number(limit) || 5)))
 		.map((entry) => ({
 			id: entry.id,
 			subject: entry.subject,
