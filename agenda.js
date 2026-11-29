@@ -22,6 +22,12 @@ export const AGENDA_TYPES = Object.freeze({
 	aviso: "Aviso",
 });
 
+const DONEABLE_TYPES = new Set(["tarea", "trabajo"]);
+
+export function isDoneableType(type) {
+	return DONEABLE_TYPES.has(String(type || ""));
+}
+
 export const AGENDA_STATUS = Object.freeze({
 	clase: "De la clase",
 	confirmada: "Confirmada",
@@ -203,6 +209,7 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 		title: entry.title,
 		notes: entry.notes,
 		type: entry.type,
+		doneable: isDoneableType(entry.type),
 		dueDate: entry.dueDate,
 		dueTime: entry.dueTime,
 		link: entry.link,
@@ -433,6 +440,7 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 	entry.title = clean.title;
 	entry.notes = clean.notes;
 	entry.type = clean.type;
+	if (!isDoneableType(clean.type)) entry.doneBy = {};
 	entry.dueDate = clean.dueDate;
 	entry.dueTime = clean.dueTime;
 	entry.link = clean.link;
@@ -480,6 +488,7 @@ export function setAgendaDone({ id, viewer, done = true }) {
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
 	if (!viewer) return { error: "forbidden" };
+	if (!isDoneableType(entry.type)) return { error: "not-doneable" };
 	if (!entry.doneBy) entry.doneBy = {};
 	if (done) entry.doneBy[viewer] = new Date().toISOString();
 	else delete entry.doneBy[viewer];

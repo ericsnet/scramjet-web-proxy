@@ -3614,6 +3614,7 @@ const AGENDA_ERRORS = {
 	empty: "Pega al menos una línea CSV.",
 	slug: "La URL personalizada no es válida.",
 	"slug-taken": "Esa URL ya está en uso por otra entrada.",
+	"not-doneable": "Los exámenes y avisos no se marcan como hechos.",
 };
 
 const AGENDA_OK = {

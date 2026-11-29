@@ -1413,11 +1413,13 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
 	const total = Math.max(memberCount || 0, entry.done || 0, 1);
 	const percent = Math.min(100, Math.round(((entry.done || 0) / total) * 100));
 	const due = agendaDueLabel(entry, today);
-	const doneForm = `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/done" class="agenda-done">
+	const doneForm = entry.doneable
+		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/done" class="agenda-done">
       <input type="hidden" name="next" value="${esc(returnTo)}">
       <input type="hidden" name="done" value="${entry.mine ? "0" : "1"}">
       <button class="small${entry.mine ? " primary-small" : ""}" type="submit">${entry.mine ? "Hecho" : "Marcar hecho"}</button>
-    </form>`;
+    </form>`
+		: "";
 	const deleteForm = entry.canDelete
 		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/delete" onsubmit="return confirm('¿Eliminar esta entrada de la agenda?')">
       <input type="hidden" name="next" value="${esc(deleteTo)}">
@@ -1446,7 +1448,7 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
 	const author = entry.author
 		? `<span class="agenda-author">Creada por ${esc(entry.author)} · ${esc(roleLabel(entry.authorRole))}</span>`
 		: "";
-	return `<li class="agenda-item${entry.mine ? " is-done" : ""}">
+	return `<li class="agenda-item${entry.doneable && entry.mine ? " is-done" : ""}">
   ${agendaDateBlock(entry)}
   <div class="agenda-body">
     <div class="agenda-meta">
@@ -1458,10 +1460,14 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
     <h3>${entry.slug ? `<a class="agenda-title-link" href="/agenda/e/${encodeURIComponent(entry.slug)}">${esc(entry.title)}</a>` : esc(entry.title)}</h3>
     ${entry.notes ? `<p class="agenda-notes">${esc(entry.notes)}</p>` : ""}
     ${entry.link ? `<a class="agenda-link" href="${esc(entry.link)}" target="_blank" rel="noopener noreferrer">Abrir enlace</a>` : ""}
-    <div class="agenda-progress" title="${esc(entry.done)} de ${esc(total)} han terminado">
+    ${
+			entry.doneable
+				? `<div class="agenda-progress" title="${esc(entry.done)} de ${esc(total)} han terminado">
       <span class="agenda-progress-bar"><i style="width:${percent}%"></i></span>
       <small>${esc(entry.done)} de ${esc(total)} han terminado</small>
-    </div>
+    </div>`
+				: ""
+		}
     <div class="agenda-actions">
       ${doneForm}
       ${entry.canEdit ? agendaEditForm(entry, returnTo) : ""}
@@ -1650,7 +1656,7 @@ export function agendaAdminPage({
       <td>${agendaTypeBadge(entry.type)}</td>
       <td>${agendaStatusBadge(entry.status)}</td>
       ${canPickGroup ? `<td>${entry.author ? `${esc(entry.author)}<br><span class="muted">${esc(roleLabel(entry.authorRole))}</span>` : "—"}</td>` : ""}
-      <td class="num">${esc(entry.done)}</td>
+      <td class="num">${entry.doneable ? esc(entry.done) : "—"}</td>
       <td>${entry.reports ? `<details><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((report) => `<li><strong>${esc(report.username || "Anónimo")}</strong>: ${esc(report.reason)}</li>`).join("")}</ul></details>` : "—"}</td>
       <td class="actions">
         ${
