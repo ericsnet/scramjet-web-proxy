@@ -3921,8 +3921,12 @@ app.get("/api/history", (req, res) => {
 	});
 });
 
+function canClearOwnHistory(req) {
+	return req.user?.role === "creator" || getSettings().allowUserHistoryClear;
+}
+
 app.post("/api/account/history/clear", sameOrigin, (req, res) => {
-	if (!getSettings().allowUserHistoryClear) {
+	if (!canClearOwnHistory(req)) {
 		return res.redirect(303, "/history?error=disabled");
 	}
 	clearActivity(req.user.username);
@@ -4268,7 +4272,7 @@ app.get("/history", (req, res) => {
 			page,
 			pages: Math.max(1, Math.ceil(total / limit)),
 			...filters,
-			canClear: settings.allowUserHistoryClear,
+			canClear: req.user.role === "creator" || settings.allowUserHistoryClear,
 			notice:
 				req.query.ok === "cleared"
 					? "Historial vaciado."
@@ -4312,7 +4316,7 @@ app.get("/history.csv", (req, res) => {
 });
 
 app.post("/api/account/history/:id/delete", sameOrigin, (req, res) => {
-	if (!getSettings().allowUserHistoryClear) {
+	if (!canClearOwnHistory(req)) {
 		return res.status(403).type("text/plain").send("No autorizado.");
 	}
 	const result = deleteActivity(req.user.username, String(req.params.id || ""));
@@ -4333,7 +4337,7 @@ app.post("/api/account/history/:id/delete", sameOrigin, (req, res) => {
 });
 
 app.post("/api/account/history/delete-range", sameOrigin, (req, res) => {
-	if (!getSettings().allowUserHistoryClear) {
+	if (!canClearOwnHistory(req)) {
 		return res.status(403).type("text/plain").send("No autorizado.");
 	}
 	const from = new Date(`${String(req.body.from || "").slice(0, 10)}T00:00:00`).getTime();
