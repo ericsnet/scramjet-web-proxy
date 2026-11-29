@@ -138,11 +138,13 @@ export function listAudit({
 	limit = 300,
 	excludeActors = [],
 	excludeTargets = [],
+	excludeActions = [],
 } = {}) {
 	const wantedActor = String(actor || "").toLowerCase();
 	const wantedAction = String(action || "").toLowerCase();
 	const hiddenActors = new Set(excludeActors.map((v) => String(v).toLowerCase()));
 	const hiddenTargets = new Set(excludeTargets.map((v) => String(v).toLowerCase()));
+	const hiddenActions = excludeActions.map((v) => String(v).toLowerCase());
 	const out = [];
 	for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
 		const e = events[i];
@@ -150,6 +152,7 @@ export function listAudit({
 		if (wantedAction && String(e.action).toLowerCase() !== wantedAction) continue;
 		if (hiddenActors.has(String(e.actor).toLowerCase())) continue;
 		if (hiddenTargets.has(String(e.target).toLowerCase())) continue;
+		if (hiddenActions.some((prefix) => String(e.action).toLowerCase().startsWith(prefix))) continue;
 		out.push(e);
 	}
 	return out;

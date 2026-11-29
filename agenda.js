@@ -170,6 +170,7 @@ function canEdit(entry, viewer, role, viewerGroup = "") {
 
 function decorate(entry, viewer, role, viewerGroup = "") {
 	const staff = isStaff(role);
+	const showAuthor = canChooseGroup(role);
 	const verifyScope =
 		canChooseGroup(role) ||
 		(role === "moderator" && Boolean(viewerGroup) && entry.groupId === viewerGroup);
@@ -186,14 +187,15 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 		status: entry.status,
 		createdAt: entry.createdAt,
 		updatedAt: entry.updatedAt,
-		author: staff ? entry.createdBy : "",
-		authorRole: staff ? entry.createdByRole : "",
+		author: showAuthor ? entry.createdBy : "",
+		authorRole: showAuthor ? entry.createdByRole : "",
 		done: Object.keys(entry.doneBy || {}).length,
 		mine: Boolean(viewer && entry.doneBy && entry.doneBy[viewer]),
 		reports: staff ? (entry.reports || []).length : 0,
+		canSeeReports: staff,
 		reportList: staff
 			? (entry.reports || []).map((report) => ({
-					username: report.username,
+					username: showAuthor ? report.username : "",
 					reason: report.reason,
 					at: report.at,
 				}))

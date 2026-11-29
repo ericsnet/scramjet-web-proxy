@@ -1430,9 +1430,9 @@ function agendaItem(entry, { today, memberCount, returnTo }) {
       <button class="small" type="submit">Marcar fiable</button>
     </form>`
 		: "";
-	const report = entry.author
+	const report = entry.canSeeReports
 		? (entry.reportList || []).length
-			? `<details class="agenda-reports"><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((item) => `<li><strong>${esc(item.username)}</strong>: ${esc(item.reason)}</li>`).join("")}</ul></details>`
+			? `<details class="agenda-reports"><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((item) => `<li><strong>${esc(item.username || "Anónimo")}</strong>: ${esc(item.reason)}</li>`).join("")}</ul></details>`
 			: ""
 		: `<details class="agenda-report">
       <summary>Avisar de un error</summary>
@@ -1622,9 +1622,9 @@ export function agendaAdminPage({
       <td><a href="/agenda?group=${encodeURIComponent(entry.groupId)}"><strong>${esc(entry.title)}</strong></a><br><span class="muted">${esc(entry.subject)}</span></td>
       <td>${agendaTypeBadge(entry.type)}</td>
       <td>${agendaStatusBadge(entry.status)}</td>
-      <td>${entry.author ? `${esc(entry.author)}<br><span class="muted">${esc(roleLabel(entry.authorRole))}</span>` : "—"}</td>
+      ${canPickGroup ? `<td>${entry.author ? `${esc(entry.author)}<br><span class="muted">${esc(roleLabel(entry.authorRole))}</span>` : "—"}</td>` : ""}
       <td class="num">${esc(entry.done)}</td>
-      <td>${entry.reports ? `<details><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((report) => `<li><strong>${esc(report.username)}</strong>: ${esc(report.reason)}</li>`).join("")}</ul></details>` : "—"}</td>
+      <td>${entry.reports ? `<details><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((report) => `<li><strong>${esc(report.username || "Anónimo")}</strong>: ${esc(report.reason)}</li>`).join("")}</ul></details>` : "—"}</td>
       <td class="actions">
         ${
 					entry.canVerify
@@ -1677,8 +1677,8 @@ ${importBox}
   <h2>Entradas (${esc(entries.length)})</h2>
   <div class="table-wrap">
     <table class="table agenda-admin-table">
-      <thead><tr><th>Fecha</th><th>Grupo</th><th>Título</th><th>Tipo</th><th>Estado</th><th>Autor</th><th class="num">Hecho</th><th>Avisos</th><th></th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="9" class="empty">No hay entradas.</td></tr>'}</tbody>
+      <thead><tr><th>Fecha</th><th>Grupo</th><th>Título</th><th>Tipo</th><th>Estado</th>${canPickGroup ? "<th>Autor</th>" : ""}<th class="num">Hecho</th><th>Avisos</th><th></th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="${canPickGroup ? 9 : 8}" class="empty">No hay entradas.</td></tr>`}</tbody>
     </table>
   </div>
 </div>

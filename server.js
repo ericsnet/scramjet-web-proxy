@@ -5487,12 +5487,14 @@ app.post("/api/admin/chat/clear", requireAdmin, sameOrigin, (req, res) => {
 
 app.get("/admin/audit", requireStaff, (req, res) => {
 	const hidden = req.user.role === "creator" ? [] : [...creatorNameSet()];
+	const admin = isAdminRole(req.user.role);
 	const filters = {
 		actor: String(req.query.actor || ""),
 		action: String(req.query.action || ""),
 		limit: 300,
 		excludeActors: hidden,
 		excludeTargets: hidden,
+		excludeActions: admin ? [] : ["agenda."],
 	};
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
@@ -5502,7 +5504,7 @@ app.get("/admin/audit", requireStaff, (req, res) => {
 			users: listUsers().filter(
 				(u) => req.user.role === "creator" || u.role !== "creator",
 			),
-			actions: auditActions(),
+			actions: auditActions().filter((action) => admin || !action.startsWith("agenda.")),
 			filters,
 			canManage: isAdminRole(req.user.role),
 			integrity: verifyAudit(),
