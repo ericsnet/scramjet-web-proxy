@@ -35,7 +35,7 @@
 	};
 	const renderUser = (entry) => {
 		const current = entry.current;
-		const canKick = String(entry.username || "").toLowerCase() !== currentUser;
+		const canKick = entry.canKick === true;
 		const streams = (entry.streams || [])
 			.map(
 				(stream) =>

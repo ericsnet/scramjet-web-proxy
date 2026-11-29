@@ -337,7 +337,7 @@ function appSidebar(user) {
 		admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
 		admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.inbox));
 	}
-	if (isAdmin) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
+	if (isCreator) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
 	if (isStaff) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.chart));
 	if (isAdmin) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.chart));
 
@@ -2954,7 +2954,7 @@ export function sessionsPage({
   <td class="mono">${esc(fmtDate(s.createdAt))}</td>
   <td class="mono">${esc(fmtDate(s.lastSeenAt))}</td>
   <td>${
-		s.id === currentId
+		s.id === currentId || !s.canRevoke
 			? ""
 			: `<form method="post" action="/api/admin/sessions/${encodeURIComponent(s.id)}/revoke">
       <button class="small danger" type="submit">Cerrar</button>
@@ -3362,7 +3362,7 @@ export function monitorPage({ user, snapshot = {} } = {}) {
 	const stats = snapshot.stats || {};
 	const userCard = (entry) => {
 		const current = entry.current;
-		const canKick = String(entry.username).toLowerCase() !== String(user.username).toLowerCase();
+		const canKick = entry.canKick === true;
 		const streams = (entry.streams || [])
 			.map((stream) => `<span class="monitor-stream" title="${esc(stream.host)}:${esc(stream.port)}">${esc(stream.host)}:${esc(stream.port)}</span>`)
 			.join("");

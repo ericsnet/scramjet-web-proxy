@@ -4826,6 +4826,9 @@ function monitorSnapshot(req) {
 			username: entry.username,
 			role: entry.role,
 			icon: entry.icon,
+			canKick:
+				String(entry.username).toLowerCase() !== String(req.user.username).toLowerCase() &&
+				canManageRole(req.user.role, entry.role),
 			online: now - new Date(entry.lastActiveAt).getTime() < 5 * 60 * 1000,
 			ips: [...entry.ips].filter(Boolean).slice(0, 4),
 			sessions: entry.sessions,
@@ -4947,9 +4950,14 @@ app.get("/admin/sessions", requireStaff, (req, res) => {
 	)
 		? wanted
 		: "";
-	const sessions = hideCreatorData(req, listSessions(), (s) => s.username).filter(
-		(s) => !filter || s.username.toLowerCase() === filter.toLowerCase(),
-	);
+	const sessions = hideCreatorData(req, listSessions(), (s) => s.username)
+		.filter((s) => !filter || s.username.toLowerCase() === filter.toLowerCase())
+		.map((session) => ({
+			...session,
+			canRevoke:
+				session.id !== req.user.id &&
+				canManageUser(req, getUser(session.username), { allowSelf: true }),
+		}));
 	const notice =
 		req.query.ok === "revoked"
 			? "Sesión cerrada."
@@ -4967,10 +4975,7 @@ app.post("/api/admin/sessions/:id/revoke", requireStaff, sameOrigin, (req, res) 
 	const info = listSessions().find((s) => s.id === req.params.id);
 	if (!info) return res.redirect(303, "/admin/sessions?error=notfound");
 	const targetUser = getUser(info.username);
-	if (targetUser?.role === "creator") {
-		return res.redirect(303, "/admin/sessions?error=forbidden");
-	}
-	if (targetUser?.role === "admin" && !isAdminRole(req.user.role)) {
+	if (!canManageUser(req, targetUser, { allowSelf: true })) {
 		return res.redirect(303, "/admin/sessions?error=forbidden");
 	}
 	const session = revokeSessionById(req.params.id);
@@ -5511,6 +5516,7 @@ app.get("/admin/audit", requireStaff, (req, res) => {
 			actions: auditActions().filter((action) => admin || !action.startsWith("agenda.")),
 			filters,
 			canManage: isAdminRole(req.user.role),
+			canClear: req.user.role === "creator",
 			integrity: verifyAudit(),
 			notice: req.query.ok === "cleared" ? "Auditoría vaciada." : "",
 		}),
@@ -5714,6 +5720,14 @@ app.post("/api/admin/users/import", requireAdmin, sameOrigin, (req, res) => {
 	res.json({ created, errors });
 });
 
+function canManageUser(req, target, { allowSelf = false } = {}) {
+	if (!target) return false;
+	if (allowSelf && target.username.toLowerCase() === req.user.username.toLowerCase()) {
+		return true;
+	}
+	return canManageRole(req.user.role, target.role);
+}
+
 app.post("/api/admin/users/:username/mfa-reset", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
@@ -5732,6 +5746,9 @@ app.post("/api/admin/users/:username/password", requireAdmin, sameOrigin, (req, 
 	const target = req.params.username;
 	const targetUser = getUser(target);
 	if (!targetUser) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, targetUser, { allowSelf: true })) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const result = setPassword(target, String(req.body.password || ""), req.user.role);
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
 	audit(req, "user.password", targetUser.username);
@@ -5963,6 +5980,11 @@ app.post("/api/admin/users/:username/group", requireStaff, sameOrigin, (req, res
 
 app.post("/api/admin/users/:username/role", requireAdmin, sameOrigin, (req, res) => {
 	const target = req.params.username;
+	const targetUser = getUser(target);
+	if (!targetUser) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, targetUser, { allowSelf: true })) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const roles = normalizeRoleList(req.body.roles ?? req.body.role);
 	if (!roles.length) return res.redirect(303, "/admin?error=invalid-role");
 	for (const role of roles) {
@@ -5985,7 +6007,7 @@ app.post("/api/admin/users/:username/role", requireAdmin, sameOrigin, (req, res)
 app.post("/api/admin/users/:username/block", requireStaff, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
-	if (target.role === "admin" && !isAdminRole(req.user.role)) {
+	if (!canManageUser(req, target)) {
 		return res.redirect(303, "/admin?error=forbidden");
 	}
 	if (target.username.toLowerCase() === req.user.username.toLowerCase()) {
@@ -6014,7 +6036,7 @@ app.post("/api/admin/users/:username/block", requireStaff, sameOrigin, (req, res
 app.post("/api/admin/users/:username/block-until", requireStaff, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
-	if (target.role === "admin" && !isAdminRole(req.user.role)) {
+	if (!canManageUser(req, target)) {
 		return res.redirect(303, "/admin?error=forbidden");
 	}
 	if (target.username.toLowerCase() === req.user.username.toLowerCase()) {
@@ -6038,6 +6060,9 @@ app.post("/api/admin/users/:username/block-until", requireStaff, sameOrigin, (re
 app.post("/api/admin/users/:username/notes", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, target, { allowSelf: true })) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const result = setNotes(target.username, String(req.body.notes || ""));
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
 	audit(req, "user.notes", target.username);
@@ -6047,6 +6072,9 @@ app.post("/api/admin/users/:username/notes", requireAdmin, sameOrigin, (req, res
 app.post("/api/admin/users/:username/block-message", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, target)) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const result = setBlockMessage(target.username, String(req.body.message || ""));
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
 	audit(req, "user.block_message", target.username);
@@ -6056,6 +6084,9 @@ app.post("/api/admin/users/:username/block-message", requireAdmin, sameOrigin, (
 app.post("/api/admin/users/:username/sites", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, target, { allowSelf: true })) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const result = setUserBlockedSites(target.username, String(req.body.sites || ""));
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
 	closeUserConnections(target.username);
@@ -6066,6 +6097,9 @@ app.post("/api/admin/users/:username/sites", requireAdmin, sameOrigin, (req, res
 app.post("/api/admin/users/:username/schedule", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, target, { allowSelf: true })) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const enabled = String(req.body.enabled) === "1";
 	const days = req.body.days === undefined
 		? []
@@ -6087,6 +6121,9 @@ app.post("/api/admin/users/:username/schedule", requireAdmin, sameOrigin, (req, 
 app.post("/api/admin/users/:username/must-change", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	if (!canManageUser(req, target)) {
+		return res.redirect(303, "/admin?error=forbidden");
+	}
 	const value = String(req.body.value) === "1";
 	const result = setMustChangePassword(target.username, value);
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
@@ -6098,10 +6135,7 @@ app.post("/api/admin/users/:username/must-change", requireAdmin, sameOrigin, (re
 app.post("/api/admin/users/:username/logout", requireStaff, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
-	if (target.role === "creator" && req.user.role !== "creator") {
-		return res.redirect(303, "/admin?error=forbidden");
-	}
-	if (target.role === "admin" && !isAdminRole(req.user.role)) {
+	if (!canManageUser(req, target)) {
 		return res.redirect(303, "/admin?error=forbidden");
 	}
 	if (target.username.toLowerCase() === req.user.username.toLowerCase()) {
@@ -6119,8 +6153,13 @@ app.post("/api/admin/users/:username/logout", requireStaff, sameOrigin, (req, re
 
 app.post("/api/admin/users/:username/delete", requireAdmin, sameOrigin, (req, res) => {
 	const target = req.params.username;
+	const targetUser = getUser(target);
+	if (!targetUser) return res.redirect(303, "/admin?error=notfound");
 	if (target.toLowerCase() === req.user.username.toLowerCase()) {
 		return res.redirect(303, "/admin?error=self");
+	}
+	if (!canManageUser(req, targetUser)) {
+		return res.redirect(303, "/admin?error=forbidden");
 	}
 	const result = deleteUser(target);
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
