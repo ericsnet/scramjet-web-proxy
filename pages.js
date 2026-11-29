@@ -178,7 +178,7 @@ function shell(title, body, { topbar = "", chatFab = true, wide = false, full = 
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#161513">
 <meta name="mobile-web-app-capable" content="yes">
@@ -263,7 +263,13 @@ ${topbar && chatFab ? `<a class="chat-fab" href="/chat" data-zone="fab" aria-lab
     document.body.classList.toggle("nav-open", open);
     if (toggle) toggle.setAttribute("aria-expanded", open ? "true" : "false");
   };
-  toggle?.addEventListener("click", () => setNav(!document.body.classList.contains("nav-open")));
+  toggle?.addEventListener("click", () => {
+    if (document.body.classList.contains("layout-chat")) {
+      document.getElementById("chat-sidebar-open")?.click();
+      return;
+    }
+    setNav(!document.body.classList.contains("nav-open"));
+  });
   backdrop?.addEventListener("click", () => setNav(false));
   document.getElementById("app-sidebar-close")?.addEventListener("click", () => setNav(false));
 

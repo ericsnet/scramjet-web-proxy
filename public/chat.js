@@ -2236,9 +2236,15 @@
 	document.addEventListener("pointerdown", () => markChatPresence(), { passive: true });
 	document.addEventListener("wheel", () => markChatPresence(), { passive: true });
 	document.addEventListener("keydown", () => markChatPresence());
+	const navToggle = document.getElementById("nav-toggle");
 	const setChatPanel = (panel = "") => {
 		if (!chatApp) return;
 		chatApp.classList.toggle("sidebar-open", panel === "sidebar");
+		if (navToggle) {
+			const open = panel === "sidebar";
+			navToggle.setAttribute("aria-label", open ? "Cerrar canales" : "Abrir canales");
+			navToggle.title = open ? "Cerrar canales" : "Abrir canales";
+		}
 		chatApp.classList.toggle("details-open", panel === "details");
 	};
 	document.getElementById("chat-sidebar-open")?.addEventListener("click", () => {
@@ -2305,6 +2311,15 @@
 			markRead();
 		}
 	});
+	const syncViewportHeight = () => {
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		document.documentElement.style.setProperty("--chat-vh", `${Math.round(viewport.height)}px`);
+	};
+	window.visualViewport?.addEventListener("resize", syncViewportHeight);
+	window.visualViewport?.addEventListener("scroll", syncViewportHeight);
+	syncViewportHeight();
+
 	const initialParams = new URLSearchParams(location.search);
 	const focusMessageId = initialParams.get("message");
 	if (focusMessageId) {
