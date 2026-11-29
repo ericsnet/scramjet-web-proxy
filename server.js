@@ -6152,7 +6152,24 @@ app.get("/sw.js", (req, res) => {
 	res.type("application/javascript").sendFile(path.join(__dirname, "sw.js"));
 });
 
-app.get(["/", "/index.html"], (req, res, next) => {
+function landingHtml() {
+	const file = path.join(__dirname, "public/index.html");
+	let html = fs.readFileSync(file, "utf8");
+	return html.replace(
+		/(href|src)="(\/[^"?]+\.(?:css|js))(?:\?v=[^"]*)?"/g,
+		(match, attr, url) => {
+			try {
+				const assetPath = path.join(__dirname, "public", url.replace(/^\//, ""));
+				const version = Math.floor(fs.statSync(assetPath).mtimeMs).toString(36);
+				return `${attr}="${url}?v=${version}"`;
+			} catch {
+				return match;
+			}
+		},
+	);
+}
+
+app.get(["/", "/index.html"], (req, res) => {
 	if (isStaffRole(req.user.role) && !getSettings().proxyAllowStaffBrowsing) {
 		return res.status(403).set("Cache-Control", "no-store").type("html").send(
 			blockedPage({
@@ -6163,7 +6180,8 @@ app.get(["/", "/index.html"], (req, res, next) => {
 			}),
 		);
 	}
-	next();
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(landingHtml());
 });
 
 app.use((req, res, next) => {
