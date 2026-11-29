@@ -1085,6 +1085,20 @@ function chatUserMeta() {
 	return map;
 }
 
+function decorateChatChannels(channels, meta = chatUserMeta()) {
+	for (const channel of channels) {
+		if (channel.type !== "dm") continue;
+		const peer = meta.get(
+			String(channel.aliasTarget || channel.name || "").toLowerCase(),
+		);
+		if (!peer) continue;
+		channel.icon = peer.icon || null;
+		channel.role = peer.role || "user";
+		channel.roles = peer.roles || [peer.role || "user"];
+	}
+	return channels;
+}
+
 function enrichChatMessage(message, user, meta) {
 	const own =
 		String(message.username).toLowerCase() ===
@@ -3024,7 +3038,9 @@ app.get("/chat", (req, res) => {
 				: friendNotices[req.query.ok] || "";
 	const error = CHAT_ERRORS[req.query.error] || FRIEND_ERRORS[req.query.error] || "";
 	const roles = chatUserMeta();
-	const channels = settings.chatEnabled ? listChatChannels(req.user.username) : [];
+	const channels = settings.chatEnabled
+		? decorateChatChannels(listChatChannels(req.user.username), roles)
+		: [];
 	const onlineUsers = settings.chatShowOnline
 		? hideCreatorData(req, chatOnlineUsers(), (name) => name)
 		: [];
@@ -3116,7 +3132,7 @@ app.get("/api/chat/channels", (req, res) => {
 		: [];
 	res.set("Cache-Control", "no-store");
 	res.json({
-		channels: listChatChannels(req.user.username),
+		channels: decorateChatChannels(listChatChannels(req.user.username)),
 		online,
 		onlineIcons: chatOnlineIcons(online),
 	});
@@ -3138,7 +3154,7 @@ app.post("/api/chat/channels/dm", sameOrigin, (req, res) => {
 	}
 	const result = getOrCreateDmChannel(req.user.username, target.username);
 	if (result.error) return res.status(400).json({ error: result.error });
-	res.status(201).json({ channel: result.channel });
+	res.status(201).json({ channel: decorateChatChannels([result.channel])[0] });
 });
 
 app.post("/api/chat/channels/group", sameOrigin, (req, res) => {

@@ -1932,6 +1932,10 @@ export function chatPage({
 				: channel.type === "group"
 					? "G"
 					: channel.name.slice(0, 1).toUpperCase();
+	const channelAvatar = (channel) =>
+		channel?.type === "dm" && channel.icon?.url
+			? `<img src="${esc(channel.icon.url)}" alt="">`
+			: esc(channelIcon(channel));
 	const onlineSet = new Set(
 		(Array.isArray(onlineUsers) ? onlineUsers : []).map((name) =>
 			String(name).toLowerCase(),
@@ -1955,7 +1959,7 @@ export function chatPage({
 	const channelItems = channels
 		.map(
 			(channel) => `<button type="button" class="chat-channel-item${channel.id === currentChannel ? " active" : ""}" data-channel-id="${esc(channel.id)}">
-  <span class="chat-channel-avatar">${esc(channelIcon(channel))}</span>
+  <span class="chat-channel-avatar">${channelAvatar(channel)}</span>
   <span class="chat-channel-text"><strong>${esc(channel.name)}</strong><small>${channel.type === "public" ? "Canal público" : channel.type === "class" ? "Grupo de clase" : channel.type === "group" ? "Grupo" : "Privado"}${channelPresence(channel) ? ` · <span class="chat-channel-presence">${esc(channelPresence(channel))}</span>` : ""}</small></span>
   ${channel.unread ? `<span class="chat-unread">${channel.unread > 99 ? "99+" : channel.unread}</span>` : ""}
 </button>`,
@@ -2188,7 +2192,7 @@ export function chatPage({
   <section class="chat-main">
     <header class="chat-header">
       <div class="chat-header-info">
-        <span class="chat-channel-avatar large">${esc(channelIcon(currentInfo))}</span>
+        <span class="chat-channel-avatar large">${channelAvatar(currentInfo)}</span>
         <div>
           <h1 id="chat-channel-name">${esc(currentInfo.name)}</h1>
           <p><span id="chat-channel-meta">${esc(channelMeta)}</span></p>

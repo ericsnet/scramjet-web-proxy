@@ -106,6 +106,20 @@
 					? "G"
 					: String(channel.name || "?").slice(0, 1).toUpperCase();
 
+	function renderChannelAvatar(channel, element) {
+		if (!element) return;
+		element.replaceChildren();
+		if (channel.type === "dm" && channel.icon?.url) {
+			const image = document.createElement("img");
+			image.src = channel.icon.url;
+			image.alt = "";
+			image.loading = "lazy";
+			element.appendChild(image);
+			return;
+		}
+		element.textContent = channelIcon(channel);
+	}
+
 	function showError(text) {
 		if (!errorEl) return;
 		errorEl.textContent = text;
@@ -1101,6 +1115,10 @@
 	function updateHeader() {
 		const channel = channelsCache.find((item) => item.id === channelId);
 		if (!channel) return;
+		renderChannelAvatar(
+			channel,
+			document.querySelector(".chat-header .chat-channel-avatar"),
+		);
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
 			channelMeta.textContent =
@@ -1148,7 +1166,7 @@
 			button.dataset.channelId = channel.id;
 			const avatar = document.createElement("span");
 			avatar.className = "chat-channel-avatar";
-			avatar.textContent = channelIcon(channel);
+			renderChannelAvatar(channel, avatar);
 			const text = document.createElement("span");
 			text.className = "chat-channel-text";
 			const title = document.createElement("strong");
