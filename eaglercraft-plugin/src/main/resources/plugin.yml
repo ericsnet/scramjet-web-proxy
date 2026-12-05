@@ -1,0 +1,20 @@
+name: ProxyPlayerWorlds
+main: net.eric.proxyworlds.ProxyPlayerWorlds
+version: ${project.version}
+author: Eric
+description: Mundos privados persistentes por jugador con invitados.
+commands:
+  myworld:
+    description: Gestiona tu mundo privado
+    usage: /myworld help
+    aliases: [mw]
+permissions:
+  proxyworlds.use:
+    description: Usar el sistema de mundos
+    default: true
+  proxyworlds.admin:
+    description: Administrar todos los mundos
+    default: op
+  proxyworlds.offline:
+    description: Entrar en mundos cuyo dueno esta desconectado
+    default: op

@@ -1,0 +1,15 @@
+name: ProxyRoles
+main: net.eric.proxyroles.ProxyRolesPlugin
+version: ${project.version}
+author: Eric
+description: Roles y permisos de Minecraft segun la cuenta del proxy.
+depend: [EaglercraftXServer]
+commands:
+  proxyrole:
+    description: Gestiona los roles de Minecraft
+    usage: /proxyrole help
+    aliases: [prole]
+permissions:
+  proxyroles.manage:
+    description: Cambiar roles manualmente
+    default: op

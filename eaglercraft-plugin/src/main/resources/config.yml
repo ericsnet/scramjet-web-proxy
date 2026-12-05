@@ -1,0 +1,28 @@
+# Mundo donde esperan los jugadores antes de autenticarse.
+lobby-world: world
+
+# Plantilla que se copia al crear el mundo de un jugador.
+template-dir: /srv/eaglercraft/template
+
+# Prefijo de las carpetas de mundos privados. El nombre final es pw_<uuid>.
+world-prefix: "pw_"
+
+# Tamano del borde de cada mundo, en bloques.
+border-size: 2000
+
+# Segundos sin jugadores antes de descargar un mundo.
+unload-delay-seconds: 30
+
+# Limite de mundos privados cargados a la vez.
+max-loaded-worlds: 8
+
+# Limite de invitados por mundo.
+max-members: 10
+
+# Permisos por defecto al invitar.
+default-build: true
+default-offline: false
+
+# Reglas de cada mundo privado.
+keep-inventory: true
+pvp: false
