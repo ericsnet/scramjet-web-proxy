@@ -1,0 +1,384 @@
+// Arcade car physics on an endless road, plus the driver layer: manual, cruise control and autodrive.
+// Steering convention: positive steer turns right. Car forward is (-sin yaw, -cos yaw) in xz.
+import { roadX, roadXd, roadY, curvature, heading, LANE, ROAD_HALF, EDGE } from './road.js';
+
+const G = 9.81;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+export class Vehicle {
+  constructor(spec) {
+    this.x = 0; this.z = 0; this.y = 0; this.yaw = 0; this.v = 0;
+    this.steer = 0; this.yawRate = 0; this.pitch = 0; this.roll = 0;
+    this.gear = 0; this.rpm = 800; this.shiftTimer = 0;
+    this.throttle = 0; this.brake = 0;
+    this.onShoulder = false; this.impact = 0; this.stuck = 0;
+    this.setSpec(spec);
+  }
+
+  setSpec(spec) {
+    this.spec = spec;
+    this.vmax = spec.stats.topSpeed / 3.6;
+    this.normalVmax = (spec.stats.normalTopSpeed ?? spec.stats.topSpeed) / 3.6;
+    this.speedLimit = this.normalVmax;
+    this.hyperGrip = 0;
+    this.hyper = false;
+    const n = spec.engine.character === 'electric' ? 1 : Math.max(1, spec.engine.gears);
+    this.gearTops = Array.from({ length: n }, (_, i) => this.vmax * ((i + 1) / n) ** 0.8);
+    this.gear = Math.min(this.gear, n - 1);
+  }
+
+  place(z, lane, dir) {
+    this.z = z;
+    this.x = roadX(z) + lane;
+    this.yaw = heading(z, dir);
+    this.y = roadY(z);
+    this.v = 0;
+    this.steer = 0;
+  }
+
+  // How far the car points away from the road direction it is closest to (0 = aligned).
+  get misalignment() {
+    return Math.abs(wrap(this.yaw - heading(this.z, this.dir)));
+  }
+
+  // Put the car back in the right-hand lane, facing along the road the way it was mostly heading.
+  recover() {
+    const dir = this.dir;
+    this.place(this.z, (dir < 0 ? 1 : -1) * LANE, dir);
+    this.stuck = 0;
+  }
+
+  get fx() { return -Math.sin(this.yaw); }
+  get fz() { return -Math.cos(this.yaw); }
+  // Travel direction along z based on where the car faces (-1 = toward -z, the default).
+  get dir() { return this.fz < 0 ? -1 : 1; }
+  get offset() { return this.x - roadX(this.z); }
+
+  // Full lock at walking pace; at speed, only as much angle as the tyres can hold
+  // (lateral grip of roughly 0.8-1g, so full steer at 80 km/h is a ~60 m turn).
+  maxSteerNow() {
+    const S = this.spec.stats, v = Math.abs(this.v);
+    const aLat = 5 + 5 * (S.grip + this.hyperGrip);
+    return Math.min(S.steer, Math.atan((aLat * this.spec.dims.wheelbase) / Math.max(v * v, 1)));
+  }
+
+  update(dt, c) {
+    const S = this.spec.stats, v = this.v;
+    this.throttle = c.throttle;
+    this.brake = c.brake;
+
+    const target = clamp(c.steer, -1, 1) * this.maxSteerNow();
+    // The wheels swing to full lock in about a quarter second whatever the lock is, so they feel the same at any speed.
+    const slew = Math.max(this.maxSteerNow(), 0.05) * 4 * dt;
+    this.steer += clamp(target - this.steer, -slew, slew);
+
+    let a = 0;
+    if (c.throttle > 0) {
+      const power = this.hyper ? 1 : Math.max(0, 1 - (v / this.vmax) ** 2.5);
+      a += v >= -0.3 ? S.accel * c.throttle * power : S.brake * c.throttle;
+    }
+    if (c.brake > 0) a -= v > 0.3 ? S.brake * c.brake : (v > -6 ? S.accel * 0.6 * c.brake : 0);
+    const drag = this.hyper ? 0.00001 : 0.00045;
+    const resist = 0.12 + (this.onShoulder ? 1.1 : 0) + drag * v * v + (c.throttle < 0.05 && v > 0 ? 0.3 + 0.5 * v / this.vmax : 0);
+    a -= G * Math.sin(this.pitch) * 0.6;
+    let nv = v + a * dt;
+    // Un freno muy brusco puede pasar de cero en un solo frame; el coche debe
+    // detenerse, no salir marcha atras.
+    if (c.brake > 0 && v > 0.3) nv = Math.max(0, nv);
+    // Resistance can only slow the car down, never push it back through zero.
+    nv = nv > 0 ? Math.max(0, nv - resist * dt) : Math.min(0, nv + resist * dt);
+    if (nv > this.speedLimit) {
+      // Above the current mode's limit (for example after leaving Furioso),
+      // coast down instead of snapping the speed instantly.
+      nv = v > this.speedLimit ? Math.min(nv, v) : this.speedLimit;
+    }
+    if (Math.abs(nv) < 0.04 && c.throttle === 0 && c.brake === 0) nv = 0;
+    this.v = nv;
+
+    this.yawRate = -(this.v / this.spec.dims.wheelbase) * Math.tan(this.steer) * (0.85 + 0.15 * S.grip);
+    this.yaw = wrap(this.yaw + this.yawRate * dt);
+    this.x += this.fx * this.v * dt;
+    this.z += this.fz * this.v * dt;
+
+    // At hyper speed the normal tyre model cannot follow a 279 m corner.
+    // Furioso's Hypersonic X rails itself to the road so the run stays
+    // readable instead of instantly hitting a barrier.
+    if (this.hyper && this.speedLimit > this.normalVmax && this.v > this.normalVmax) {
+      const travelDir = this.fz < 0 ? -1 : 1;
+      this.yaw = heading(this.z, travelDir);
+      this.x = roadX(this.z) + (travelDir < 0 ? 1 : -1) * LANE;
+      this.onShoulder = false;
+      this.stuck = 0;
+      this.impact = 0;
+    }
+
+    // Soft road edges: slide along them instead of leaving the road.
+    const rx = roadX(this.z), off = this.x - rx, lim = EDGE + 0.2;
+    this.onShoulder = Math.abs(off) > ROAD_HALF - 0.3;
+    this.impact = 0;
+    if (Math.abs(off) <= lim) this.stuck = 0;
+    else {
+      this.x = rx + Math.sign(off) * lim;
+      const roadYaw = heading(this.z, this.dir), delta = wrap(this.yaw - roadYaw);
+      this.impact = Math.abs(this.v * Math.sin(delta));
+      if (Math.abs(delta) > 1.2) {
+        // Nose into the barrier: stop. Reversing gets out; keep pushing forward and the car rights itself.
+        this.v = 0;
+        this.stuck += c.throttle > 0.3 ? dt : 0;
+        if (this.stuck > 1.2) this.recover();
+      } else {
+        // Keep only the speed along the barrier, scrape a little, and point slightly back inward.
+        this.v *= Math.cos(delta);
+        this.v -= Math.sign(this.v) * Math.min(Math.abs(this.v), 1.5 * dt);
+        // Of the two headings either side of the road direction, take the one that moves the car
+        // back toward the centre line (measured relative to the curving road, not world x).
+        const e = 0.03, s = Math.sign(this.v || 1), slope = roadXd(this.z);
+        const offRate = (y) => (-Math.sin(y) + slope * Math.cos(y)) * s;
+        this.yaw = Math.sign(offRate(roadYaw + e)) === -Math.sign(off) ? roadYaw + e : roadYaw - e;
+      }
+    }
+
+    const yf = roadY(this.z + this.fz * 1.4), yb = roadY(this.z - this.fz * 1.4);
+    this.pitch = Math.atan2(yf - yb, 2.8);
+    this.y = roadY(this.z);
+    this.roll += (clamp(this.yawRate * this.v * 0.012, -0.06, 0.06) - this.roll) * Math.min(1, dt * 5);
+
+    this.updateEngine(dt);
+  }
+
+  updateEngine(dt) {
+    const e = this.spec.engine, n = this.gearTops.length, speed = Math.abs(this.v);
+    this.shiftTimer = Math.max(0, this.shiftTimer - dt);
+    if (this.shiftTimer === 0) {
+      if (this.gear < n - 1 && speed > this.gearTops[this.gear] * 0.92) { this.gear++; this.shiftTimer = 0.35; }
+      else if (this.gear > 0 && speed < this.gearTops[this.gear - 1] * 0.6) { this.gear--; this.shiftTimer = 0.25; }
+    }
+    const frac = clamp(speed / this.gearTops[this.gear], 0, 1);
+    let target = e.idle + (e.redline - e.idle) * 0.95 * frac ** 0.9;
+    if (speed < 0.5) target = e.idle + this.throttle * 1400;
+    if (this.shiftTimer > 0.2) target *= 0.85;
+    this.rpm += (target - this.rpm) * Math.min(1, dt * 8);
+  }
+
+  get gearLabel() {
+    if (this.v < -0.3) return 'R';
+    if (Math.abs(this.v) < 0.3 && this.throttle === 0) return 'N';
+    return this.gearTops.length === 1 ? 'D' : `D${this.gear + 1}`;
+  }
+}
+
+// ---------------------------------------------------------------- driver
+
+export const MODES = { manual: 'Manual', cruise: 'Cruise', auto: 'Autodrive', furious: 'Furioso' };
+
+export class Driver {
+  constructor(vehicle) {
+    this.car = vehicle;
+    this.mode = 'manual';
+    this.setSpeed = 22;
+    this.laneOff = LANE;
+    this.overtaking = null;
+    this.plannedOff = null;
+    this.integral = 0;
+    this.boosting = false;
+    this.onEvent = () => {};
+  }
+
+  setMode(mode) {
+    if (mode === this.mode) return;
+    if (mode !== 'manual' && this.mode === 'manual') this.setSpeed = Math.max(this.car.v, 8);
+    if (mode === 'auto') {
+      this.setSpeed = this.car.normalVmax;
+      this.laneOff = this.car.offset;
+    } else if (mode === 'furious') {
+      this.setSpeed = this.car.vmax;
+      this.laneOff = this.car.offset;
+    }
+    this.mode = mode;
+    this.overtaking = null;
+    this.plannedOff = null;
+    this.integral = 0;
+  }
+
+  toggleAuto() { this.setMode(this.mode === 'auto' || this.mode === 'furious' ? 'manual' : 'auto'); }
+  toggleCruise() { this.setMode(this.mode === 'manual' ? 'cruise' : 'manual'); }
+  adjustSpeed(delta) {
+    this.setSpeed = clamp(this.setSpeed + delta, 3, this.car.vmax);
+    if (this.mode === 'manual') this.setMode('cruise');
+  }
+
+  holdSpeed(target, dt) {
+    if (target <= 0.5) {
+      return { throttle: 0, brake: this.car.v > 0.05 ? 1 : 0 };
+    }
+    const err = target - this.car.v;
+    // Brake firmly and early when the plan asks for less speed. The old
+    // controller waited for a large error and then used only part of the
+    // brakes, which made fast cars overshoot every corner.
+    if (err < -0.8) {
+      this.integral = 0;
+      return { throttle: 0, brake: clamp(-err * 0.35, 0, 1) };
+    }
+    this.integral = clamp(this.integral + err * dt, -6, 10);
+    return {
+      throttle: clamp(0.5 * err + 0.08 * this.integral + 0.04, 0, 1),
+      brake: 0,
+    };
+  }
+
+  update(dt, input, traffic) {
+    const car = this.car;
+    car.speedLimit = this.mode === 'furious' ? car.vmax : car.normalVmax;
+    car.hyperGrip = this.mode === 'furious' ? Math.max(0, Number(car.spec.stats.furiousGrip) || 0) : 0;
+    car.hyper = this.mode === 'furious' && car.hyperGrip > 0;
+    if (this.mode === 'manual') return input;
+
+    if (input.brake > 0.1) {
+      this.onEvent(this.mode === 'auto' || this.mode === 'furious' ? 'auto-off' : 'cruise-off');
+      this.setMode('manual');
+      return input;
+    }
+    if ((this.mode === 'auto' || this.mode === 'furious') && Math.abs(input.steer) > 0.35) {
+      this.onEvent('auto-to-cruise');
+      this.setMode('cruise');
+    }
+    // Pressing the throttle overrides; letting go keeps the faster speed.
+    if (input.throttle > 0.1) this.boosting = true;
+    else if (this.boosting) {
+      this.boosting = false;
+      if (car.v > this.setSpeed + 0.5) this.setSpeed = Math.min(car.v, car.vmax);
+    }
+
+    let target = this.setSpeed, steer = input.steer;
+    if (this.mode === 'auto' || this.mode === 'furious') {
+      const plan = this.autopilot(dt, traffic);
+      steer = plan.steer;
+      target = plan.speed;
+    }
+    const ctl = this.holdSpeed(target, dt);
+    if (this.boosting) { ctl.throttle = Math.max(ctl.throttle, input.throttle); ctl.brake = 0; }
+    return { throttle: ctl.throttle, brake: ctl.brake, steer };
+  }
+
+  autopilot(dt, traffic) {
+    const car = this.car, S = car.spec.stats;
+    // Autodrive can't steer a car that is sideways or stopped across the road, so straighten it up first.
+    if (car.misalignment > 1.0 && Math.abs(car.v) < 6) {
+      car.recover();
+      this.laneOff = car.offset;
+    }
+    const dir = car.dir, v = Math.max(car.v, 0);
+    const home = (dir < 0 ? 1 : -1) * LANE; // keep right
+    const laneOther = -home;
+    const furious = this.mode === 'furious';
+
+    // ---------------------------------------------------------- speed plan
+    // Normal keeps a small margin. Furioso uses the whole grip budget and
+    // brakes at the last possible moment, so it can carry much more speed.
+    const grip = S.grip + Math.max(0, Number(S.furiousGrip) || 0);
+    const aLat = Math.max(5.5, (5 + 5 * (furious ? grip : S.grip)) * (furious ? 1.0 : 0.92));
+    const brakeDecel = Math.max(4, S.brake * (furious ? 1.0 : 0.9));
+    const look = clamp(110 + v * 2.5, 180, 620);
+    let speed = Math.min(car.vmax, this.setSpeed);
+    let kNear = 0;
+    for (let s = 0; s <= look; s += s < 180 ? 10 : 20) {
+      const k = curvature(car.z + dir * s);
+      if (s <= 120) kNear = Math.max(kNear, k);
+      const curveSpeed = Math.sqrt(aLat / Math.max(k, 1e-6));
+      // vAllowed is the speed from which the car can still brake down to the
+      // curve speed over the remaining distance.
+      speed = Math.min(speed, Math.sqrt(curveSpeed * curveSpeed + 2 * brakeDecel * s));
+    }
+    speed = Math.max(10, speed);
+
+    // ------------------------------------------------------- traffic plan
+    const laneNow = this.overtaking ? laneOther : home;
+    const leader = traffic.leader(car.z, dir, laneNow, this.overtaking, 360);
+    const followLimit = (other) => {
+      if (!other) return car.vmax;
+      const closing = Math.max(0, v - other.speed);
+      const safe = (furious ? 4 : 10) + v * (furious ? 0.35 : 1.15) + closing * (furious ? 0.4 : 1.1);
+      if (other.gap >= safe) return car.vmax;
+      return Math.max(0, other.speed - (safe - other.gap) * (furious ? 0.4 : 0.8));
+    };
+
+    const cruiseSpeed = speed;
+    if (!this.overtaking && leader) speed = Math.min(speed, followLimit(leader));
+
+    if (!this.overtaking) {
+      const gap = leader?.gap ?? Infinity;
+      const need = furious ? 50 + v * 1.0 : 45 + v * 1.4;
+      const overtakeGap = furious ? Math.max(120, 60 + v * 1.2) : Math.max(280, 180 + v * 2.2);
+      const oncomingGap = furious ? Math.max(120, 50 + v * 1.4) : Math.max(300, 180 + v * 4);
+      const targetLeader = traffic.leader(car.z, dir, laneOther, null, overtakeGap);
+      const targetClear = !targetLeader;
+      const behindClear = traffic.laneClear(car.z, dir, laneOther, Math.max(50, 18 + v * 0.35));
+      const oncomingCar = typeof traffic.oncoming === 'function'
+        ? traffic.oncoming(car.z, dir, laneOther, Math.max(600, oncomingGap))
+        : null;
+      const overtakeSeconds = (Math.min(gap, 420) + 14) / Math.max(6, v - (leader?.speed || 0));
+      const requiredGap = Math.max(200, v * 1.6 + 110 + (oncomingCar?.speed || 0) * 0.9);
+      const oncomingClear = !oncomingCar || oncomingCar.gap > Math.max(requiredGap, oncomingGap);
+      // Furioso no debe quedarse clavado detras de un coche parado: si hay
+      // hueco en el otro carril, inicia la maniobra incluso a baja velocidad.
+      const slowBlocked = furious && leader && gap < 24 && leader.speed < 8;
+      if ((v > 8 || slowBlocked) && leader && gap < need && leader.speed < cruiseSpeed - 2
+        && kNear < 1 / 300 && targetClear && behindClear && oncomingClear) {
+        this.overtaking = leader.id;
+        this.onEvent('overtake');
+      }
+    }
+
+    if (this.overtaking) {
+      const rel = traffic.relativePosition(this.overtaking, car.z, dir);
+      const oncomingCar = typeof traffic.oncoming === 'function'
+        ? traffic.oncoming(car.z, dir, laneOther, 700)
+        : null;
+      const oncomingSafe = !oncomingCar
+        || oncomingCar.gap > Math.max(110, (v + (oncomingCar.speed || 0)) * 1.0 + 45);
+      const behindHome = traffic.laneClear(car.z, dir, home, 45);
+      if (rel === null || rel < -18) {
+        if (behindHome || !oncomingSafe) this.overtaking = null;
+      }
+      if (!oncomingSafe) {
+        this.overtaking = null;
+        speed = Math.min(speed, 22);
+      }
+      // Ojo: `leader` se calculo antes de activar el adelantamiento y sigue
+      // siendo el coche del carril de casa. Durante la maniobra hay que mirar
+      // el carril de destino; si no, el autopilot frena y cancela el adelantamiento
+      // contra el coche que precisamente quiere esquivar.
+      const targetLeader = traffic.leader(car.z, dir, laneOther, this.overtaking, 360);
+      if (targetLeader) {
+        speed = Math.min(speed, followLimit(targetLeader));
+        if (targetLeader.gap < 16) this.overtaking = null;
+      }
+    }
+    // El Hypersonic 3000 en Furioso es un caso aparte: no frena por curvas,
+    // trafico ni adelantamientos. Su unico objetivo es alcanzar los 3000 km/h.
+    const overdrive3000 = furious && Number(S.topSpeed) >= 3000;
+    if (overdrive3000) {
+      speed = car.vmax;
+    }
+
+    const targetOff = this.overtaking ? laneOther : home;
+
+    // ---------------------------------------------------------- lane + steering
+    const laneLimit = furious ? ROAD_HALF - car.spec.dims.width / 2 - 0.22 : LANE;
+    const laneRate = furious ? clamp(4.2 + v * 0.035, 4.2, 7.0) : clamp(3.0 + v * 0.03, 3.0, 5.2);
+    this.laneOff += clamp(targetOff - this.laneOff, -laneRate * dt, laneRate * dt);
+    this.laneOff = clamp(this.laneOff, -laneLimit, laneLimit);
+
+    // Pure pursuit with a longer lookahead at speed, plus a small heading
+    // correction so the car does not cut the inside of long curves.
+    const ld = clamp(10 + v * 0.8, 12, 60);
+    const zt = car.z + dir * ld, xt = roadX(zt) + this.laneOff;
+    const dx = xt - car.x, dz = zt - car.z;
+    const rightX = -car.fz, rightZ = car.fx;
+    const alpha = Math.atan2(dx * rightX + dz * rightZ, dx * car.fx + dz * car.fz);
+    const delta = Math.atan((2 * car.spec.dims.wheelbase * Math.sin(alpha)) / ld);
+    const steer = clamp(delta / car.maxSteerNow(), -1, 1);
+    return { steer, speed };
+  }
+}
