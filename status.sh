@@ -13,9 +13,15 @@ if [ -z "$APP_PORT" ] && [ -f data/app-port.txt ]; then
 fi
 APP_PORT="${APP_PORT:-3030}"
 
+has_systemd() {
+	[ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ] && systemctl show-environment >/dev/null 2>&1
+}
+
 echo "=== App (Node) ==="
-if systemctl is-active --quiet webproxy; then
-	echo "webproxy: activo"
+if has_systemd && systemctl is-active --quiet webproxy 2>/dev/null; then
+	echo "webproxy: activo (systemd)"
+elif [ -f data/app.pid ] && kill -0 "$(cat data/app.pid 2>/dev/null)" 2>/dev/null; then
+	echo "webproxy: activo (nohup, PID $(cat data/app.pid))"
 else
 	echo "webproxy: PARADO"
 fi
@@ -24,8 +30,10 @@ curl -s -m 5 -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:${APP_PORT}/heal
 
 echo
 echo "=== Apache / reverse proxy ==="
-if systemctl is-active --quiet apache2 2>/dev/null; then
+if has_systemd && systemctl is-active --quiet apache2 2>/dev/null; then
 	echo "apache2: activo"
+elif command -v apache2ctl >/dev/null 2>&1 && apache2ctl -t >/dev/null 2>&1; then
+	echo "apache2: configurado (sin systemd)"
 else
 	echo "apache2: no activo o no instalado"
 fi
@@ -85,4 +93,8 @@ if command -v tailscale >/dev/null 2>&1; then
 fi
 
 echo
-echo "Logs: sudo journalctl -u webproxy -f"
+if has_systemd && systemctl is-active --quiet webproxy 2>/dev/null; then
+	echo "Logs: sudo journalctl -u webproxy -f"
+else
+	echo "Logs: tail -f data/app.log"
+fi

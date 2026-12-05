@@ -66,11 +66,28 @@ as_user() {
 
 systemctl_root() { "${SUDO[@]}" systemctl "$@"; }
 
+SYSTEMD_AVAILABLE=""
 require_systemd() {
 	if [ "$NO_SYSTEMD" = "1" ]; then return 1; fi
-	if ! command -v systemctl >/dev/null 2>&1; then
-		die "No se encontró systemd. Ejecuta con PROXY_SETUP_NO_SYSTEMD=1 o arranca con npm start."
+	if [ -n "$SYSTEMD_AVAILABLE" ]; then
+		[ "$SYSTEMD_AVAILABLE" = "1" ]
+		return
 	fi
+	SYSTEMD_AVAILABLE=0
+	if ! command -v systemctl >/dev/null 2>&1; then
+		info "systemd no está instalado; se usará nohup."
+		return 1
+	fi
+	# En contenedores/WSL puede existir systemctl pero no ser PID 1.
+	if [ "$(cat /proc/1/comm 2>/dev/null)" != "systemd" ]; then
+		info "systemd no es PID 1; se usará nohup."
+		return 1
+	fi
+	if ! systemctl show-environment >/dev/null 2>&1; then
+		info "No se puede conectar con systemd; se usará nohup."
+		return 1
+	fi
+	SYSTEMD_AVAILABLE=1
 	return 0
 }
 
@@ -90,7 +107,7 @@ Variables principales:
   PROXY_SETUP_FUNNEL_PORT=8443
   PROXY_SETUP_PUBLIC_HOST=proxy.example.com
   PROXY_SETUP_CLOUDFLARE_TOKEN=...
-  PROXY_SETUP_NO_SYSTEMD=1   (pruebas; arranca con nohup)
+  PROXY_SETUP_NO_SYSTEMD=1   (fuerza nohup aunque exista systemd)
 
 Ejemplos:
   ./setup.sh
