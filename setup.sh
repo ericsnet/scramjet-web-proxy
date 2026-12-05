@@ -427,6 +427,11 @@ fi
 if [ -z "$ALLOWED_HOSTS_VALUE" ]; then
 	ALLOWED_HOSTS_VALUE="$(hostname 2>/dev/null || true)"
 fi
+# Los túneles cambian de subdominio: acepta cualquier host del proveedor.
+case "$MODE" in
+	cloudflare) ALLOWED_HOSTS_VALUE="$ALLOWED_HOSTS_VALUE,*.trycloudflare.com" ;;
+	tailscale) ALLOWED_HOSTS_VALUE="$ALLOWED_HOSTS_VALUE,*.ts.net" ;;
+esac
 ALLOWED_HOSTS_VALUE="$(node -e '
 const raw = process.argv[1] || "";
 const list = new Set();
@@ -443,6 +448,19 @@ console.log([...list].join(","));
 ' "$ALLOWED_HOSTS_VALUE")"
 [ -n "$ALLOWED_HOSTS_VALUE" ] || die "No se pudo determinar el dominio permitido."
 info "Hosts permitidos: $ALLOWED_HOSTS_VALUE"
+
+# Se escriben antes de arrancar/regenerar el servicio: el servidor lee estos
+# ficheros al iniciar y así el dominio del túnel queda permitido desde el
+# primer momento, aunque el entorno del servicio esté desactualizado.
+mkdir -p "$DIR/data"
+if [ -n "$URL" ]; then
+	printf '%s\n' "$URL" > "$DIR/data/public-url.txt"
+fi
+printf '%s\n' "$ALLOWED_HOSTS_VALUE" | tr ',' '\n' > "$DIR/data/allowed-hosts.txt"
+printf '%s\n' "$APP_PORT" > "$DIR/data/app-port.txt"
+if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
+	chown "$RUN_USER:$RUN_GROUP" "$DIR/data/public-url.txt" "$DIR/data/allowed-hosts.txt" "$DIR/data/app-port.txt" 2>/dev/null || true
+fi
 
 say "Configurando servicio de la aplicación"
 if require_systemd; then
@@ -476,6 +494,13 @@ EOF
 	systemctl_root enable --now "${SERVICE}.service"
 	systemctl_root restart "${SERVICE}.service"
 else
+	if [ -f "$DIR/data/app.pid" ]; then
+		OLD_PID="$(cat "$DIR/data/app.pid" 2>/dev/null || true)"
+		if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+			kill "$OLD_PID" 2>/dev/null || true
+			sleep 1
+		fi
+	fi
 	info "Arrancando la app con nohup en el puerto $APP_PORT"
 	HOST=127.0.0.1 PORT="$APP_PORT" ALLOWED_HOSTS="$ALLOWED_HOSTS_VALUE" nohup node "$DIR/server.js" >> "$DIR/data/app.log" 2>&1 &
 	echo $! > "$DIR/data/app.pid"
@@ -488,17 +513,6 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 [ "${CODE:-}" = "200" ] || die "La app no responde en http://127.0.0.1:${APP_PORT}/healthz"
-
-if [ -n "$URL" ]; then
-	printf '%s\n' "$URL" > "$DIR/data/public-url.txt"
-	if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
-		chown "$RUN_USER:$RUN_GROUP" "$DIR/data/public-url.txt"
-	fi
-fi
-printf '%s\n' "$APP_PORT" > "$DIR/data/app-port.txt"
-if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
-	chown "$RUN_USER:$RUN_GROUP" "$DIR/data/app-port.txt"
-fi
 
 if [ "$NONINTERACTIVE" = "0" ]; then
 	printf '\nComprobando la URL pública... '

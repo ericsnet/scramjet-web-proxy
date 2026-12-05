@@ -113,6 +113,10 @@ Para Cloudflare con dominio: `PROXY_SETUP_PUBLIC_HOST=proxy.example.com` y
 externo, puedes forzar la lista con
 `PROXY_SETUP_ALLOWED_HOSTS=proxy.example.com,otro.example.com`.
 
+Se aceptan comodines (`*.trycloudflare.com`, `*.ts.net` o `*`) y el servidor
+relee `data/allowed-hosts.txt` y `data/public-url.txt`, así que un túnel nuevo
+funciona sin reiniciar aunque el dominio haya cambiado.
+
 ## Instalación manual
 
 ```bash

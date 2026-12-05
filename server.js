@@ -420,28 +420,74 @@ function creatorNameSet() {
 	return set;
 }
 
-function publicHostFromFile() {
+const ALLOWED_HOSTS_FILE = path.join(__dirname, "data", "allowed-hosts.txt");
+let allowedHostsCache = { at: 0, entries: [] };
+
+function readHostList(file) {
 	try {
-		const raw = fs
-			.readFileSync(path.join(__dirname, "data", "public-url.txt"), "utf8")
-			.trim();
-		return raw ? new URL(raw).hostname.toLowerCase() : "";
+		return fs.readFileSync(file, "utf8").split(/[\s,]+/);
 	} catch {
-		return "";
+		return [];
 	}
 }
 
-const ALLOWED_HOSTS = new Set(
-	[
-		...(process.env.ALLOWED_HOSTS || "raspi-eric.tail41ccf3.ts.net").split(","),
-		publicHostFromFile(),
+function normalizeHostEntry(value) {
+	const raw = String(value || "").trim();
+	if (!raw) return "";
+	if (raw === "*" || raw.startsWith("*.")) {
+		return raw === "*" ? "*" : `*.${raw.slice(2).toLowerCase().replace(/:\d+$/, "")}`;
+	}
+	let host = raw;
+	try {
+		if (host.includes("://")) host = new URL(host).hostname;
+	} catch {}
+	host = host.toLowerCase();
+	if (host.startsWith("[")) {
+		const end = host.indexOf("]");
+		if (end > 0) host = host.slice(0, end + 1);
+	} else {
+		host = host.replace(/:\d+$/, "").replace(/\/.*$/, "");
+	}
+	return host;
+}
+
+// Se relee cada pocos segundos para que el setup pueda añadir el dominio
+// del túnel sin reiniciar la app.
+function allowedHostEntries() {
+	const now = Date.now();
+	if (allowedHostsCache.entries.length && now - allowedHostsCache.at < 5000) {
+		return allowedHostsCache.entries;
+	}
+	const entries = new Set();
+	for (const value of [
+		...(process.env.ALLOWED_HOSTS || "").split(","),
+		...readHostList(ALLOWED_HOSTS_FILE),
+		...readHostList(path.join(__dirname, "data", "public-url.txt")),
+		"raspi-eric.tail41ccf3.ts.net",
+		"*.trycloudflare.com",
+		"*.ts.net",
 		"localhost",
 		"127.0.0.1",
 		"[::1]",
-	]
-		.map((value) => String(value).trim().toLowerCase())
-		.filter(Boolean),
-);
+	]) {
+		const host = normalizeHostEntry(value);
+		if (host) entries.add(host);
+	}
+	allowedHostsCache = { at: now, entries: [...entries] };
+	return allowedHostsCache.entries;
+}
+
+function isAllowedHost(host) {
+	for (const entry of allowedHostEntries()) {
+		if (entry === "*") return true;
+		if (entry.startsWith("*.")) {
+			if (host.endsWith(entry.slice(1))) return true;
+		} else if (entry === host) {
+			return true;
+		}
+	}
+	return false;
+}
 
 function hostName(req) {
 	const raw = String(req.headers.host || "").trim().toLowerCase();
@@ -524,7 +570,7 @@ app.use((req, res, next) => {
 	) {
 		return next();
 	}
-	if (!ALLOWED_HOSTS.has(host)) {
+	if (!isAllowedHost(host)) {
 		return sendHttpError(req, res, 421, "Destino no válido", "El dominio usado para acceder no está permitido.");
 	}
 	next();
