@@ -233,7 +233,7 @@ ${topbar ? appSidebar(user) : ""}
 </div>`}
 ${topbar ? '<button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Cerrar menú" tabindex="-1"></button>' : ""}
 ${topbar ? '<form method="post" action="/api/panic" class="panic-button-form" data-zone="panic"><button class="panic-button" type="submit" title="Redirigir este dispositivo a Classroom durante 5 minutos">Pánico</button></form>' : ""}
-${topbar && chatFab ? `<a class="chat-fab" href="/chat" data-zone="fab" aria-label="Abrir chat" title="Abrir chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.6-.8L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg></a><script src="${asset("chat-notify.js")}" defer></script>` : ""}
+${topbar && chatFab && getSettings().chatEnabled !== false ? `<a class="chat-fab" href="/chat" data-zone="fab" aria-label="Abrir chat" title="Abrir chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.6-.8L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg></a><script src="${asset("chat-notify.js")}" defer></script>` : ""}
 <script>
 (() => {
   const bar = document.getElementById("page-progress");
@@ -327,17 +327,16 @@ function appSidebar(user) {
 	const isStaff = roles.some((role) => ["admin", "creator", "moderator"].includes(role));
 	const isCreator = roles.includes("creator");
 	const alertCount = isAdmin ? countOpenAlerts() : 0;
-	const principal = [
-		navLink("/", "Inicio", NAV_ICON.home),
-		navLink("/chat", "Chat", NAV_ICON.chat),
-		navLink("/agenda", "Agenda", NAV_ICON.calendar),
-		navLink("/games", "Juegos", NAV_ICON.gamepad),
-		navLink("/bookmarks", "Favoritos", NAV_ICON.star),
-		navLink("/history", "Historial", NAV_ICON.clock),
-		navLink("/vault", "Bóveda", NAV_ICON.lock),
-		navLink("/account", "Mi cuenta", NAV_ICON.user),
-	];
-	if (canCreateInvites(user)) {
+	const features = getSettings();
+	const principal = [navLink("/", "Inicio", NAV_ICON.home)];
+	if (features.chatEnabled !== false) principal.push(navLink("/chat", "Chat", NAV_ICON.chat));
+	if (features.featureAgenda !== false) principal.push(navLink("/agenda", "Agenda", NAV_ICON.calendar));
+	if (features.featureGames !== false) principal.push(navLink("/games", "Juegos", NAV_ICON.gamepad));
+	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
+	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
+	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
+	principal.push(navLink("/account", "Mi cuenta", NAV_ICON.user));
+	if (canCreateInvites(user) && features.featureInvites !== false) {
 		const pendingInvites = canApproveInviteRequests(user) ? countPendingInviteRequests() : 0;
 		principal.push(
 			navLink(
@@ -387,7 +386,10 @@ function appSidebar(user) {
 		if (roles.includes("designer")) tools.push(navLink("/design", "Diseño", NAV_ICON.pen));
 		if (roles.includes("pentester")) tools.push(navLink("/pentest", "Pentest", NAV_ICON.terminal));
 		if (roles.includes("qa")) tools.push(navLink("/qa", "QA", NAV_ICON.check));
-		if (roles.some((role) => ["designer", "pentester", "qa"].includes(role))) {
+		if (
+			features.featureReports !== false &&
+			roles.some((role) => ["designer", "pentester", "qa"].includes(role))
+		) {
 			tools.push(navLink("/reports", "Mis informes", NAV_ICON.flag));
 		}
 	}

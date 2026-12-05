@@ -420,12 +420,26 @@ function creatorNameSet() {
 	return set;
 }
 
+function publicHostFromFile() {
+	try {
+		const raw = fs
+			.readFileSync(path.join(__dirname, "data", "public-url.txt"), "utf8")
+			.trim();
+		return raw ? new URL(raw).hostname.toLowerCase() : "";
+	} catch {
+		return "";
+	}
+}
+
 const ALLOWED_HOSTS = new Set(
-	String(
-		process.env.ALLOWED_HOSTS || "raspi-eric.tail41ccf3.ts.net",
-	)
-		.split(",")
-		.map((value) => value.trim().toLowerCase())
+	[
+		...(process.env.ALLOWED_HOSTS || "raspi-eric.tail41ccf3.ts.net").split(","),
+		publicHostFromFile(),
+		"localhost",
+		"127.0.0.1",
+		"[::1]",
+	]
+		.map((value) => String(value).trim().toLowerCase())
 		.filter(Boolean),
 );
 
@@ -1017,6 +1031,40 @@ function sendHttpError(req, res, status, title = "", message = "") {
 		.status(status)
 		.type("html")
 		.send(errorPage({ status, title, message, user: req.user || null }));
+}
+
+const FEATURE_KEYS = Object.freeze({
+	games: "featureGames",
+	agenda: "featureAgenda",
+	bookmarks: "featureBookmarks",
+	history: "featureHistory",
+	vault: "featureVault",
+	invites: "featureInvites",
+	reports: "featureReports",
+	chat: "chatEnabled",
+	push: "pushEnabled",
+	activity: "activityEnabled",
+	analytics: "usageAnalytics",
+	adblock: "blockAds",
+	backups: "backupEnabled",
+});
+
+function featureEnabled(name) {
+	const key = FEATURE_KEYS[name];
+	return !key || getSettings()[key] !== false;
+}
+
+function requireFeature(name) {
+	return (req, res, next) => {
+		if (featureEnabled(name)) return next();
+		return sendHttpError(
+			req,
+			res,
+			404,
+			"Función desactivada",
+			"Esta funcionalidad está desactivada en la configuración del proxy.",
+		);
+	};
 }
 
 function requireAuth(req, res, next) {
@@ -1967,6 +2015,9 @@ app.get("/api/config", requireAuth, (req, res) => {
 		defaultSearchEngine: settings.defaultSearchEngine,
 		maintenanceMode: settings.maintenanceMode,
 		maintenanceMessage: settings.maintenanceMessage,
+		features: Object.fromEntries(
+			Object.entries(FEATURE_KEYS).map(([name, key]) => [name, settings[key] !== false]),
+		),
 	};
 	if (session) {
 		payload.blockedSites = settings.blockedSites || [];
@@ -2852,7 +2903,7 @@ function invitesView(req, extra = {}) {
 	};
 }
 
-app.get("/invites", requireInviter, (req, res) => {
+app.get("/invites", requireFeature("invites"), requireInviter, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		invitesPage(
@@ -3428,7 +3479,7 @@ async function notifyChatMessage(message, sender) {
 	}
 }
 
-app.get("/chat", (req, res) => {
+app.get("/chat", requireFeature("chat"), (req, res) => {
 	const settings = getSettings();
 	const canModerate = isChatModerator(req.user);
 	const friendNotices = {
@@ -4088,7 +4139,7 @@ function agendaCanTouch(req, entry) {
 	return Boolean(req.user.group) && entry.groupId === req.user.group;
 }
 
-app.get("/agenda", (req, res) => {
+app.get("/agenda", requireFeature("agenda"), (req, res) => {
 	const canPickGroup = agendaCanPickGroup(req.user);
 	const staff = isStaffRole(req.user.role);
 	const scope = canPickGroup ? "" : String(req.user.group || "");
@@ -4142,7 +4193,7 @@ app.get("/agenda", (req, res) => {
 	);
 });
 
-app.get("/agenda/e/:slug", (req, res) => {
+app.get("/agenda/e/:slug", requireFeature("agenda"), (req, res) => {
 	const entry = agendaEntryBySlug(
 		req.params.slug,
 		req.user.username,
@@ -4331,7 +4382,7 @@ app.post("/api/agenda/:id/verify", requireStaff, sameOrigin, (req, res) => {
 	res.redirect(303, agendaBack(req, "/admin/agenda", { ok: "verified" }));
 });
 
-app.get("/admin/agenda", requireStaff, (req, res) => {
+app.get("/admin/agenda", requireStaff, requireFeature("agenda"), (req, res) => {
 	const canPickGroup = agendaCanPickGroup(req.user);
 	const scope = canPickGroup ? "" : String(req.user.group || "");
 	const filters = {
@@ -4367,7 +4418,7 @@ app.get("/admin/agenda", requireStaff, (req, res) => {
 	);
 });
 
-app.get("/admin/agenda.csv", requireStaff, (req, res) => {
+app.get("/admin/agenda.csv", requireStaff, requireFeature("agenda"), (req, res) => {
 	const canPickGroup = agendaCanPickGroup(req.user);
 	const filters = {
 		groupId: canPickGroup
@@ -4655,7 +4706,7 @@ function gameGroupRanking(gameId, groupId = "") {
 	return rows.map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-app.get("/games", requireAuth, (req, res) => {
+app.get("/games", requireAuth, requireFeature("games"), (req, res) => {
 	const canPickGroup = isAdminRole(req.user.role);
 	const groups = canPickGroup
 		? listGroups()
@@ -4688,7 +4739,7 @@ app.get("/games", requireAuth, (req, res) => {
 	);
 });
 
-app.get("/games/play/:id", requireAuth, (req, res) => {
+app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 	const game = getGame(req.params.id);
 	if (!game) {
 		return sendHttpError(
@@ -4716,7 +4767,7 @@ app.get("/games/play/:id", requireAuth, (req, res) => {
 	);
 });
 
-app.get("/games/credits", requireAuth, (req, res) => {
+app.get("/games/credits", requireAuth, requireFeature("games"), (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		gamesCreditsPage({
@@ -4728,7 +4779,7 @@ app.get("/games/credits", requireAuth, (req, res) => {
 
 // El cliente Eaglercraft es un HTML de ~36 MB; cachearlo evita descargarlo
 // entero en cada visita sin impedir actualizarlo con una recarga forzada.
-app.get("/games/vendor/eaglercraft/index.html", (req, res) => {
+app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, res) => {
 	res.set("Cache-Control", "public, max-age=3600");
 	res.type("html").sendFile(
 		path.join(__dirname, "public/games/vendor/eaglercraft/index.html"),
@@ -4814,7 +4865,7 @@ app.post("/api/announcements/seen", sameOrigin, (req, res) => {
 	res.json({ ok: true });
 });
 
-app.post("/api/games/:id/score", sameOrigin, (req, res) => {
+app.post("/api/games/:id/score", sameOrigin, requireFeature("games"), (req, res) => {
 	const game = getGame(req.params.id);
 	if (!game) return res.status(404).json({ error: "notfound" });
 	if (!allowGameScore(req.user.username, game.id)) {
@@ -4842,7 +4893,7 @@ app.post("/api/games/:id/score", sameOrigin, (req, res) => {
 	});
 });
 
-app.get("/reports", requireReportsAccess, (req, res) => {
+app.get("/reports", requireReportsAccess, requireFeature("reports"), (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		reportsPage({
@@ -4945,7 +4996,7 @@ app.post("/api/admin/reports/:id", requireCreator, sameOrigin, (req, res) => {
 	res.redirect(303, `/admin/reports/${report.id}?ok=updated`);
 });
 
-app.get("/vault", (req, res) => {
+app.get("/vault", requireFeature("vault"), (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(vaultPage({ user: req.user }));
 });
@@ -5015,7 +5066,7 @@ app.post("/api/vault/reset", sameOrigin, async (req, res) => {
 	res.json({ ok: true });
 });
 
-app.get("/bookmarks", (req, res) => {
+app.get("/bookmarks", requireFeature("bookmarks"), (req, res) => {
 	const notices = {
 		created: "Favorito guardado.",
 		updated: "Favorito actualizado.",
@@ -5052,7 +5103,7 @@ function historyFilters(req) {
 	return { search, type, from: Number.isFinite(from) ? from : 0, to: Number.isFinite(to) ? to : 0, fromDate, toDate };
 }
 
-app.get("/history", (req, res) => {
+app.get("/history", requireFeature("history"), (req, res) => {
 	const settings = getSettings();
 	const page = Math.max(1, Number(req.query.page) || 1);
 	const limit = 25;
@@ -5092,7 +5143,7 @@ app.get("/history", (req, res) => {
 	);
 });
 
-app.get("/history.csv", (req, res) => {
+app.get("/history.csv", requireFeature("history"), (req, res) => {
 	const filters = historyFilters(req);
 	const rows = getActivity({
 		username: req.user.username,

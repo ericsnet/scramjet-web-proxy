@@ -5,6 +5,7 @@ services:
     environment:
       TZ: ${TZ:-Europe/Madrid}
       HOST: 0.0.0.0
+      ALLOWED_HOSTS: ${DOMAIN:-localhost}
     volumes:
       - ./data:/app/data
       - ./backups:/app/backups

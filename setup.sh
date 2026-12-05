@@ -106,8 +106,12 @@ Variables principales:
   PROXY_SETUP_PORT=3030
   PROXY_SETUP_FUNNEL_PORT=8443
   PROXY_SETUP_PUBLIC_HOST=proxy.example.com
+  PROXY_SETUP_ALLOWED_HOSTS=proxy.example.com,otro.example.com
   PROXY_SETUP_CLOUDFLARE_TOKEN=...
   PROXY_SETUP_NO_SYSTEMD=1   (fuerza nohup aunque exista systemd)
+
+El asistente pregunta si quieres activar todas las funcionalidades o elegirlas
+una a una (juegos, agenda, chat, favoritos, historial, bóveda, invitaciones...).
 
 Ejemplos:
   ./setup.sh
@@ -185,6 +189,54 @@ if [ "$KEEP_USERS" = "0" ]; then
 	ADMIN_CREATED=1
 else
 	info "Se mantienen los usuarios existentes."
+fi
+
+if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
+	chown -R "$RUN_USER:$RUN_GROUP" data backups
+fi
+
+if [ "$NONINTERACTIVE" = "1" ]; then
+	info "Funcionalidades: se mantienen las actuales."
+else
+	say "Funcionalidades"
+	FEATURE_KEYS=(
+		featureGames featureAgenda featureBookmarks featureHistory featureVault
+		featureInvites featureReports chatEnabled pushEnabled activityEnabled
+		usageAnalytics blockAds backupEnabled allowUserPasswordChange allowUserHistoryClear
+	)
+	FEATURE_LABELS=(
+		"Juegos" "Agenda" "Favoritos" "Historial" "Bóveda"
+		"Invitaciones" "Informes" "Chat" "Notificaciones push" "Registro de actividad"
+		"Analíticas de uso" "Bloqueo de anuncios" "Copias de seguridad" "Cambiar contraseña" "Borrar historial"
+	)
+	ALL_FEATURES="$(ask '¿Poner todas las funcionalidades? (s/n)' 's')"
+	FEATURE_PATCH="{"
+	for i in "${!FEATURE_KEYS[@]}"; do
+		KEY="${FEATURE_KEYS[$i]}"
+		LABEL="${FEATURE_LABELS[$i]}"
+		case "$ALL_FEATURES" in
+			s|S|si|sí|y|Y|yes|YES) FEATURE_ALL_YES=1 ;;
+			*) FEATURE_ALL_YES=0 ;;
+		esac
+		if [ "$FEATURE_ALL_YES" = "1" ]; then
+			BOOL=true
+		else
+			CURRENT="$(as_user node --input-type=module -e "import { getSettings } from './settings.js'; console.log(getSettings().$KEY === false ? 'n' : 's')" 2>/dev/null || echo s)"
+			ANSWER="$(ask "¿Activar $LABEL? (s/n)" "$CURRENT")"
+			case "$ANSWER" in
+				s|S|si|sí|y|Y|yes|YES) BOOL=true ;;
+				*) BOOL=false ;;
+			esac
+		fi
+		FEATURE_PATCH="${FEATURE_PATCH}\"$KEY\":$BOOL,"
+	done
+	FEATURE_PATCH="${FEATURE_PATCH%,}}"
+	if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
+		sudo -u "$RUN_USER" env PROXY_FEATURE_PATCH="$FEATURE_PATCH" node --input-type=module -e 'import { saveSettings } from "./settings.js"; const r = saveSettings(JSON.parse(process.env.PROXY_FEATURE_PATCH)); if (r.error) { console.error(r.error); process.exit(1); }'
+	else
+		PROXY_FEATURE_PATCH="$FEATURE_PATCH" node --input-type=module -e 'import { saveSettings } from "./settings.js"; const r = saveSettings(JSON.parse(process.env.PROXY_FEATURE_PATCH)); if (r.error) { console.error(r.error); process.exit(1); }'
+	fi
+	info "Funcionalidades guardadas."
 fi
 
 if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
@@ -366,6 +418,32 @@ EOF
 		;;
 esac
 
+# El servidor solo acepta Host de ALLOWED_HOSTS. Hay que pasarle el dominio
+# que se acaba de configurar, no el valor por defecto del código.
+ALLOWED_HOSTS_VALUE="${PROXY_SETUP_ALLOWED_HOSTS:-}"
+if [ -z "$ALLOWED_HOSTS_VALUE" ] && [ -n "$URL" ]; then
+	ALLOWED_HOSTS_VALUE="$(node -e 'try{console.log(new URL(process.argv[1]).hostname)}catch{}' "$URL")"
+fi
+if [ -z "$ALLOWED_HOSTS_VALUE" ]; then
+	ALLOWED_HOSTS_VALUE="$(hostname 2>/dev/null || true)"
+fi
+ALLOWED_HOSTS_VALUE="$(node -e '
+const raw = process.argv[1] || "";
+const list = new Set();
+for (const part of raw.split(",")) {
+  let value = part.trim();
+  try {
+    if (value.includes("://")) value = new URL(value).hostname;
+  } catch {}
+  const host = value.toLowerCase().replace(/:\d+$/, "");
+  if (host) list.add(host);
+}
+for (const host of ["localhost", "127.0.0.1", "[::1]"]) list.add(host);
+console.log([...list].join(","));
+' "$ALLOWED_HOSTS_VALUE")"
+[ -n "$ALLOWED_HOSTS_VALUE" ] || die "No se pudo determinar el dominio permitido."
+info "Hosts permitidos: $ALLOWED_HOSTS_VALUE"
+
 say "Configurando servicio de la aplicación"
 if require_systemd; then
 	UNIT="$(mktemp)"
@@ -383,6 +461,7 @@ WorkingDirectory=$DIR
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
 Environment=PORT=$APP_PORT
+Environment=ALLOWED_HOSTS=$ALLOWED_HOSTS_VALUE
 ExecStart=$(command -v node) $DIR/server.js
 Restart=always
 RestartSec=5
@@ -398,7 +477,7 @@ EOF
 	systemctl_root restart "${SERVICE}.service"
 else
 	info "Arrancando la app con nohup en el puerto $APP_PORT"
-	HOST=127.0.0.1 PORT="$APP_PORT" nohup node "$DIR/server.js" >> "$DIR/data/app.log" 2>&1 &
+	HOST=127.0.0.1 PORT="$APP_PORT" ALLOWED_HOSTS="$ALLOWED_HOSTS_VALUE" nohup node "$DIR/server.js" >> "$DIR/data/app.log" 2>&1 &
 	echo $! > "$DIR/data/app.pid"
 fi
 
@@ -434,6 +513,7 @@ fi
 
 say "Listo"
 info "URL: ${URL:-no configurada}"
+info "Hosts permitidos: $ALLOWED_HOSTS_VALUE"
 if [ "$ADMIN_CREATED" = "1" ]; then
 	info "Usuario: $ADMIN_USER"
 	info "Contraseña: $PASS"

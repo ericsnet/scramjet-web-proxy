@@ -1456,6 +1456,21 @@ fetch("/api/config", { cache: "no-store" })
 		const subtitle = document.getElementById("hero-subtitle");
 		if (subtitle && config.landingSubtitle) subtitle.textContent = config.landingSubtitle;
 		renderQuickLinks(config.quickLinks);
+		const features = config.features && typeof config.features === "object" ? config.features : null;
+		if (features) {
+			const hide = (selector, enabled) => {
+				if (enabled === false) {
+					document.querySelectorAll(selector).forEach((el) => { el.hidden = true; });
+				}
+			};
+			hide('a[href="/chat"], .chat-fab', features.chat);
+			hide('a[href="/agenda"], #agenda-wrap, .home-action[href="/agenda"]', features.agenda);
+			hide('a[href="/games"], .home-games, .home-action[href="/games"]', features.games);
+			hide('a[href="/bookmarks"], .home-action[href="/bookmarks"], #favorites-wrap, #bookmark-btn', features.bookmarks);
+			hide('a[href="/history"], .home-action[href="/history"], #recent-wrap, .recent-head', features.history);
+			hide('a[href="/vault"], .home-action[href="/vault"], #vault-toolbar-btn', features.vault);
+			hide('a[href="/invites"], .home-action[href="/invites"]', features.invites);
+		}
 	})
 	.catch(() => {});
 

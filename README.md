@@ -88,10 +88,14 @@ El asistente:
 
 1. comprueba Node/npm e instala dependencias;
 2. crea el administrador (o conserva los usuarios existentes);
-3. pregunta cómo publicar: **Tailscale Funnel**, **Cloudflare Tunnel rápido**,
+3. pregunta si quieres **todas las funcionalidades** o elegirlas una a una
+   (juegos, agenda, chat, favoritos, historial, bóveda, invitaciones, informes,
+   notificaciones, actividad, analíticas, bloqueo de anuncios, copias...);
+4. pregunta cómo publicar: **Tailscale Funnel**, **Cloudflare Tunnel rápido**,
    **Cloudflare con token/dominio**, **solo local** o **reverse proxy propio**;
-4. instala y arranca el servicio systemd;
-5. espera a que responda y te muestra la **URL final** y las credenciales.
+5. instala y arranca el servicio systemd (o `nohup` si no hay systemd);
+6. configura `ALLOWED_HOSTS` con el dominio elegido y espera a que responda;
+7. te muestra la **URL final**, los hosts permitidos y las credenciales.
 
 Modo no interactivo (útil para automatizar):
 
@@ -105,7 +109,9 @@ PROXY_SETUP_ADMIN_PASSWORD='CAMBIAME-1234' \
 
 Modos: `local`, `tailscale`, `cloudflare`, `cloudflare-token`, `custom`.
 Para Cloudflare con dominio: `PROXY_SETUP_PUBLIC_HOST=proxy.example.com` y
-`PROXY_SETUP_CLOUDFLARE_TOKEN=...`.
+`PROXY_SETUP_CLOUDFLARE_TOKEN=...`. Si usas un dominio propio o un túnel
+externo, puedes forzar la lista con
+`PROXY_SETUP_ALLOWED_HOSTS=proxy.example.com,otro.example.com`.
 
 ## Instalación manual
 
