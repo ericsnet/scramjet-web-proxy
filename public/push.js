@@ -15,6 +15,8 @@
 		"Notification" in window &&
 		"serviceWorker" in navigator &&
 		"PushManager" in window;
+	const OPT_OUT_KEY = "pw-push-opt-out";
+	let autoAttempted = false;
 
 	const isIOS =
 		/iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -25,6 +27,21 @@
 
 	function setStatus(text) {
 		if (status) status.textContent = text;
+	}
+
+	function optedOut() {
+		try {
+			return localStorage.getItem(OPT_OUT_KEY) === "1";
+		} catch {
+			return false;
+		}
+	}
+
+	function setOptOut(value) {
+		try {
+			if (value) localStorage.setItem(OPT_OUT_KEY, "1");
+			else localStorage.removeItem(OPT_OUT_KEY);
+		} catch {}
 	}
 
 	function base64Key(value) {
@@ -46,17 +63,62 @@
 	}
 
 	async function registration() {
-		return navigator.serviceWorker.register("/sw.js", { scope: "/" });
+		await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+		return withTimeout(navigator.serviceWorker.ready, 8000);
 	}
 
 	async function migrateOldPushWorker() {
 		try {
-			const old = await navigator.serviceWorker.getRegistration("/");
+			const old = await navigator.serviceWorker.getRegistration("/push/");
 			if (!old) return;
 			const subscription = await old.pushManager.getSubscription();
 			if (subscription) await subscription.unsubscribe().catch(() => {});
 			await old.unregister().catch(() => {});
 		} catch {}
+	}
+
+	async function postSubscription(subscription) {
+		const response = await fetch("/api/push/subscribe", {
+			method: "POST",
+			credentials: "same-origin",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ subscription: subscription.toJSON() }),
+		});
+		if (!response.ok) throw new Error("subscribe");
+		panel.dataset.subscriptions = String(
+			Math.max(1, Number(panel.dataset.subscriptions || 0)),
+		);
+		panel.dataset.current = "1";
+	}
+
+	async function activateSilently() {
+		if (
+			!supported ||
+			(isIOS && !standalone) ||
+			Notification.permission !== "granted"
+		) {
+			return false;
+		}
+		try {
+			return await withTimeout(
+				(async () => {
+					await migrateOldPushWorker();
+					const reg = await registration();
+					let subscription = await reg.pushManager.getSubscription();
+					if (!subscription) {
+						subscription = await reg.pushManager.subscribe({
+							userVisibleOnly: true,
+							applicationServerKey: base64Key(publicKey),
+						});
+					}
+					await postSubscription(subscription);
+					return true;
+				})(),
+				10000,
+			);
+		} catch {
+			return false;
+		}
 	}
 
 	async function refresh() {
@@ -77,32 +139,64 @@
 		const reg = await navigator.serviceWorker.getRegistration("/");
 		const subscription = reg ? await reg.pushManager.getSubscription() : null;
 		const serverCount = Number(panel.dataset.subscriptions || 0);
-		if (subscription && serverCount > 0) {
+		const currentLinked = panel.dataset.current === "1";
+		if (subscription && serverCount > 0 && currentLinked) {
 			setStatus("Notificaciones activadas en este dispositivo.");
 			if (enableButton) enableButton.hidden = true;
 			if (disableButton) disableButton.hidden = false;
-		} else if (subscription) {
+			return;
+		}
+		if (subscription) {
+			if (!autoAttempted && !optedOut()) {
+				autoAttempted = true;
+				setStatus("Vinculando este dispositivo…");
+				try {
+					await postSubscription(subscription);
+					setStatus("Notificaciones activadas en este dispositivo.");
+					if (enableButton) enableButton.hidden = true;
+					if (disableButton) disableButton.hidden = false;
+					return;
+				} catch {}
+			}
 			setStatus(
 				"Este navegador ya tiene una suscripción, pero no está vinculada a tu cuenta. Pulsa Activar.",
 			);
 			if (enableButton) enableButton.hidden = false;
 			if (disableButton) disableButton.hidden = false;
-		} else {
-			let oldSubscription = null;
-			try {
-				const old = await navigator.serviceWorker.getRegistration("/push/");
-				oldSubscription = old ? await old.pushManager.getSubscription() : null;
-			} catch {}
-			setStatus(
-				oldSubscription
-					? "Notificaciones antiguas detectadas. Pulsa Activar para actualizarlas."
-					: Notification.permission === "granted"
-						? "Permiso concedido, pero este dispositivo no está suscrito."
-						: "Notificaciones desactivadas en este dispositivo.",
-			);
-			if (enableButton) enableButton.hidden = false;
-			if (disableButton) disableButton.hidden = !oldSubscription;
+			return;
 		}
+		let oldSubscription = null;
+		try {
+			const old = await navigator.serviceWorker.getRegistration("/push/");
+			oldSubscription = old ? await old.pushManager.getSubscription() : null;
+		} catch {}
+		if (oldSubscription) {
+			setStatus("Notificaciones antiguas detectadas. Pulsa Activar para actualizarlas.");
+			if (enableButton) enableButton.hidden = false;
+			if (disableButton) disableButton.hidden = false;
+			return;
+		}
+		const canAutoActivate = Notification.permission === "granted" && !optedOut();
+		if (canAutoActivate && !autoAttempted) {
+			autoAttempted = true;
+			setStatus("Activando este dispositivo…");
+			if (enableButton) enableButton.disabled = true;
+			const ok = await activateSilently();
+			if (enableButton) enableButton.disabled = false;
+			if (ok) {
+				setStatus("Notificaciones activadas en este dispositivo.");
+				if (enableButton) enableButton.hidden = true;
+				if (disableButton) disableButton.hidden = false;
+				return;
+			}
+		}
+		setStatus(
+			canAutoActivate
+				? "Permiso concedido. Pulsa «Activar en este dispositivo» para terminar."
+				: "Notificaciones desactivadas en este dispositivo.",
+		);
+		if (enableButton) enableButton.hidden = false;
+		if (disableButton) disableButton.hidden = true;
 	}
 
 	async function enable() {
@@ -131,14 +225,8 @@
 					15000,
 				);
 			}
-			const response = await fetch("/api/push/subscribe", {
-				method: "POST",
-				credentials: "same-origin",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ subscription: subscription.toJSON() }),
-			});
-			if (!response.ok) throw new Error("subscribe");
-			panel.dataset.subscriptions = "1";
+			await postSubscription(subscription);
+			setOptOut(false);
 			setStatus("Notificaciones activadas en este dispositivo.");
 			await refresh();
 		} catch {
@@ -160,6 +248,7 @@
 				headers: { "content-type": "application/json" },
 				body: "{}",
 			});
+			setOptOut(true);
 			panel.dataset.subscriptions = "0";
 			setStatus("Notificaciones desactivadas en este dispositivo.");
 		} catch {

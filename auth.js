@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { getSettings } from "./settings.js";
 import { normalizeRoleList, highestRole } from "./roles.js";
+import { normalizeShortcuts } from "./shortcuts.js";
 import { avatarInfo, deleteAvatar } from "./avatars.js";
 import { normalizeIp } from "./ip.js";
 
@@ -264,6 +265,14 @@ export function normalizeNotify(value) {
 	};
 }
 
+export function setUserShortcuts(username, value) {
+	const user = getUser(username);
+	if (!user) return { error: "notfound" };
+	db.users[user.username].shortcuts = normalizeShortcuts(value);
+	save();
+	return { ok: true, shortcuts: normalizeShortcuts(value) };
+}
+
 export function setUserNotify(username, value) {
 	const user = getUser(username);
 	if (!user) return { error: "notfound" };
@@ -297,6 +306,7 @@ export function listUsers() {
 				siteMessages: u.siteMessages && typeof u.siteMessages === "object" ? u.siteMessages : {},
 				unblockOverrides: Array.isArray(u.unblockOverrides) ? u.unblockOverrides : [],
 				lang: u.lang || "",
+				shortcuts: normalizeShortcuts(u.shortcuts),
 				notify: normalizeNotify(u.notify),
 				schedule: u.schedule || null,
 				mfaEnabled: !!u.mfa?.enabled,
@@ -342,6 +352,7 @@ export function getUser(username) {
 		roles: Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role],
 		blockedUntil: until,
 		effectivelyBlocked: !!user.blocked || !!until,
+		shortcuts: normalizeShortcuts(user.shortcuts),
 		notify: normalizeNotify(user.notify),
 		icon: avatarInfo(name),
 	};
@@ -411,6 +422,7 @@ export function createUser(username, password, role) {
 		group: "",
 		groupOnboarded: false,
 		groupRules: true,
+		shortcuts: [],
 	};
 	userIndex.set(name.toLowerCase(), name);
 	save();
@@ -1079,6 +1091,7 @@ export function getSession(req) {
 		mustChangePassword: !!user.mustChangePassword,
 		lang: user.lang || "",
 		group: user.group || "",
+		shortcuts: normalizeShortcuts(user.shortcuts),
 		notify: normalizeNotify(user.notify),
 		usageOptOut: !!user.usageOptOut,
 	};

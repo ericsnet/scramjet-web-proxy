@@ -57,6 +57,7 @@ export function createReport(username, input = {}) {
 		expected: text(input.expected, 1000),
 		actual: text(input.actual, 1000),
 		browser: text(input.browser, 200),
+		source: text(input.source, 40),
 		createdBy: String(username || "").slice(0, 32),
 		createdAt: new Date().toISOString(),
 		status: "open",

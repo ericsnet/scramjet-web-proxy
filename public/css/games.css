@@ -1,0 +1,458 @@
+/* Juegos dentro del panel */
+
+.game-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px;
+}
+
+.game-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 16px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	color: var(--text);
+	text-decoration: none;
+	transition: border-color var(--ease), background var(--ease), transform var(--ease);
+}
+
+.game-card:hover {
+	border-color: var(--accent-line);
+	background: var(--surface-2);
+	color: var(--text);
+	text-decoration: none;
+	transform: translateY(-1px);
+}
+
+.game-card-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.game-card-mark {
+	display: grid;
+	place-items: center;
+	width: 38px;
+	height: 38px;
+	border: 1px solid var(--accent-line);
+	border-radius: var(--r-sm);
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+	font-size: 17px;
+	font-weight: 650;
+}
+
+.game-card-tags {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 4px;
+}
+
+.game-card-tags span {
+	padding: 2px 7px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-2);
+	color: var(--muted);
+	font-size: 10.5px;
+}
+
+.game-card h2 {
+	margin: 2px 0 0;
+	font-size: 17px;
+}
+
+.game-card-subtitle {
+	margin: 0;
+	color: var(--text-soft);
+	font-size: 12.5px;
+}
+
+.game-card-description {
+	margin: 0;
+	color: var(--muted);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+.game-card-best {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: auto;
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.game-card-play {
+	flex: none;
+	padding: 4px 10px;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: 11.5px;
+	font-weight: 650;
+}
+
+.game-card-podium {
+	padding-top: 8px;
+	border-top: 1px dashed var(--border);
+	color: var(--muted);
+	font-size: 11.5px;
+}
+
+.game-card-podium > span {
+	display: block;
+	margin-bottom: 4px;
+}
+
+.game-card-podium ol {
+	display: grid;
+	gap: 3px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.game-card-podium li {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.game-card-podium strong {
+	color: var(--text-soft);
+	font-weight: 550;
+}
+
+.game-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 300px;
+	gap: 16px;
+	align-items: start;
+}
+
+.game-main {
+	min-width: 0;
+}
+
+.game-stage {
+	padding: 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--bg-2);
+}
+
+.game-frame-wrap {
+	position: relative;
+	overflow: hidden;
+	width: 100%;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: #000;
+}
+
+.game-frame-wrap iframe {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #000;
+}
+
+.game-frame-loading {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	background: var(--bg-2);
+	color: var(--muted);
+	font-size: 12.5px;
+}
+
+.game-frame-loading[hidden] {
+	display: none;
+}
+
+.game-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 10px;
+}
+
+.game-controls .hint {
+	margin: 0;
+}
+
+.game-side {
+	display: grid;
+	gap: 12px;
+}
+
+.game-side .card {
+	margin: 0;
+}
+
+.game-side h2 {
+	margin: 0 0 8px;
+	font-size: 14px;
+}
+
+.game-big-value {
+	margin: 0;
+	color: var(--accent-strong);
+	font-family: var(--font-mono);
+	font-size: 24px;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+}
+
+.game-ranking {
+	display: grid;
+	gap: 4px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.game-ranking li {
+	display: grid;
+	grid-template-columns: 22px minmax(0, 1fr) auto;
+	gap: 8px;
+	align-items: center;
+	padding: 5px 0;
+	border-bottom: 1px solid var(--border-soft);
+	font-size: 12px;
+}
+
+.game-ranking li:last-child {
+	border-bottom: 0;
+}
+
+.game-rank {
+	color: var(--muted);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	text-align: right;
+}
+
+.game-rank-name {
+	overflow: hidden;
+	color: var(--text-soft);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.game-rank-value {
+	color: var(--accent-strong);
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+
+.game-credits-mini p {
+	margin: 0 0 6px;
+	font-size: 11.5px;
+}
+
+.game-page-head {
+	margin-bottom: 12px;
+}
+
+#game-status {
+	min-height: 20px;
+	margin: 8px 0 0;
+}
+
+@media (max-width: 1050px) {
+	.game-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.game-side {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 720px) {
+	.game-grid,
+	.game-side {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.game-card {
+		padding: 14px;
+	}
+
+	.game-stage {
+		padding: 6px;
+	}
+
+	.game-page-head {
+		gap: 8px;
+	}
+
+	.game-page-head .actions {
+		width: 100%;
+	}
+
+	.game-controls {
+		gap: 6px;
+	}
+
+	.game-big-value {
+		font-size: 21px;
+	}
+}
+
+@media (max-width: 720px) {
+	.game-frame-wrap {
+		aspect-ratio: auto !important;
+		height: min(62vh, 560px);
+	}
+
+	.game-frame-wrap iframe {
+		min-height: 0;
+	}
+}
+
+.game-card-thumb {
+	display: block;
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	object-fit: cover;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg-2);
+}
+
+/* Controles táctiles genéricos para todos los juegos */
+.touch-toggle {
+	position: absolute;
+	top: 10px;
+	right: 10px;
+	z-index: 4;
+	width: 42px;
+	height: 42px;
+	padding: 0;
+	border: 1px solid var(--border);
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--bg) 75%, transparent);
+	color: var(--text);
+	font-size: 20px;
+	line-height: 1;
+	cursor: pointer;
+	backdrop-filter: blur(8px);
+	touch-action: none;
+}
+
+.touch-toggle[hidden],
+.touch-pad[hidden] {
+	display: none;
+}
+
+.touch-pad {
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px;
+	pointer-events: none;
+}
+
+.touch-dpad {
+	display: grid;
+	grid-template-areas:
+		". up ."
+		"left down right";
+	gap: 6px;
+	pointer-events: auto;
+}
+
+.touch-dpad .up { grid-area: up; }
+.touch-dpad .left { grid-area: left; }
+.touch-dpad .down { grid-area: down; }
+.touch-dpad .right { grid-area: right; }
+
+.touch-actions {
+	display: grid;
+	grid-template-columns: repeat(2, 52px);
+	gap: 6px;
+	pointer-events: auto;
+}
+
+.touch-key {
+	width: 52px;
+	height: 52px;
+	padding: 0;
+	border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--bg) 72%, transparent);
+	color: var(--text);
+	font-size: 17px;
+	font-weight: 600;
+	line-height: 1;
+	display: grid;
+	place-items: center;
+	backdrop-filter: blur(8px);
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-tap-highlight-color: transparent;
+	cursor: pointer;
+}
+
+.touch-key.act {
+	border-radius: 14px;
+	font-size: 13px;
+}
+
+.touch-key.active,
+.touch-key:active {
+	border-color: var(--accent-line);
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+	transform: scale(0.94);
+}
+
+@media (max-width: 640px) {
+	.touch-pad {
+		padding: 8px;
+	}
+
+	.touch-dpad {
+		gap: 5px;
+	}
+
+	.touch-actions {
+		grid-template-columns: repeat(2, 46px);
+		gap: 5px;
+	}
+
+	.touch-key {
+		width: 46px;
+		height: 46px;
+		font-size: 15px;
+	}
+
+	.touch-key.act {
+		font-size: 11.5px;
+	}
+}

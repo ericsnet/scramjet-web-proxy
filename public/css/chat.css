@@ -3858,3 +3858,210 @@ body.chat-body .chat-app .badge.role-creator { color: var(--role-creator-ink); }
 	border-color: var(--accent);
 	background: var(--accent-soft);
 }
+
+/* Visor de archivos dentro del chat */
+
+body.chat-file-viewer-open {
+	overflow: hidden;
+}
+
+.chat-file-viewer {
+	position: fixed;
+	inset: 0;
+	z-index: 12000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 18px;
+}
+
+.chat-file-viewer[hidden] {
+	display: none;
+}
+
+.chat-file-viewer-backdrop {
+	position: absolute;
+	inset: 0;
+	background: var(--overlay);
+	backdrop-filter: blur(5px);
+}
+
+.chat-file-viewer-panel {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	width: min(980px, 100%);
+	max-height: min(88vh, 920px);
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--surface);
+	box-shadow: var(--shadow-lg);
+}
+
+.chat-file-viewer-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 14px;
+	padding: 13px 16px;
+	border-bottom: 1px solid var(--border);
+}
+
+.chat-file-viewer-title {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.chat-file-viewer-title strong {
+	overflow: hidden;
+	color: var(--text);
+	font-size: 13.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-file-viewer-title span {
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 11.5px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.chat-file-viewer-close {
+	flex: none;
+	width: 32px;
+	height: 32px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--muted);
+	font-size: 21px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.chat-file-viewer-close:hover {
+	border-color: var(--border);
+	background: var(--surface-2);
+	color: var(--text);
+}
+
+.chat-file-viewer-body {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+	overflow: auto;
+	padding: 14px;
+	background: var(--bg-2);
+}
+
+.chat-file-image,
+.chat-file-video {
+	display: block;
+	max-width: 100%;
+	max-height: calc(88vh - 150px);
+	margin: auto;
+	border-radius: var(--r-sm);
+	object-fit: contain;
+}
+
+.chat-file-audio {
+	width: min(520px, 100%);
+	margin: auto;
+}
+
+.chat-file-pdf {
+	width: 100%;
+	height: min(70vh, 720px);
+	border: 0;
+	border-radius: var(--r-sm);
+	background: #fff;
+}
+
+.chat-file-text {
+	width: 100%;
+	max-height: calc(88vh - 150px);
+	margin: 0;
+	padding: 12px;
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg-2);
+	color: var(--text-soft);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.55;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.chat-file-fallback {
+	display: grid;
+	justify-items: center;
+	gap: 10px;
+	padding: 20px;
+	text-align: center;
+}
+
+.chat-file-fallback-icon {
+	display: grid;
+	place-items: center;
+	width: 58px;
+	height: 58px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--accent-strong);
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+}
+
+.chat-file-fallback p {
+	max-width: 34ch;
+	margin: 0;
+	color: var(--muted);
+	font-size: 12.5px;
+	line-height: 1.5;
+}
+
+.chat-file-viewer-foot {
+	display: flex;
+	justify-content: flex-end;
+	padding: 10px 16px;
+	border-top: 1px solid var(--border);
+}
+
+@media (max-width: 640px) {
+	.chat-file-viewer {
+		padding: 8px;
+	}
+
+	.chat-file-viewer-panel {
+		max-height: calc(100dvh - 16px);
+	}
+
+	.chat-file-viewer-head {
+		padding: 11px 12px;
+	}
+
+	.chat-file-viewer-body {
+		padding: 8px;
+	}
+
+	.chat-file-image,
+	.chat-file-video {
+		max-height: calc(100dvh - 150px);
+	}
+
+	.chat-file-pdf {
+		height: calc(100dvh - 170px);
+	}
+}

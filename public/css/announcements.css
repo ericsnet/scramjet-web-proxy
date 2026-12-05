@@ -1,0 +1,305 @@
+/* Anuncios: editor de administración y aviso único al entrar. */
+
+.ann-admin-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+	gap: 16px;
+	align-items: start;
+}
+
+.ann-admin-list {
+	display: grid;
+	gap: 10px;
+}
+
+.ann-admin-item {
+	display: flex;
+	gap: 14px;
+	justify-content: space-between;
+	align-items: flex-start;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg-2);
+}
+
+.ann-admin-main {
+	min-width: 0;
+	display: grid;
+	gap: 4px;
+}
+
+.ann-admin-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ann-admin-preview {
+	max-height: 120px;
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 13px;
+	border-left: 2px solid var(--border);
+	padding-left: 10px;
+}
+
+.ann-admin-preview img {
+	max-width: 100%;
+	height: auto;
+}
+
+.ann-admin-preview p,
+.ann-admin-preview ul,
+.ann-admin-preview ol,
+.ann-admin-preview h2,
+.ann-admin-preview h3 {
+	margin: 0 0 6px;
+}
+
+.ann-admin-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+	justify-content: flex-end;
+}
+
+.ann-admin-actions form {
+	display: inline;
+}
+
+.ann-form {
+	display: grid;
+	gap: 10px;
+	position: sticky;
+	top: 16px;
+}
+
+.ann-form-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.ann-form-head h2 {
+	margin: 0;
+}
+
+.ann-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 6px;
+	border: 1px solid var(--border);
+	border-bottom: 0;
+	border-radius: var(--r-sm) var(--r-sm) 0 0;
+	background: var(--bg-2);
+}
+
+.ann-toolbar button {
+	min-width: 32px;
+	padding: 5px 8px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--bg-1);
+	color: var(--text);
+	font: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.ann-toolbar button:hover {
+	background: var(--bg-3);
+}
+
+.ann-toolbar-sep {
+	width: 1px;
+	background: var(--border);
+	margin: 2px 4px;
+}
+
+.ann-editor {
+	min-height: 220px;
+	max-height: 420px;
+	overflow: auto;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: 0 0 var(--r-sm) var(--r-sm);
+	background: var(--bg-1);
+	color: var(--text);
+	line-height: 1.55;
+	outline: none;
+}
+
+.ann-editor:focus {
+	border-color: var(--accent);
+}
+
+.ann-editor:empty::before {
+	content: attr(data-placeholder);
+	color: var(--muted);
+	pointer-events: none;
+}
+
+.ann-editor img {
+	max-width: 100%;
+	height: auto;
+	border-radius: 6px;
+}
+
+.ann-editor a {
+	color: var(--accent);
+	text-decoration: underline;
+}
+
+.ann-form-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 14px;
+	align-items: center;
+}
+
+/* Modal que ve cada usuario una vez. */
+
+body.ann-open {
+	overflow: hidden;
+}
+
+.ann-modal {
+	position: fixed;
+	inset: 0;
+	z-index: 10000;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 18px;
+	background: rgba(0, 0, 0, 0.62);
+	backdrop-filter: blur(4px);
+}
+
+.ann-card {
+	width: min(720px, 100%);
+	max-height: min(86vh, 820px);
+	display: flex;
+	flex-direction: column;
+	background: var(--bg-1);
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5);
+	overflow: hidden;
+}
+
+.ann-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 18px;
+	border-bottom: 1px solid var(--border);
+	background: var(--bg-2);
+}
+
+.ann-head h2 {
+	margin: 0;
+	font-size: 17px;
+}
+
+.ann-close {
+	border: 0;
+	background: none;
+	color: var(--muted);
+	font-size: 26px;
+	line-height: 1;
+	cursor: pointer;
+	padding: 0 4px;
+}
+
+.ann-close:hover {
+	color: var(--text);
+}
+
+.ann-body {
+	padding: 16px 18px;
+	overflow: auto;
+	display: grid;
+	gap: 18px;
+}
+
+.ann-item + .ann-item {
+	padding-top: 16px;
+	border-top: 1px solid var(--border);
+}
+
+.ann-item h3 {
+	margin: 0 0 8px;
+	font-size: 17px;
+}
+
+.ann-content {
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.ann-content p,
+.ann-content ul,
+.ann-content ol,
+.ann-content blockquote {
+	margin: 0 0 10px;
+}
+
+.ann-content img {
+	max-width: 100%;
+	height: auto;
+	border-radius: 8px;
+	margin: 6px 0;
+}
+
+.ann-content img:not([src]),
+.ann-admin-preview img:not([src]) {
+	display: none;
+}
+
+.ann-content a {
+	color: var(--accent);
+	text-decoration: underline;
+}
+
+.ann-content h2,
+.ann-content h3 {
+	margin: 10px 0 6px;
+}
+
+.ann-meta {
+	margin: 8px 0 0;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.ann-foot {
+	display: flex;
+	justify-content: flex-end;
+	padding: 12px 18px;
+	border-top: 1px solid var(--border);
+	background: var(--bg-2);
+}
+
+@media (max-width: 860px) {
+	.ann-admin-layout {
+		grid-template-columns: 1fr;
+	}
+
+	.ann-form {
+		position: static;
+	}
+
+	.ann-admin-item {
+		flex-direction: column;
+	}
+
+	.ann-admin-actions {
+		justify-content: flex-start;
+	}
+}

@@ -39,6 +39,13 @@
 			} catch {}
 			leave(reason);
 		});
+		source.addEventListener("chat-update", (event) => {
+			let detail = {};
+			try {
+				detail = JSON.parse(event.data) || {};
+			} catch {}
+			window.dispatchEvent(new CustomEvent("inici:chat-update", { detail }));
+		});
 	}
 
 	async function verify() {

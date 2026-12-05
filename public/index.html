@@ -11,8 +11,8 @@
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 		<meta name="apple-mobile-web-app-title" content="Inici" />
 		<link rel="manifest" href="/manifest.webmanifest" />
-		<link rel="icon" type="image/png" href="/favicon.png" />
-		<link rel="apple-touch-icon" href="/icon-192.png" />
+		<link rel="icon" type="image/png" href="/favicon.png?v=20261130b" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20261130" />
 		<script>
 			(() => {
 				try {
@@ -35,6 +35,7 @@
 		<link rel="stylesheet" href="/css/base.css" />
 		<link rel="stylesheet" href="/css/landing.css" />
 		<link rel="stylesheet" href="/password-manager.css">
+		<link rel="stylesheet" href="/css/announcements.css">
 	</head>
 	<body class="landing-body">
 		<div id="page-progress" class="page-progress" hidden><i></i></div>
@@ -138,6 +139,54 @@
 						</div>
 						<div class="agenda-preview-list" id="agenda-preview"></div>
 					</section>
+
+					<section class="home-games" aria-labelledby="home-games-title">
+						<div class="home-games-head">
+							<div>
+								<h2 id="home-games-title">Juegos</h2>
+								<p>Arcade del panel, sin anuncios</p>
+							</div>
+							<a class="small" href="/games">Ver todos</a>
+						</div>
+						<div class="home-games-grid">
+							<a class="home-game" href="/games/play/hexgl">
+								<img src="/games/thumbs/hexgl.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>HexGL</strong><small>Carreras 3D</small></span>
+							</a>
+							<a class="home-game" href="/games/play/slowroads">
+								<img src="/games/thumbs/slowroads.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Slow Roads</strong><small>Conducción libre</small></span>
+							</a>
+							<a class="home-game" href="/games/play/beachroad">
+								<img src="/games/thumbs/beachroad.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Beach Road</strong><small>Conducción costera</small></span>
+							</a>
+							<a class="home-game" href="/games/play/eaglercraft">
+								<img src="/games/thumbs/eaglercraft.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Eaglercraft</strong><small>Mundos + comunidad</small></span>
+							</a>
+							<a class="home-game" href="/games/play/nitrorush">
+								<img src="/games/thumbs/nitrorush.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Nitro Rush</strong><small>Coches arcade</small></span>
+							</a>
+							<a class="home-game" href="/games/play/survivor">
+								<img src="/games/thumbs/survivor.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Survivor</strong><small>Acción y oleadas</small></span>
+							</a>
+							<a class="home-game" href="/games/play/2048">
+								<img src="/games/thumbs/2048.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>2048</strong><small>Puzzle de números</small></span>
+							</a>
+							<a class="home-game" href="/games/play/solitaire">
+								<img src="/games/thumbs/solitaire.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Solitario</strong><small>Cartas clásicas</small></span>
+							</a>
+							<a class="home-game" href="/games/play/pacman">
+								<img src="/games/thumbs/pacman.webp" alt="" width="800" height="450" loading="lazy">
+								<span><strong>Pac-Man</strong><small>Arcade clásico</small></span>
+							</a>
+						</div>
+					</section>
 				</div>
 
 				<aside class="hero-side" aria-label="Tu espacio">
@@ -165,9 +214,21 @@
 							<span class="home-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
 							<span><strong>Historial</strong><small>Lo que has visitado</small></span>
 						</a>
+						<a class="home-action" href="/games" hidden>
+							<span class="home-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10a5 5 0 0 1 4.6 6.9l-.8 2.2a2.4 2.4 0 0 1-4.1.8L15 16H9l-1.7 1.9a2.4 2.4 0 0 1-4.1-.8l-.8-2.2A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><path d="M16 11h.01M18 13h.01"/></svg></span>
+							<span><strong>Juegos</strong><small>Arcade del panel</small></span>
+						</a>
 						<a class="home-action" href="/account">
 							<span class="home-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
 							<span><strong>Mi cuenta</strong><small>Perfil y seguridad</small></span>
+						</a>
+						<a class="home-action" href="/vault" hidden>
+							<span class="home-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>
+							<span><strong>Bóveda</strong><small>Contraseñas guardadas</small></span>
+						</a>
+						<a class="home-action" href="/invites" hidden>
+							<span class="home-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></span>
+							<span><strong>Invitaciones</strong><small>Crear cuentas</small></span>
 						</a>
 					</div>
 
@@ -197,6 +258,8 @@
 				<button id="reload-btn" class="home" type="button" title="Recargar" aria-label="Recargar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
 				<button id="fullscreen-btn" class="home" type="button" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M21 16v5h-5"/></svg></button>
 				<button id="bookmark-btn" class="home" type="button" title="Guardar en favoritos" aria-label="Guardar en favoritos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="m12 3 2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8L6.6 19.6l1-6L3.3 9.4l6-.9Z"/></svg></button>
+				<button id="page-report-btn" class="home" type="button" title="Informar de un error en esta página" aria-label="Informar de un error en esta página"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 21V4"/><path d="M5 5h13l-2 4 2 4H5"/></svg></button>
+				<button id="external-btn" class="home" type="button" title="Abrir esta página fuera del proxy" aria-label="Abrir esta página fuera del proxy" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg></button>
 				<button id="vault-toolbar-btn" class="home" type="button" title="Bóveda de contraseñas" aria-label="Bóveda de contraseñas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></button>
 				<button id="reader-btn" class="home" type="button" title="Modo lectura" aria-pressed="false">Aa</button>
 				<button id="zoom-out-btn" class="home" type="button" title="Reducir zoom" aria-label="Reducir zoom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 12h14"/></svg></button>
@@ -223,7 +286,7 @@
 			</div>
 			<button id="exit-fullscreen-btn" class="exit-fullscreen" type="button" hidden title="Salir de pantalla completa">⤢ Salir</button>
 			<div class="frame-stage">
-				<iframe id="sj-frame" title="Contenido proxificado"></iframe>
+				<iframe id="sj-frame" title="Contenido proxificado" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; web-share" allowfullscreen></iframe>
 				<div id="frame-loading" class="frame-loading" hidden>
 					<span class="spinner" aria-hidden="true"></span>
 					<span>Cargando…</span>
@@ -248,6 +311,32 @@
 				</div>
 			</form>
 		</dialog>
+
+		<dialog id="page-report-dialog">
+			<form id="page-report-form">
+				<h2>Informar de un error</h2>
+				<p class="muted">Se enviará la dirección de esta página:<br><span id="page-report-page" class="mono page-report-url"></span></p>
+				<input type="hidden" name="url" id="page-report-url">
+				<input type="hidden" name="area" id="page-report-area">
+				<label for="page-report-category">Qué falla</label>
+				<select id="page-report-category" name="category">
+					<option value="no-carga">No carga o se queda cargando</option>
+					<option value="video">Vídeo o audio con error</option>
+					<option value="login">No puedo iniciar sesión</option>
+					<option value="botones">Botones o enlaces que no funcionan</option>
+					<option value="contenido">Faltan imágenes o contenido</option>
+					<option value="otro">Otro problema</option>
+				</select>
+				<label for="page-report-description">Cuéntanos qué pasa</label>
+				<textarea id="page-report-description" name="description" maxlength="1200" required placeholder="Ej.: el logo se queda cargando y no aparece el feed."></textarea>
+				<p id="page-report-status" class="hint" role="status"></p>
+				<div class="dialog-actions">
+					<button type="button" id="page-report-cancel" class="secondary">Cancelar</button>
+					<button type="submit" id="page-report-submit" class="primary">Enviar informe</button>
+				</div>
+			</form>
+		</dialog>
+		<div id="page-report-toast" class="page-report-toast" role="status" hidden></div>
 
 		<form method="post" action="/api/panic" class="panic-button-form">
 			<button class="panic-button" type="submit" title="Redirigir este dispositivo a Classroom durante 5 minutos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20Z"/><path d="M12 9v5M12 18h.01"/></svg>Pánico</button>
@@ -283,5 +372,6 @@
 		<script src="/password-manager.js" defer></script>
 		<script src="/theme.js" defer></script>
 		<script src="/global-search.js?v=2" defer></script>
+		<script src="/announcements.js" defer></script>
 	</body>
 </html>

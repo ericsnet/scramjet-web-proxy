@@ -226,6 +226,11 @@ export async function sendToUser(username, payload) {
 				if (err?.statusCode === 404 || err?.statusCode === 410) {
 					db.subscriptions = db.subscriptions.filter((item) => item.id !== entry.id);
 					removed += 1;
+				} else {
+					console.error(
+						`Push falló (${err?.statusCode || "sin código"}):`,
+						String(err?.body || err?.message || err).slice(0, 200),
+					);
 				}
 			}
 		}),

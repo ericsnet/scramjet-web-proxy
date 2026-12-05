@@ -252,6 +252,10 @@
 
 		select.addEventListener("change", sync);
 		select.addEventListener("focus", sync);
+		select.addEventListener("cselect:refresh", () => {
+			rebuild();
+			sync();
+		});
 		select.addEventListener("invalid", () => button.focus());
 
 		if (select.id) {

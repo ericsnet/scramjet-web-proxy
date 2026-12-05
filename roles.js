@@ -91,6 +91,18 @@ export function canCreateInvites(input) {
 	return roles.length > 0 && !roles.includes("user");
 }
 
+export function canCreateDirectInvites(input) {
+	return isAdminRole(input);
+}
+
+export function canRequestInvites(input) {
+	return hasRole(input, "moderator");
+}
+
+export function canApproveInviteRequests(input) {
+	return isAdminRole(input);
+}
+
 export function canAssignRole(actorRole, role) {
 	const target = String(role || "");
 	if (target === "creator") return false;

@@ -4,15 +4,19 @@ import { fileURLToPath } from "node:url";
 import { countOpenAlerts } from "./security.js";
 import { adblockStats } from "./adblock.js";
 import { getSettings } from "./settings.js";
-import { AGENDA_STATUS, AGENDA_TYPES, addDays, todayKey } from "./agenda.js";
+import { AGENDA_STATUS, AGENDA_TYPES, PERSONAL_AGENDA_TYPES, addDays, agendaMonthBounds, agendaTypeLabel, todayKey } from "./agenda.js";
 import {
+	canApproveInviteRequests,
 	canAssignRole,
+	canCreateDirectInvites,
 	canCreateInvites,
 	canManageRole,
+	canRequestInvites,
 	isAdminRole,
 	isReportsRole,
 	isStaffRole,
 } from "./roles.js";
+import { countPendingInviteRequests } from "./invites.js";
 
 export function esc(value) {
 	return String(value ?? "")
@@ -128,6 +132,8 @@ const NAV_ICON = {
 	terminal: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 7 5 5-5 5"/><path d="M12 19h8"/></svg>`,
 	layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>`,
 	calendar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>`,
+	gamepad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 6.9l-.8 2.2a2.4 2.4 0 0 1-4.1.8L15 16H9l-1.7 1.9a2.4 2.4 0 0 1-4.1-.8l-.8-2.2A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><path d="M16 11h.01M18 13h.01"/></svg>`,
+	megaphone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-6v14L3 13Z"/><path d="M11.5 16.8a3 3 0 0 1-5.7-1.6"/></svg>`,
 	pen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 	check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>`,
 };
@@ -187,8 +193,8 @@ function shell(title, body, { topbar = "", chatFab = true, wide = false, full = 
 <meta name="apple-mobile-web-app-title" content="Inici">
 <title>Inici - Classroom</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="icon" type="image/png" href="/favicon.png">
-<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="icon" type="image/png" href="/favicon.png?v=20261130b">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=20261130">
 ${THEME_HEAD}
 <script>
 (() => {
@@ -204,6 +210,7 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/tokens.css")}">
 <link rel="stylesheet" href="${asset("css/base.css")}">
 <link rel="stylesheet" href="${asset("css/app.css")}">
+${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="/announcements.js" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
 ${topbar ? '<script src="/session-guard.js" defer></script>' : ""}
@@ -324,12 +331,22 @@ function appSidebar(user) {
 		navLink("/", "Inicio", NAV_ICON.home),
 		navLink("/chat", "Chat", NAV_ICON.chat),
 		navLink("/agenda", "Agenda", NAV_ICON.calendar),
+		navLink("/games", "Juegos", NAV_ICON.gamepad),
 		navLink("/bookmarks", "Favoritos", NAV_ICON.star),
 		navLink("/history", "Historial", NAV_ICON.clock),
 		navLink("/vault", "Bóveda", NAV_ICON.lock),
 		navLink("/account", "Mi cuenta", NAV_ICON.user),
 	];
-	if (canCreateInvites(user)) principal.push(navLink("/invites", "Invitaciones", NAV_ICON.mail));
+	if (canCreateInvites(user)) {
+		const pendingInvites = canApproveInviteRequests(user) ? countPendingInviteRequests() : 0;
+		principal.push(
+			navLink(
+				"/invites",
+				pendingInvites ? `Invitaciones (${pendingInvites})` : "Invitaciones",
+				NAV_ICON.mail,
+			),
+		);
+	}
 	const admin = [];
 	if (isAdmin) {
 		admin.push(navLink("/admin/overview", "Resumen", NAV_ICON.grid));
@@ -342,6 +359,7 @@ function appSidebar(user) {
 		admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
 		admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
 		admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
+		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
 	}
 	if (isStaff) {
 		admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
@@ -354,9 +372,9 @@ function appSidebar(user) {
 	if (isAdmin) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.chart));
 
 	const system = [];
+	if (isCreator) system.push(navLink("/admin/system", "Sistema", NAV_ICON.cpu));
 	if (isAdmin) {
 		system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
-		system.push(navLink("/admin/system", "Sistema", NAV_ICON.cpu));
 		system.push(navLink("/admin/logs", "Logs", NAV_ICON.terminal));
 		system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
 		system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.calendar));
@@ -502,7 +520,10 @@ const ADMIN_TABS = [
 
 function adminTabs(active, role = "admin") {
 	const visible = ["admin", "creator"].includes(role)
-		? ADMIN_TABS.filter(([key]) => role === "creator" || key !== "reports")
+		? ADMIN_TABS.filter(
+				([key]) =>
+					role === "creator" || !["reports", "system"].includes(key),
+			)
 		: ADMIN_TABS.filter(([key]) => !["overview", "usage", "settings", "system", "security", "traffic", "monitor", "reports"].includes(key));
 	const separators = new Set(["security", "activity", "settings"]);
 	const links = visible
@@ -527,6 +548,10 @@ function attachmentLabel(attachment) {
 	if (type.startsWith("image/")) return "Imagen";
 	if (attachment) return "Archivo";
 	return "Adjunto";
+}
+
+function chatFileAttrs(attachment) {
+	return `data-chat-file data-file-id="${esc(attachment.id)}" data-file-name="${esc(attachment.name || "archivo")}" data-file-type="${esc(attachment.type || "")}" data-file-size="${esc(attachment.size || 0)}"`;
 }
 
 function audioPlayerMarkup(attachment) {
@@ -664,6 +689,11 @@ export function invitesPage({
 	newLink = "",
 	notice = "",
 	error = "",
+	canCreate = canCreateDirectInvites(user),
+	canRequest = canRequestInvites(user),
+	canApprove = canApproveInviteRequests(user),
+	requests = [],
+	myRequests = [],
 } = {}) {
 	const statusLabel = {
 		active: "Activa",
@@ -671,13 +701,19 @@ export function invitesPage({
 		expired: "Caducada",
 		revoked: "Revocada",
 	};
+	const requestStatusLabel = {
+		pending: "Pendiente",
+		approved: "Aprobada",
+		denied: "Denegada",
+		fulfilled: "Enlace generado",
+	};
 	const rows = invites
 		.map((invite) => {
 			const status = invite.status || "invalid";
 			const used = invite.usedBy?.length
 				? ` · usada por ${invite.usedBy.map((name) => esc(name)).join(", ")}`
 				: "";
-			return `<div class="invite-row">
+			return `<div class="invite-row"${invite.hideAt ? ` data-hide-at="${esc(invite.hideAt)}"` : ""}>
   <div class="invite-row-main">
     <strong>Invitación <span class="invite-status ${esc(status)}">${esc(statusLabel[status] || "No válida")}</span></strong>
     <small>creada ${esc(fmtDate(invite.createdAt))} · caduca ${esc(fmtDate(invite.expiresAt))} · ${invite.uses}/${invite.maxUses} usos${used}</small>
@@ -692,6 +728,49 @@ export function invitesPage({
 </div>`;
 		})
 		.join("");
+	const requestRows = requests
+		.map(
+			(request) => `<div class="invite-row">
+  <div class="invite-row-main">
+    <strong>${esc(request.username)} <span class="invite-status pending">Pendiente</span></strong>
+    <small>${esc(fmtDate(request.createdAt))}${request.reason ? ` · ${esc(request.reason)}` : " · Sin motivo indicado"}</small>
+  </div>
+  <div class="actions">
+    <form method="post" action="/api/invite-requests/${encodeURIComponent(request.id)}/approve">
+      <button class="small" type="submit">Aprobar</button>
+    </form>
+    <form method="post" action="/api/invite-requests/${encodeURIComponent(request.id)}/deny">
+      <button class="small danger" type="submit">Denegar</button>
+    </form>
+  </div>
+</div>`,
+		)
+		.join("");
+	const myRequestRows = myRequests
+		.map((request) => {
+			const status = request.status || "pending";
+			const resolved = request.resolvedBy
+				? ` · ${status === "denied" ? "denegada" : "aprobada"} por ${esc(request.resolvedBy)}`
+				: "";
+			const reason = request.reason ? ` · ${esc(request.reason)}` : "";
+			return `<div class="invite-row">
+  <div class="invite-row-main">
+    <strong>Solicitud <span class="invite-status ${esc(status)}">${esc(requestStatusLabel[status] || "Pendiente")}</span></strong>
+    <small>creada ${esc(fmtDate(request.createdAt))}${resolved}${reason}</small>
+  </div>
+  ${
+		status === "approved"
+			? `<form method="post" action="/api/invite-requests/${encodeURIComponent(request.id)}/claim">
+    <button class="small" type="submit">Generar enlace</button>
+  </form>`
+			: ""
+	}
+</div>`;
+		})
+		.join("");
+	const openRequest = myRequests.find(
+		(request) => request.status === "pending" || request.status === "approved",
+	);
 	const linkBox = newLink
 		? `<div class="invite-link-box">
   <label for="invite-new-link">Enlace recién creado: cópialo ahora, no se volverá a mostrar</label>
@@ -701,20 +780,102 @@ export function invitesPage({
   </div>
 </div>`
 		: "";
+	const intro = canCreate
+		? "Crea un enlace para que otra persona se registre. El enlace es de un solo uso y caduca en 7 días."
+		: "Los moderadores pueden pedir un enlace de invitación. Un administrador o el creador debe aprobarlo.";
+	const requestForm = canRequest
+		? `<h2>Solicitar enlace</h2>
+  <p class="muted">${
+		openRequest?.status === "approved"
+			? "Tu solicitud está aprobada. Genera el enlace en “Mis solicitudes”."
+			: openRequest
+				? "Ya tienes una solicitud pendiente. Te avisaremos aquí cuando se resuelva."
+				: "Explica para qué lo necesitas. La solicitud quedará pendiente hasta que la revise un administrador o el creador."
+	}</p>
+  ${
+		openRequest
+			? ""
+			: `<form method="post" action="/api/invite-requests">
+    <label for="invite-request-reason">Motivo (opcional)</label>
+    <textarea id="invite-request-reason" name="reason" rows="2" maxlength="300" placeholder="Para quién es o por qué lo necesitas"></textarea>
+    <button class="primary" type="submit">Solicitar enlace</button>
+  </form>`
+	}`
+		: "";
+	const createForm = canCreate
+		? `<form method="post" action="/api/invites">
+    <button class="primary" type="submit">Crear enlace de invitación</button>
+  </form>`
+		: "";
+	const requestsCard =
+		canApprove && requestRows
+			? `<div class="card">
+  <h2>Solicitudes de moderadores</h2>
+  <p class="muted">Aprueba o deniega las peticiones. Al aprobar, el moderador podrá generar su enlace desde esta página.</p>
+  <div class="invite-list">${requestRows}</div>
+</div>`
+			: canApprove
+				? `<div class="card">
+  <h2>Solicitudes de moderadores</h2>
+  <p class="muted">No hay solicitudes pendientes.</p>
+</div>`
+				: "";
+	const invitesCard = canCreate
+		? `<div class="card">
+  <h2>Mis invitaciones</h2>
+  <div class="invite-list" data-invite-list>
+    ${rows}
+    <p class="muted" data-invite-empty${rows ? " hidden" : ""}>No hay invitaciones que mostrar.</p>
+  </div>
+  <p class="hint">Las invitaciones revocadas, usadas o caducadas dejan de mostrarse a los 10 minutos. Se conservan guardadas 30 días.</p>
+</div>`
+		: "";
+	const myRequestsCard = canRequest
+		? `<div class="card">
+  <h2>Mis solicitudes</h2>
+  <div class="invite-list" data-invite-list>
+    ${myRequestRows}
+    <p class="muted" data-invite-empty${myRequestRows ? " hidden" : ""}>Todavía no has pedido ningún enlace.</p>
+  </div>
+  <p class="hint">Cuando un administrador o el creador apruebe la solicitud, aparecerá aquí el botón para generar el enlace.</p>
+</div>`
+		: "";
 	const body = `<div class="card invite-card">
   <h1>Invitaciones</h1>
-  <p class="muted">Crea un enlace para que otra persona se registre. El enlace es de un solo uso y caduca en 7 días.</p>
+  <p class="muted">${esc(intro)}</p>
   ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
   ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
-  <form method="post" action="/api/invites">
-    <button class="primary" type="submit">Crear enlace de invitación</button>
-  </form>
   ${linkBox}
-  <h2>Mis invitaciones</h2>
-  <div class="invite-list">${rows || '<p class="muted">Todavía no has creado ninguna invitación.</p>'}</div>
-  <p class="hint">Solo pueden crear invitaciones las cuentas que no tengan el rol de usuario.</p>
+  ${createForm}
+  ${requestForm}
 </div>
+${requestsCard}
+${invitesCard}
+${myRequestsCard}
 <script>
+(() => {
+  const list = document.querySelector("[data-invite-list]");
+  if (!list) return;
+  const empty = list.querySelector("[data-invite-empty]");
+  const syncEmpty = () => {
+    if (!empty) return;
+    empty.hidden = Boolean(list.querySelector(".invite-row"));
+  };
+  for (const row of list.querySelectorAll(".invite-row[data-hide-at]")) {
+    const at = new Date(row.dataset.hideAt).getTime();
+    if (!Number.isFinite(at)) continue;
+    const wait = at - Date.now();
+    if (wait <= 0) {
+      row.remove();
+      continue;
+    }
+    setTimeout(() => {
+      row.remove();
+      syncEmpty();
+    }, Math.min(wait, 2147483647));
+  }
+  syncEmpty();
+})();
 document.querySelector("[data-copy-invite]")?.addEventListener("click", async () => {
   const input = document.getElementById("invite-new-link");
   if (!input) return;
@@ -1155,16 +1316,17 @@ export function accountPage({
 	notice = "",
 	error = "",
 	usage = null,
+	shortcuts = null,
 	push = null,
 } = {}) {
-	const usageTop = Array.isArray(usage?.top) ? usage.top : [];
-	const usageBars = usageTop
+	const shortcutItems = Array.isArray(shortcuts?.items) ? shortcuts.items : [];
+	const shortcutSelected = new Set(Array.isArray(shortcuts?.selected) ? shortcuts.selected : []);
+	const shortcutRows = shortcutItems
 		.map(
-			(item) => `<li>
-      <span class="usage-bar-label">${esc(item.label)}</span>
-      <span class="usage-bar" aria-hidden="true"><i style="width:${Math.max(4, Math.min(100, Number(item.percent) || 4))}%"></i></span>
-      <span class="usage-bar-value">${esc(item.count)}</span>
-    </li>`,
+			(item) => `<label class="check shortcut-option">
+      <input type="checkbox" name="shortcuts" value="${esc(item.key)}"${shortcutSelected.has(item.key) ? " checked" : ""}>
+      <span><strong>${esc(item.label)}</strong> <span class="muted">${esc(item.href)}</span></span>
+    </label>`,
 		)
 		.join("");
 	const notify = push?.notify || {};
@@ -1310,24 +1472,48 @@ ${
 </div>
 
 <div class="card" style="max-width:620px;margin:18px auto 0">
-  <h2>Uso del panel</h2>
+  <h2>Tus accesos</h2>
+  <p class="muted">Elige hasta cuatro atajos para la portada. Si no eliges ninguno, se usan los que más utilizas.</p>
+  ${
+		shortcutRows
+			? `<form method="post" action="/api/account/shortcuts">
+    <div class="shortcut-options">${shortcutRows}</div>
+    <button class="small" type="submit">Guardar accesos</button>
+  </form>
+  <p class="hint">Los atajos fijados van primero. El resto se completa con tu uso reciente.</p>
+  <script>
+  (() => {
+    const form = document.querySelector('form[action="/api/account/shortcuts"]');
+    if (!form) return;
+    const boxes = [...form.querySelectorAll('input[name="shortcuts"]')];
+    const sync = () => {
+      const checked = boxes.filter((box) => box.checked).length;
+      for (const box of boxes) {
+        if (!box.checked) box.disabled = checked >= 4;
+      }
+    };
+    form.addEventListener("change", sync);
+    sync();
+  })();
+  </script>`
+			: '<p class="empty">No hay accesos disponibles para tu cuenta.</p>'
+	}
+  <h3 style="margin-top:20px">Privacidad</h3>
   ${
 		usage && usage.enabled
-			? `<p class="muted">Estas son las funciones del panel que más usas. El peso baja con el tiempo, así que refleja tus últimas semanas.</p>
-  ${usageBars ? `<ul class="usage-bars">${usageBars}</ul>` : '<p class="empty">Todavía no hay suficientes datos.</p>'}
-  ${usage.note ? `<p class="hint">${esc(usage.note)}</p>` : ""}
-  <form method="post" action="/api/account/usage" class="actions">
-    <label class="check"><input type="checkbox" name="usageAnalytics"${usage.optOut ? "" : " checked"}> Guardar mi uso del panel para personalizar la experiencia</label>
+			? `<form method="post" action="/api/account/usage" class="actions">
+    <label class="check"><input type="checkbox" name="usageAnalytics"${usage.optOut ? "" : " checked"}> Usar mi actividad del panel para ordenar los accesos</label>
     <button class="small" type="submit">Guardar</button>
   </form>
-  <p class="hint">Solo se registra lo que pulsas en el panel: nunca el contenido de las webs, las direcciones que visitas ni lo que escribes. Si lo desactivas, se borra tu perfil de uso.</p>`
-			: `<p class="muted">La analítica de uso del panel está desactivada por el administrador.</p>`
+  <p class="hint">Solo se registra lo que pulsas en el panel: nunca el contenido de las webs, las direcciones que visitas ni lo que escribes. Si lo desactivas, se borra tu perfil de uso y los atajos siguen funcionando.</p>`
+			: `<p class="muted">La analítica está desactivada por el administrador. Tus atajos fijados y los de por defecto siguen funcionando.</p>`
 	}
 </div>
 
 <div class="card" style="max-width:620px;margin:18px auto 0" id="push-panel"
   data-public-key="${esc(push?.publicKey || "")}"
   data-subscriptions="${pushDevices.length}"
+  data-current="${pushDevices.some((device) => device.current) ? "1" : "0"}"
   data-enabled="${push?.enabled ? "1" : "0"}">
   <h2>Notificaciones</h2>
   ${
@@ -1347,6 +1533,7 @@ ${
     <label class="check"><input type="checkbox" name="preview"${notify.preview !== false ? " checked" : ""}> Mostrar el texto del mensaje</label>
     <button class="small" type="submit">Guardar preferencias</button>
   </form>
+  <p class="hint">Con la app cerrada se respetan estas preferencias. Los mensajes de clase o grupo solo avisan si marcas «Todos los mensajes de clase y grupo»; los privados y las menciones avisan siempre.</p>
   <h3 style="margin-top:18px">Dispositivos</h3>
   <ul class="session-list">${pushDeviceRows || '<li class="empty">Ningún dispositivo suscrito.</li>'}</ul>
   ${pushDevices.length ? `<form method="post" action="/api/push/unsubscribe-all" onsubmit="return confirm('¿Desactivar las notificaciones en todos los dispositivos?')" style="margin-top:10px"><button class="small danger" type="submit">Desactivar en todos</button></form>` : ""}
@@ -1392,6 +1579,40 @@ function fmtChatDate(at, timezone = "Europe/Madrid") {
 
 const AGENDA_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
+function agendaShiftMonth(month, amount) {
+	const [year, number] = String(month).split("-").map(Number);
+	const date = new Date(Date.UTC(year, number - 1 + Number(amount || 0), 1));
+	return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function agendaMonthLabel(month) {
+	const [year, number] = String(month).split("-").map(Number);
+	try {
+		return new Intl.DateTimeFormat("es-ES", {
+			month: "long",
+			year: "numeric",
+			timeZone: "UTC",
+		}).format(new Date(Date.UTC(year, number - 1, 1)));
+	} catch {
+		return month;
+	}
+}
+
+function agendaDateLabel(key, { year = true } = {}) {
+	const [y, m, d] = String(key).split("-").map(Number);
+	try {
+		return new Intl.DateTimeFormat("es-ES", {
+			weekday: "long",
+			day: "numeric",
+			month: "long",
+			...(year ? { year: "numeric" } : {}),
+			timeZone: "UTC",
+		}).format(new Date(Date.UTC(y, m - 1, d, 12)));
+	} catch {
+		return key;
+	}
+}
+
 function agendaDayDiff(a, b) {
 	const [ay, am, ad] = String(a || "").split("-").map(Number);
 	const [by, bm, bd] = String(b || "").split("-").map(Number);
@@ -1411,8 +1632,7 @@ function agendaDueLabel(entry, today) {
 }
 
 function agendaTypeBadge(type) {
-	const label = AGENDA_TYPES[type] || "Tarea";
-	return `<span class="badge agenda-type type-${esc(type)}">${esc(label)}</span>`;
+	return `<span class="badge agenda-type type-${esc(type)}">${esc(agendaTypeLabel(type))}</span>`;
 }
 
 function agendaStatusBadge(status) {
@@ -1428,6 +1648,10 @@ function agendaDateBlock(entry) {
 }
 
 function agendaEditForm(entry, returnTo) {
+	const typeOptions = {
+		...(entry.personal ? PERSONAL_AGENDA_TYPES : AGENDA_TYPES),
+	};
+	if (entry.type && !typeOptions[entry.type]) typeOptions[entry.type] = agendaTypeLabel(entry.type);
 	return `<details class="agenda-edit">
   <summary>Editar</summary>
   <form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/update" class="grid">
@@ -1439,7 +1663,7 @@ function agendaEditForm(entry, returnTo) {
     <div>
       <label for="ag-${esc(entry.id)}-type">Tipo</label>
       <select id="ag-${esc(entry.id)}-type" name="type">
-        ${Object.entries(AGENDA_TYPES).map(([key, label]) => `<option value="${esc(key)}"${entry.type === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
+        ${Object.entries(typeOptions).map(([key, label]) => `<option value="${esc(key)}"${entry.type === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
       </select>
     </div>
     <div style="grid-column:1/-1">
@@ -1470,6 +1694,7 @@ function agendaEditForm(entry, returnTo) {
 }
 
 function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }) {
+	const personal = Boolean(entry.personal);
 	const total = Math.max(memberCount || 0, entry.done || 0, 1);
 	const percent = Math.min(100, Math.round(((entry.done || 0) / total) * 100));
 	const due = agendaDueLabel(entry, today);
@@ -1477,7 +1702,7 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
 		? `<form method="post" action="/api/agenda/${encodeURIComponent(entry.id)}/done" class="agenda-done">
       <input type="hidden" name="next" value="${esc(returnTo)}">
       <input type="hidden" name="done" value="${entry.mine ? "0" : "1"}">
-      <button class="small${entry.mine ? " primary-small" : ""}" type="submit">${entry.mine ? "Hecho" : "Marcar hecho"}</button>
+      <button class="small${entry.mine ? " primary-small" : ""}" type="submit">${personal ? (entry.mine ? "Desmarcar" : "Marcar hecho") : entry.mine ? "Hecho" : "Marcar hecho"}</button>
     </form>`
 		: "";
 	const deleteForm = entry.canDelete
@@ -1492,8 +1717,10 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
       <button class="small" type="submit">Marcar fiable</button>
     </form>`
 		: "";
-	const report = entry.canSeeReports
-		? (entry.reportList || []).length
+	const report = personal
+		? ""
+		: entry.canSeeReports
+			? (entry.reportList || []).length
 			? `<details class="agenda-reports"><summary>${esc(entry.reports)} aviso${entry.reports === 1 ? "" : "s"}</summary><ul>${entry.reportList.map((item) => `<li><strong>${esc(item.username || "Anónimo")}</strong>: ${esc(item.reason)}</li>`).join("")}</ul></details>`
 			: ""
 		: `<details class="agenda-report">
@@ -1508,20 +1735,20 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
 	const author = entry.author
 		? `<span class="agenda-author">Creada por ${esc(entry.author)} · ${esc(roleLabel(entry.authorRole))}</span>`
 		: "";
-	return `<li class="agenda-item${entry.doneable && entry.mine ? " is-done" : ""}">
+	return `<li class="agenda-item${entry.doneable && entry.mine ? " is-done" : ""}${personal ? " is-personal" : ""}">
   ${agendaDateBlock(entry)}
   <div class="agenda-body">
     <div class="agenda-meta">
       ${agendaTypeBadge(entry.type)}
-      ${agendaStatusBadge(entry.status)}
-      <span class="agenda-subject">${esc(entry.subject)}</span>
+      ${personal ? '<span class="badge agenda-status status-personal">Personal</span>' : agendaStatusBadge(entry.status)}
+      ${personal && entry.subject === "Personal" ? "" : `<span class="agenda-subject">${esc(entry.subject)}</span>`}
       ${due ? `<span class="agenda-due">${esc(due)}</span>` : ""}
     </div>
     <h3>${entry.slug ? `<a class="agenda-title-link" href="/agenda/e/${encodeURIComponent(entry.slug)}">${esc(entry.title)}</a>` : esc(entry.title)}</h3>
     ${entry.notes ? `<p class="agenda-notes">${esc(entry.notes)}</p>` : ""}
     ${entry.link ? `<a class="agenda-link" href="${esc(entry.link)}" target="_blank" rel="noopener noreferrer">Abrir enlace</a>` : ""}
     ${
-			entry.doneable
+			!personal && entry.doneable
 				? `<div class="agenda-progress" title="${esc(entry.done)} de ${esc(total)} han terminado">
       <span class="agenda-progress-bar"><i style="width:${percent}%"></i></span>
       <small>${esc(entry.done)} de ${esc(total)} han terminado</small>
@@ -1546,37 +1773,139 @@ export function agendaPage({
 	groups = [],
 	entries = [],
 	subjects = [],
+	types = [],
 	filters = {},
 	memberCount = 0,
 	notice = "",
 	error = "",
 } = {}) {
 	const today = todayKey();
-	const show = ["all", "upcoming", "past"].includes(filters.show) ? filters.show : "all";
+	const bounds = agendaMonthBounds(filters.month, today);
 	const params = new URLSearchParams();
 	if (group && isStaffRole(user.role) && group.id) params.set("group", group.id);
-	if (show !== "all") params.set("show", show);
 	if (filters.subject) params.set("subject", filters.subject);
 	if (filters.type) params.set("type", filters.type);
-	const query = params.toString();
-	const returnTo = `/agenda${query ? `?${query}` : ""}`;
-	const buckets = [
-		["Hoy", entries.filter((entry) => entry.dueDate === today)],
-		["Esta semana", entries.filter((entry) => entry.dueDate > today && entry.dueDate <= addDays(today, 7))],
-		["Más adelante", entries.filter((entry) => entry.dueDate > addDays(today, 7))],
-		["Pasado", entries.filter((entry) => entry.dueDate < today)],
-	];
-	const sections = buckets
-		.filter(([, list]) => list.length)
-		.map(
-			([label, list]) => `<section class="agenda-section">
-  <h2>${esc(label)}</h2>
-  <ul class="agenda-list">${list.map((entry) => agendaItem(entry, { today, memberCount, returnTo })).join("")}</ul>
-</section>`,
-		)
-		.join("");
+	const agendaUrl = ({
+		month = bounds.month,
+		day = "",
+		subject = filters.subject,
+		type = filters.type,
+	} = {}) => {
+		const next = new URLSearchParams(params);
+		next.set("month", month);
+		if (day) next.set("day", day);
+		if (subject) next.set("subject", subject);
+		else next.delete("subject");
+		if (type) next.set("type", type);
+		else next.delete("type");
+		const value = next.toString();
+		return `/agenda${value ? `?${value}` : ""}`;
+	};
+	const byDay = new Map();
+	for (const entry of entries) {
+		const list = byDay.get(entry.dueDate) || [];
+		list.push(entry);
+		byDay.set(entry.dueDate, list);
+	}
+	const monthEntries = entries.filter(
+		(entry) => entry.dueDate >= bounds.first && entry.dueDate <= bounds.last,
+	);
+	let selectedDay =
+		filters.day && filters.day >= bounds.gridStart && filters.day <= bounds.gridEnd
+			? filters.day
+			: "";
+	if (!selectedDay) {
+		selectedDay =
+			today >= bounds.first && today <= bounds.last
+				? today
+				: monthEntries[0]?.dueDate || bounds.first;
+	}
+	const selectedEntries = byDay.get(selectedDay) || [];
+	const returnTo = agendaUrl({ day: selectedDay });
+	const calWeeks = [];
+	for (let week = 0; week < bounds.weeks; week += 1) {
+		const cells = [];
+		for (let index = 0; index < 7; index += 1) {
+			const date = addDays(bounds.gridStart, week * 7 + index);
+			const dayEntries = byDay.get(date) || [];
+			const outside = date < bounds.first || date > bounds.last;
+			const classes = [
+				"cal-cell",
+				outside ? "is-outside" : "",
+				date === today ? "is-today" : "",
+				date === selectedDay ? "is-selected" : "",
+				dayEntries.length ? "has-entries" : "",
+			]
+				.filter(Boolean)
+				.join(" ");
+			const chips = dayEntries
+				.slice(0, 3)
+				.map(
+					(entry) => `<a class="cal-chip type-${esc(entry.type)}${entry.personal ? " is-personal" : ""}" href="/agenda/e/${encodeURIComponent(entry.slug)}" title="${esc(`${entry.personal ? "Personal · " : ""}${entry.title} · ${entry.subject}`)}">
+  ${entry.dueTime ? `<span class="cal-chip-time">${esc(entry.dueTime)}</span>` : ""}<span class="cal-chip-title">${esc(entry.title)}</span>
+</a>`,
+				)
+				.join("");
+			const more =
+				dayEntries.length > 3
+					? `<span class="cal-more">+${dayEntries.length - 3} más</span>`
+					: "";
+			const dots = dayEntries
+				.slice(0, 4)
+				.map((entry) => `<i class="type-${esc(entry.type)}"></i>`)
+				.join("");
+			const count = dayEntries.length;
+			cells.push(`<td class="${classes}">
+  <a class="cal-day" href="${agendaUrl({ month: outside ? date.slice(0, 7) : bounds.month, day: date })}" aria-label="${esc(agendaDateLabel(date, { year: false }))}${count ? `, ${count} entrada${count === 1 ? "" : "s"}` : ""}"${date === today ? ' aria-current="date"' : date === selectedDay ? ' aria-current="true"' : ""}>${Number(date.slice(8))}</a>
+  <div class="cal-chips">${chips}${more}</div>
+  <div class="cal-dots" aria-hidden="true">${dots}</div>
+</td>`);
+		}
+		calWeeks.push(`<tr>${cells.join("")}</tr>`);
+	}
+	const calendar = `<div class="cal-head">
+  <div>
+    <h2 class="cal-title">${esc(agendaMonthLabel(bounds.month))}</h2>
+    <p class="cal-sub">${monthEntries.length ? `${monthEntries.length} entrada${monthEntries.length === 1 ? "" : "s"} este mes` : "Sin entradas este mes"}</p>
+  </div>
+  <nav class="cal-nav" aria-label="Cambiar de mes">
+    <a class="small" href="${agendaUrl({ month: agendaShiftMonth(bounds.month, -1) })}" aria-label="Mes anterior">‹</a>
+    <a class="small" href="${agendaUrl({ month: today.slice(0, 7), day: today })}">Hoy</a>
+    <a class="small" href="${agendaUrl({ month: agendaShiftMonth(bounds.month, 1) })}" aria-label="Mes siguiente">›</a>
+  </nav>
+</div>
+<table class="cal-table">
+  <thead><tr>${["lun", "mar", "mié", "jue", "vie", "sáb", "dom"].map((label) => `<th scope="col">${label}</th>`).join("")}</tr></thead>
+  <tbody>${calWeeks.join("")}</tbody>
+</table>
+${
+		monthEntries.length
+			? `<ul class="cal-legend" aria-label="Tipos de entrada">
+  ${[...new Set(monthEntries.map((entry) => entry.type))]
+			.map((type) => `<li><i class="type-${esc(type)}" aria-hidden="true"></i>${esc(agendaTypeLabel(type))}</li>`)
+			.join("")}
+</ul>`
+			: ""
+	}`;
+	const dayPanel = `<div class="card cal-day-panel" id="agenda-day">
+  <div class="cal-day-head">
+    <div>
+      <h2>${esc(agendaDateLabel(selectedDay))}</h2>
+      <p class="muted">${selectedEntries.length ? `${selectedEntries.length} entrada${selectedEntries.length === 1 ? "" : "s"}` : "Nada apuntado para este día."}</p>
+    </div>
+    <a class="small" href="#agenda-new">Añadir</a>
+  </div>
+  ${
+		selectedEntries.length
+			? `<ul class="agenda-list">${selectedEntries.map((entry) => agendaItem(entry, { today, memberCount, returnTo })).join("")}</ul>`
+			: '<p class="empty">No hay tareas ni exámenes este día.</p>'
+	}
+</div>`;
 	const staff = isStaffRole(user.role);
 	const canPick = isAdminRole(user.role);
+	const filterTypes = types.length
+		? types
+		: Object.keys(group ? AGENDA_TYPES : PERSONAL_AGENDA_TYPES);
 	const groupSelector =
 		canPick && groups.length
 			? `<div class="field-inline">
@@ -1586,15 +1915,21 @@ export function agendaPage({
       </select>
     </div>`
 			: "";
-	const newForm = group
-		? `<details class="agenda-new"${entries.length ? "" : " open"}>
-  <summary>Añadir tarea o examen</summary>
+	const newForm = `<details class="agenda-new" id="agenda-new"${entries.length ? "" : " open"}>
+  <summary>${group ? "Añadir tarea, examen o algo personal" : "Añadir algo personal"}</summary>
   <form method="post" action="/api/agenda" class="grid">
     <input type="hidden" name="next" value="${esc(returnTo)}">
-    ${canPick ? `<div><label for="agenda-new-group">Grupo</label><select id="agenda-new-group" name="group" required>${groups.map((item) => `<option value="${esc(item.id)}"${group.id === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}</select></div>` : ""}
+    ${canPick ? `<div style="grid-column:1/-1"><label for="agenda-new-group">Grupo</label><select id="agenda-new-group" name="group" required>${groups.map((item) => `<option value="${esc(item.id)}"${group?.id === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}</select></div>` : ""}
+    <div style="grid-column:1/-1">
+      <label for="agenda-new-scope">¿Para quién es?</label>
+      <select id="agenda-new-scope" name="scope">
+        ${group ? `<option value="group" selected>Para la clase · ${esc(group.name)}</option>` : ""}
+        <option value="personal"${group ? "" : " selected"}>Solo para mí</option>
+      </select>
+    </div>
     <div>
-      <label for="agenda-new-subject">Asignatura</label>
-      <input id="agenda-new-subject" name="subject" maxlength="40" list="agenda-subjects" placeholder="Matemáticas" required>
+      <label for="agenda-new-subject" id="agenda-new-subject-label">Asignatura</label>
+      <input id="agenda-new-subject" name="subject" maxlength="40" list="agenda-subjects" placeholder="Matemáticas"${group ? " required" : ""}>
     </div>
     <div>
       <label for="agenda-new-type">Tipo</label>
@@ -1608,7 +1943,7 @@ export function agendaPage({
     </div>
     <div>
       <label for="agenda-new-date">Fecha</label>
-      <input id="agenda-new-date" name="dueDate" type="date" required>
+      <input id="agenda-new-date" name="dueDate" type="date" value="${esc(selectedDay)}" required>
     </div>
     <div>
       <label for="agenda-new-time">Hora (opcional)</label>
@@ -1626,46 +1961,92 @@ export function agendaPage({
       <button class="primary" type="submit">Añadir a la agenda</button>
     </div>
   </form>
-  <p class="hint">Cualquiera puede añadir. Las entradas del staff se marcan como confirmadas u oficiales.</p>
-</details>`
-		: "";
+  <p class="hint">${group ? "Las entradas de clase las ve todo el grupo. " : ""}Las personales solo las ves tú y no aparecen en el panel del centro.</p>
+  <script>
+  (() => {
+    const form = document.querySelector('form[action="/api/agenda"]');
+    if (!form) return;
+    const scope = form.querySelector("#agenda-new-scope");
+    const type = form.querySelector("#agenda-new-type");
+    const subject = form.querySelector("#agenda-new-subject");
+    const label = form.querySelector("#agenda-new-subject-label");
+    const groupSelect = form.querySelector("#agenda-new-group");
+    if (!scope || !type) return;
+    const CLASS_TYPES = ${JSON.stringify(AGENDA_TYPES)};
+    const PERSONAL_TYPES = ${JSON.stringify(PERSONAL_AGENDA_TYPES)};
+    const fillTypes = (personal) => {
+      const options = personal ? PERSONAL_TYPES : CLASS_TYPES;
+      const current = type.value;
+      type.replaceChildren(
+        ...Object.entries(options).map(([value, text]) => {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = text;
+          return option;
+        }),
+      );
+      type.value = current in options ? current : Object.keys(options)[0];
+    };
+    const sync = () => {
+      const personal = scope.value === "personal";
+      if (label) label.textContent = personal ? "Categoría (opcional)" : "Asignatura";
+      if (subject) {
+        subject.required = !personal;
+        subject.placeholder = personal ? "Salud, casa, recados…" : "Matemáticas";
+      }
+      if (groupSelect) {
+        groupSelect.disabled = personal;
+        groupSelect.dispatchEvent(new CustomEvent("cselect:refresh"));
+      }
+      fillTypes(personal);
+      type.dispatchEvent(new CustomEvent("cselect:refresh"));
+    };
+    scope.addEventListener("change", sync);
+    for (const link of document.querySelectorAll('a[href="#agenda-new"]')) {
+      link.addEventListener("click", () => {
+        const panel = form.closest("details");
+        if (panel) panel.open = true;
+      });
+    }
+    sync();
+  })();
+  </script>
+</details>`;
 	const body = `
 <div class="page-head">
   <div>
-    <h1>Agenda de clase</h1>
-    <p class="muted">${group ? `Tareas y exámenes de <strong>${esc(group.name)}</strong>.` : "Tareas y exámenes de tu grupo."} ${group ? `${esc(memberCount)} personas en el grupo.` : ""}</p>
+    <h1>${group ? "Agenda de clase" : "Mi agenda"}</h1>
+    <p class="muted">${group ? `Tareas y exámenes de <strong>${esc(group.name)}</strong> y tus entradas personales. ${esc(memberCount)} personas en el grupo.` : "Solo tú ves las entradas personales de esta agenda."}</p>
   </div>
 </div>
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 ${
 	group
-		? `<div class="card">
+		? ""
+		: '<p class="msg warn">No tienes grupo asignado. Aquí puedes apuntar tus cosas; pide a tu administrador que te añada a un grupo para ver la agenda de clase.</p>'
+}
+<div class="card">
   <form method="get" action="/agenda" class="filter" style="flex-wrap:wrap">
     ${groupSelector}
-    <label class="muted" for="agenda-show" style="font-size:12px">Ver</label>
-    <select id="agenda-show" name="show" aria-label="Periodo">
-      <option value="all"${show === "all" ? " selected" : ""}>Todo</option>
-      <option value="upcoming"${show === "upcoming" ? " selected" : ""}>Solo próximas</option>
-      <option value="past"${show === "past" ? " selected" : ""}>Solo pasadas</option>
-    </select>
-    <select name="subject" aria-label="Asignatura">
+    <input type="hidden" name="month" value="${esc(bounds.month)}">
+    <input type="hidden" name="day" value="${esc(selectedDay)}">
+    <select name="subject" aria-label="Asignatura o categoría">
       <option value="">Todas las asignaturas</option>
       ${subjects.map((subject) => `<option value="${esc(subject)}"${filters.subject === subject ? " selected" : ""}>${esc(subject)}</option>`).join("")}
     </select>
     <select name="type" aria-label="Tipo">
       <option value="">Todos los tipos</option>
-      ${Object.entries(AGENDA_TYPES).map(([key, label]) => `<option value="${esc(key)}"${filters.type === key ? " selected" : ""}>${esc(label)}</option>`).join("")}
+      ${filterTypes.map((key) => `<option value="${esc(key)}"${filters.type === key ? " selected" : ""}>${esc(agendaTypeLabel(key))}</option>`).join("")}
     </select>
     <button class="small" type="submit">Filtrar</button>
-    ${query ? '<a href="/agenda">Quitar filtros</a>' : ""}
+    ${filters.subject || filters.type ? `<a href="${agendaUrl({ subject: "", type: "" })}">Quitar filtros</a>` : ""}
   </form>
 </div>
 <datalist id="agenda-subjects">${subjects.map((subject) => `<option value="${esc(subject)}"></option>`).join("")}</datalist>
-${newForm}
-${sections || '<div class="card"><p class="empty">No hay entradas en la agenda con estos filtros.</p></div>'}`
-		: `<div class="card"><p class="empty">${staff ? "Crea un grupo y asígnale alumnos para empezar a usar la agenda." : "Todavía no tienes un grupo asignado. Pide a tu administrador que te añada a uno."}</p></div>`
-}`;
+<div class="card cal-card">${calendar}</div>
+${dayPanel}
+${newForm}`;
 	return shell("Agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
@@ -1677,12 +2058,18 @@ export function agendaEntryPage({
 	returnTo = "",
 } = {}) {
 	const today = todayKey();
-	const back = group ? `/agenda?group=${encodeURIComponent(group.id)}` : "/agenda";
+	const backParams = new URLSearchParams();
+	if (group) backParams.set("group", group.id);
+	if (entry.dueDate) {
+		backParams.set("month", entry.dueDate.slice(0, 7));
+		backParams.set("day", entry.dueDate);
+	}
+	const back = `/agenda${backParams.size ? `?${backParams.toString()}` : ""}`;
 	const body = `
 <div class="page-head">
   <div>
-    <h1>Entrada de la agenda</h1>
-    <p class="muted">${group ? `<a href="${back}">${esc(group.name)}</a> · ` : ""}${esc(entry.subject)}</p>
+    <h1>${entry.personal ? "Entrada personal" : "Entrada de la agenda"}</h1>
+    <p class="muted">${group ? `<a href="${back}">${esc(group.name)}</a> · ` : ""}${esc(entry.subject)}${entry.personal ? " · solo tú puedes verla" : ""}</p>
   </div>
   <div class="actions"><a class="small" href="${back}">Volver a la agenda</a></div>
 </div>
@@ -1790,6 +2177,653 @@ ${canPickGroup ? `<div class="card">
   </details>
 </div>` : `<div class="card"><a class="small" href="/admin/agenda.csv">Exportar CSV de mi grupo</a></div>`}`;
 	return shell("Agenda del centro · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
+function gameValueLabel(game, value) {
+	if (game?.metric === "none") return "—";
+	const number = Number(value);
+	if (!Number.isFinite(number)) return "—";
+	if (game?.unit === "s") {
+		const total = Math.max(0, Math.round(number));
+		return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+	}
+	if (game?.unit === "ms") {
+		const total = Math.max(0, Math.round(number));
+		const minutes = Math.floor(total / 60000);
+		const seconds = Math.floor((total % 60000) / 1000);
+		const millis = total % 1000;
+		return `${minutes}:${String(seconds).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
+	}
+	return `${new Intl.NumberFormat("es-ES").format(Math.round(number))} pts`;
+}
+
+function gameMetricHint(game) {
+	if (game?.metric === "none") return "Sin puntuación; solo conducir";
+	if (game?.unit === "s" || game?.unit === "ms") {
+		return game.higherIsBetter ? "Más tiempo, mejor" : "Menos tiempo, mejor";
+	}
+	return "Más puntos, mejor";
+}
+
+function gameRankingList(rows, game, limit = 10) {
+	if (!rows.length) return '<p class="empty">Todavía no hay marcas en este grupo.</p>';
+	return `<ol class="game-ranking">${rows
+		.slice(0, limit)
+		.map(
+			(row) => `<li>
+  <span class="game-rank">${esc(row.rank)}</span>
+  <span class="game-rank-name">${esc(row.username)}</span>
+  <span class="game-rank-value">${esc(gameValueLabel(game, row.value))}</span>
+</li>`,
+		)
+		.join("")}</ol>`;
+}
+
+export function gamesPage({
+	user,
+	games = [],
+	bests = {},
+	rankings = {},
+	group = null,
+	groups = [],
+	canPickGroup = false,
+	notice = "",
+	error = "",
+} = {}) {
+	const groupSelector =
+		canPickGroup && groups.length
+			? `<form method="get" action="/games" class="filter">
+  <label for="games-group" class="muted">Grupo</label>
+  <select id="games-group" name="group" onchange="this.form.submit()">
+    ${groups.map((item) => `<option value="${esc(item.id)}"${group?.id === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}
+  </select>
+</form>`
+			: group
+				? `<span class="badge">${esc(group.name)}</span>`
+				: "";
+	const cards = games
+		.map((game) => {
+			const best = bests[game.id];
+			const top = rankings[game.id] || [];
+			const podium = top
+				.slice(0, 3)
+				.map(
+					(row) => `<li><span>${esc(row.username)}</span><strong>${esc(gameValueLabel(game, row.value))}</strong></li>`,
+				)
+				.join("");
+			return `<a class="game-card" href="/games/play/${encodeURIComponent(game.id)}${group ? `?group=${encodeURIComponent(group.id)}` : ""}">
+  <img class="game-card-thumb" src="/games/thumbs/${encodeURIComponent(game.id)}.webp" alt="" width="800" height="450" loading="lazy">
+  <div class="game-card-top">
+    <span class="game-card-tags">${game.tags.map((tag) => `<span>${esc(tag)}</span>`).join("")}</span>
+  </div>
+  <h2>${esc(game.title)}</h2>
+  <p class="game-card-subtitle">${esc(game.subtitle)}</p>
+  <p class="game-card-description">${esc(game.description)}</p>
+  <div class="game-card-best">
+    <span>${game.metric === "none" ? "Juego libre, sin puntuación" : best ? `Tu mejor marca: <strong>${esc(gameValueLabel(game, best.value))}</strong>` : "Todavía no tienes marca"}</span>
+    <span class="game-card-play">Jugar</span>
+  </div>
+  ${
+		podium
+			? `<div class="game-card-podium"><span>Top del grupo</span><ol>${podium}</ol></div>`
+			: ""
+	}
+</a>`;
+		})
+		.join("");
+	const body = `
+<div class="page-head">
+  <div>
+    <h1>Juegos</h1>
+    <p class="muted">Juegos ligeros dentro del panel. Sin anuncios, sin ventanas externas y con ranking de tu grupo.</p>
+  </div>
+  <div class="actions">
+    ${groupSelector}
+    <a class="small" href="/games/credits">Créditos</a>
+  </div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="game-grid">${cards || '<p class="empty">No hay juegos disponibles.</p>'}</div>`;
+	return shell("Juegos · Proxy Web", body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+		head: `<link rel="stylesheet" href="${asset("css/games.css")}">`,
+	});
+}
+
+export function gamePage({
+	user,
+	game,
+	best = null,
+	ranking = [],
+	group = null,
+	notice = "",
+	error = "",
+} = {}) {
+	if (!game) return "";
+	const rankingHtml = gameRankingList(ranking, game, 10);
+	const bestText = best ? gameValueLabel(game, best.value) : "Sin marca";
+	const scoreless = game.metric === "none";
+	const sidePanel = scoreless
+		? `<div class="card">
+      <h2>Juego libre</h2>
+      <p class="muted">Este juego no tiene puntuación ni ranking. Juega y disfruta.</p>
+      <p class="hint">${esc(game.controls)}</p>
+    </div>`
+		: `<div class="card">
+      <h2>Tu mejor marca</h2>
+      <p class="game-big-value" id="game-best-value">${esc(bestText)}</p>
+      <p class="hint">${esc(gameMetricHint(game))}</p>
+    </div>
+    <div class="card">
+      <h2>Ranking${group ? ` · ${esc(group.name)}` : ""}</h2>
+      <div id="game-ranking">${rankingHtml}</div>
+    </div>`;
+	const body = `
+<div class="page-head game-page-head">
+  <div>
+    <p class="muted"><a href="/games">← Todos los juegos</a></p>
+    <h1>${esc(game.title)}</h1>
+    <p class="muted">${esc(game.subtitle)} · ${esc(gameMetricHint(game))}</p>
+  </div>
+  <div class="actions">
+    <a class="small" href="/games">Volver</a>
+  </div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="game-layout">
+  <div class="game-main">
+    <div class="game-stage" id="game-stage">
+      <div class="game-frame-wrap" id="game-frame-wrap" style="aspect-ratio:${esc(game.aspect)}">
+        <iframe
+          id="game-frame"
+          src="${esc(game.path)}"
+          title="${esc(game.title)}"
+          tabindex="0"
+          allow="autoplay; fullscreen; gamepad; clipboard-write"
+          allowfullscreen
+          referrerpolicy="no-referrer"
+        ></iframe>
+        <div class="game-frame-loading" id="game-frame-loading"><span class="spinner" aria-hidden="true"></span><span>Cargando juego…</span></div>
+        <button class="touch-toggle" id="touch-toggle" type="button" hidden aria-label="Mostrar controles táctiles">🎮</button>
+        <div class="touch-pad" id="touch-pad" hidden aria-label="Controles táctiles">
+          <div class="touch-dpad" aria-label="Dirección">
+            <button type="button" class="touch-key up" data-key="ArrowUp" aria-label="Arriba">▲</button>
+            <button type="button" class="touch-key left" data-key="ArrowLeft" aria-label="Izquierda">◀</button>
+            <button type="button" class="touch-key down" data-key="ArrowDown" aria-label="Abajo">▼</button>
+            <button type="button" class="touch-key right" data-key="ArrowRight" aria-label="Derecha">▶</button>
+          </div>
+          <div class="touch-actions" aria-label="Acciones">
+            <button type="button" class="touch-key act" data-key="Space" aria-label="Acción">A</button>
+            <button type="button" class="touch-key act" data-key="ShiftLeft" aria-label="Nitro o turbo">B</button>
+            <button type="button" class="touch-key act" data-key="Enter" aria-label="Empezar">⏎</button>
+            <button type="button" class="touch-key act" data-key="Escape" aria-label="Menú o pausa">Esc</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="game-controls">
+      <button type="button" class="small" id="game-restart">Reiniciar</button>
+      <button type="button" class="small" id="game-fullscreen">Pantalla completa</button>
+      ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
+      <span class="hint">${esc(game.controls)}</span>
+    </div>
+    <p class="hint">${esc(game.scoreHint || "La marca se guarda al terminar la partida.")} Si el juego no responde, reinícialo. Si el teclado no funciona, haz clic dentro del juego. Esc abre el menú del juego; Esc dos veces sale de pantalla completa.</p>
+  </div>
+  <aside class="game-side">
+    ${sidePanel}
+    <div class="card game-credits-mini">
+      <p class="muted">${esc(game.title)} · ${esc(game.author)} · ${esc(game.license)}</p>
+      <a class="small" href="/games/credits">Ver créditos</a>
+    </div>
+  </aside>
+</div>
+<p class="msg" id="game-status" role="status"></p>
+<script>
+(() => {
+	const gameId = ${JSON.stringify(game.id)};
+	const unit = ${JSON.stringify(game.unit)};
+	const scoreless = ${JSON.stringify(scoreless)};
+	const frame = document.getElementById("game-frame");
+	const wrap = document.getElementById("game-frame-wrap");
+	const stage = document.getElementById("game-stage");
+	const loading = document.getElementById("game-frame-loading");
+	const status = document.getElementById("game-status");
+	const bestValue = document.getElementById("game-best-value");
+	const rankingBox = document.getElementById("game-ranking");
+	const restart = document.getElementById("game-restart");
+	const fullscreen = document.getElementById("game-fullscreen");
+	const saveButton = document.getElementById("game-save");
+	const saveStatus = document.getElementById("game-save-status");
+	if (!frame) return;
+
+	// Teclado táctil genérico: los juegos siguen siendo los originales, pero
+	// reciben eventos de teclado como si se pulsara un teclado físico.
+	const touchPad = document.getElementById("touch-pad");
+	const touchToggle = document.getElementById("touch-toggle");
+	const keyInfo = {
+		ArrowUp: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+		ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+		ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+		ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+		Space: { key: " ", code: "Space", keyCode: 32 },
+		ShiftLeft: { key: "Shift", code: "ShiftLeft", keyCode: 16 },
+		Enter: { key: "Enter", code: "Enter", keyCode: 13 },
+		Escape: { key: "Escape", code: "Escape", keyCode: 27 },
+	};
+	const heldKeys = new Set();
+	const dispatchKey = (type, code) => {
+		const info = keyInfo[code];
+		const win = frame.contentWindow;
+		const doc = frame.contentDocument;
+		if (!info || !win || !doc) return;
+		let event;
+		try {
+			event = new win.KeyboardEvent(type, {
+				key: info.key,
+				code: info.code,
+				bubbles: true,
+				cancelable: true,
+				shiftKey: info.key === "Shift",
+			});
+		} catch {
+			return;
+		}
+		for (const property of ["keyCode", "which"]) {
+			try {
+				Object.defineProperty(event, property, { get: () => info.keyCode });
+			} catch {}
+		}
+		try {
+			doc.dispatchEvent(event);
+		} catch {}
+	};
+
+	// Si el iframe pierde el foco, el teclado fisico se quedaria en la pagina
+	// padre. Reenviamos las teclas al juego para que WASD, E, F, etc. funcionen
+	// aunque el usuario no haya hecho clic dentro del canvas.
+	const frameFocused = () => {
+		try {
+			// Si el iframe es el elemento activo pero su documento no tiene el
+			// foco real, las teclas se quedan en la pagina padre. En ese caso
+			// hay que reenviarlas.
+			return !!frame.contentDocument?.hasFocus();
+		} catch {
+			return document.activeElement === frame;
+		}
+	};
+	const isTypingTarget = (target) => {
+		const tag = target?.tagName;
+		return tag === "INPUT" || tag === "TEXTAREA" || !!target?.isContentEditable;
+	};
+	const forwardableKey = (event) => {
+		if (event.ctrlKey || event.metaKey || event.altKey) return false;
+		return !["Tab", "F5", "F11", "F12"].includes(event.key);
+	};
+	const forwardKey = (type, event) => {
+		const win = frame.contentWindow;
+		const doc = frame.contentDocument;
+		if (!win || !doc) return false;
+		try {
+			const forwarded = new win.KeyboardEvent(type, {
+				key: event.key,
+				code: event.code,
+				location: event.location,
+				ctrlKey: event.ctrlKey,
+				shiftKey: event.shiftKey,
+				altKey: event.altKey,
+				metaKey: event.metaKey,
+				repeat: event.repeat,
+				bubbles: true,
+				cancelable: true,
+			});
+			for (const property of ["keyCode", "which", "charCode"]) {
+				try {
+					Object.defineProperty(forwarded, property, {
+						get: () => event[property],
+					});
+				} catch {}
+			}
+			try {
+				forwarded.__iniciForwarded = true;
+			} catch {}
+			return doc.dispatchEvent(forwarded);
+		} catch {
+			return false;
+		}
+	};
+	window.addEventListener("keydown", (event) => {
+		if (frameFocused() || isTypingTarget(event.target) || !forwardableKey(event)) return;
+		if (event.key === "Escape") handleEscape();
+		if (forwardKey("keydown", event)) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}, true);
+	window.addEventListener("keyup", (event) => {
+		if (frameFocused() || isTypingTarget(event.target) || !forwardableKey(event)) return;
+		if (forwardKey("keyup", event)) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+	}, true);
+
+	let lastRealEscape = 0;
+	let escapeAt = 0;
+	let escapeCount = 0;
+	const exitFullscreen = () => {
+		try {
+			if (document.fullscreenElement) {
+				document.exitFullscreen?.().catch(() => {});
+			}
+		} catch {}
+	};
+	const handleEscape = () => {
+		const now = Date.now();
+		if (now - escapeAt < 150) return;
+		if (now - escapeAt > 1800) escapeCount = 0;
+		escapeAt = now;
+		escapeCount += 1;
+		if (escapeCount >= 2) {
+			escapeCount = 0;
+			exitFullscreen();
+		}
+	};
+
+	window.addEventListener("message", (event) => {
+		if (event.origin !== location.origin) return;
+		if (event.data && event.data.type === "inici-game-escape") handleEscape();
+	});
+
+	const releaseTouchKeys = () => {
+		for (const code of heldKeys) dispatchKey("keyup", code);
+		heldKeys.clear();
+		for (const button of touchPad.querySelectorAll(".touch-key.active")) {
+			button.classList.remove("active");
+		}
+	};
+	const setTouchVisible = (visible) => {
+		if (!touchPad || !touchToggle) return;
+		touchPad.hidden = !visible;
+		touchToggle.textContent = visible ? "×" : "🎮";
+		touchToggle.setAttribute(
+			"aria-label",
+			visible ? "Ocultar controles táctiles" : "Mostrar controles táctiles",
+		);
+	};
+	// Detecta pantallas táctiles de verdad: puntero grueso (móvil/tablet),
+	// cualquier puntero táctil (portátil convertible) o eventos touch.
+	let touchDetected =
+		window.matchMedia?.("(pointer: coarse)").matches ||
+		window.matchMedia?.("(any-pointer: coarse)").matches ||
+		"ontouchstart" in window ||
+		(navigator.maxTouchPoints || 0) > 0;
+	const showTouchControls = () => {
+		if (!touchDetected || !touchPad || !touchToggle) return;
+		touchToggle.hidden = false;
+		let preferred = null;
+		try { preferred = localStorage.getItem("game-touch-pad"); } catch {}
+		setTouchVisible(preferred !== "0");
+	};
+	if (touchDetected) showTouchControls();
+	window.addEventListener("touchstart", () => {
+		touchDetected = true;
+		showTouchControls();
+	}, { once: true, passive: true });
+	touchToggle?.addEventListener("click", () => {
+		const visible = touchPad.hidden;
+		setTouchVisible(visible);
+		try { localStorage.setItem("game-touch-pad", visible ? "1" : "0"); } catch {}
+	});
+	touchPad?.querySelectorAll("[data-key]").forEach((button) => {
+		const code = button.dataset.key;
+		const press = (event) => {
+			event.preventDefault();
+			if (heldKeys.has(code)) return;
+			button.setPointerCapture?.(event.pointerId);
+			button.classList.add("active");
+			heldKeys.add(code);
+			dispatchKey("keydown", code);
+		};
+		const release = (event) => {
+			event.preventDefault();
+			if (!heldKeys.has(code)) return;
+			button.classList.remove("active");
+			heldKeys.delete(code);
+			dispatchKey("keyup", code);
+		};
+		button.addEventListener("pointerdown", press);
+		button.addEventListener("pointerup", release);
+		button.addEventListener("pointercancel", release);
+		button.addEventListener("lostpointercapture", release);
+	});
+	frame.addEventListener("load", releaseTouchKeys);
+	window.addEventListener("blur", releaseTouchKeys);
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) releaseTouchKeys();
+	});
+
+	const formatValue = (value) => {
+		const number = Number(value);
+		if (!Number.isFinite(number)) return "—";
+		if (unit === "s") {
+			const total = Math.max(0, Math.round(number));
+			return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+		}
+		if (unit === "ms") {
+			const total = Math.max(0, Math.round(number));
+			const minutes = Math.floor(total / 60000);
+			const seconds = Math.floor((total % 60000) / 1000);
+			const millis = total % 1000;
+			return minutes + ":" + String(seconds).padStart(2, "0") + "." + String(millis).padStart(3, "0");
+		}
+		return new Intl.NumberFormat("es-ES").format(Math.round(number)) + " pts";
+	};
+	const renderRanking = (rows) => {
+		if (!rankingBox) return;
+		if (!Array.isArray(rows) || !rows.length) {
+			rankingBox.innerHTML = '<p class="empty">Todavía no hay marcas en este grupo.</p>';
+			return;
+		}
+		const list = document.createElement("ol");
+		list.className = "game-ranking";
+		for (const row of rows.slice(0, 10)) {
+			const item = document.createElement("li");
+			const rank = document.createElement("span");
+			rank.className = "game-rank";
+			rank.textContent = String(row.rank);
+			const name = document.createElement("span");
+			name.className = "game-rank-name";
+			name.textContent = row.username;
+			const value = document.createElement("span");
+			value.className = "game-rank-value";
+			value.textContent = formatValue(row.value);
+			item.append(rank, name, value);
+			list.appendChild(item);
+		}
+		rankingBox.replaceChildren(list);
+	};
+	frame.addEventListener("load", () => {
+		if (loading) loading.hidden = true;
+		try {
+			frame.contentDocument?.addEventListener("pointerdown", () => {
+				try { frame.focus(); } catch {}
+			});
+			const doc = frame.contentDocument;
+			const win = frame.contentWindow;
+			doc?.addEventListener("keydown", (event) => {
+				if (event.key !== "Escape" || event.__iniciForwarded) return;
+				lastRealEscape = Date.now();
+				try {
+					window.parent.postMessage({ type: "inici-game-escape" }, location.origin);
+				} catch {}
+			}, true);
+			if (doc && win) {
+				let wasLocked = !!doc.pointerLockElement;
+				doc.addEventListener("pointerlockchange", () => {
+					const locked = !!doc.pointerLockElement;
+					// Chrome/Firefox suelen consumir Esc para salir del pointer
+					// lock. Si no llego el keydown, se lo mandamos al juego.
+					if (wasLocked && !locked && Date.now() - lastRealEscape > 500) {
+						try {
+							const down = new win.KeyboardEvent("keydown", {
+								key: "Escape",
+								code: "Escape",
+								bubbles: true,
+								cancelable: true,
+							});
+							for (const property of ["keyCode", "which"]) {
+								try {
+									Object.defineProperty(down, property, { get: () => 27 });
+								} catch {}
+							}
+							down.__iniciForwarded = true;
+							doc.dispatchEvent(down);
+							const up = new win.KeyboardEvent("keyup", {
+								key: "Escape",
+								code: "Escape",
+								bubbles: true,
+								cancelable: true,
+							});
+							for (const property of ["keyCode", "which"]) {
+								try {
+									Object.defineProperty(up, property, { get: () => 27 });
+								} catch {}
+							}
+							up.__iniciForwarded = true;
+							doc.dispatchEvent(up);
+						} catch {}
+						handleEscape();
+					}
+					wasLocked = locked;
+				});
+			}
+		} catch {}
+		try { frame.focus(); } catch {}
+		setTimeout(() => { try { frame.focus(); } catch {} }, 250);
+	});
+	restart?.addEventListener("click", () => {
+		if (loading) loading.hidden = false;
+		frame.src = frame.src;
+	});
+	const updateFullscreenLabel = () => {
+		if (!fullscreen) return;
+		fullscreen.textContent = document.fullscreenElement ? "Salir de pantalla completa" : "Pantalla completa";
+	};
+	document.addEventListener("fullscreenchange", updateFullscreenLabel);
+	fullscreen?.addEventListener("click", async () => {
+		try {
+			if (!document.fullscreenElement) await wrap.requestFullscreen();
+			else await document.exitFullscreen();
+		} catch {}
+		updateFullscreenLabel();
+	});
+	saveButton?.addEventListener("click", () => {
+		if (saveStatus) saveStatus.textContent = "Guardando mundo...";
+		try {
+			const cloud = frame.contentWindow?.__eaglercraftCloud;
+			if (cloud && typeof cloud.upload === "function") {
+				cloud.upload(true);
+			} else if (saveStatus) {
+				saveStatus.textContent = "El juego aún no está listo.";
+			}
+		} catch {
+			if (saveStatus) saveStatus.textContent = "No se pudo guardar el mundo.";
+		}
+	});
+	window.addEventListener("message", (event) => {
+		if (event.origin !== location.origin || !saveStatus) return;
+		if (!event.data || event.data.type !== "inici-eagler-save") return;
+		const at = Number(event.data.at) || 0;
+		const time = at
+			? new Date(at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })
+			: "";
+		saveStatus.textContent =
+			event.data.status === "saved"
+				? "Mundo guardado en el servidor" + (time ? " · " + time : "") + "."
+				: event.data.status === "empty"
+					? "No hay ningún mundo que guardar todavía."
+					: event.data.status === "error"
+						? "No se pudo guardar el mundo."
+						: "Guardando mundo...";
+	});
+	window.addEventListener("message", async (event) => {
+		if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
+		const data = event.data;
+		if (!data || data.type !== "inici-score") return;
+		if (scoreless) {
+			status.textContent = "Este juego no guarda puntuación.";
+			return;
+		}
+		status.textContent = "Guardando marca…";
+		try {
+			const response = await fetch("/api/games/" + encodeURIComponent(gameId) + "/score", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ value: data.value, meta: data.meta || {} }),
+			});
+			const result = await response.json().catch(() => ({}));
+			if (!response.ok) {
+				status.textContent = result.error === "value" ? "La marca no es válida." : "No se pudo guardar la marca.";
+				return;
+			}
+			if (bestValue) bestValue.textContent = formatValue(result.best);
+			renderRanking(result.ranking);
+			const place = result.rank ? " Puesto " + result.rank + " de " + result.total + "." : "";
+			status.textContent = result.improved
+				? "¡Nueva mejor marca!" + place
+				: "Marca recibida. No mejora tu récord." + place;
+		} catch {
+			status.textContent = "No se pudo guardar la marca.";
+		}
+	});
+})();
+</script>`;
+	return shell(`${game.title} · Juegos`, body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+		head: `<link rel="stylesheet" href="${asset("css/games.css")}">`,
+	});
+}
+
+export function gamesCreditsPage({ user, games = [] } = {}) {
+	const rows = games
+		.map(
+			(game) => `<tr>
+  <td><strong>${esc(game.title)}</strong><br><span class="muted">${esc(game.subtitle)}</span></td>
+  <td>${esc(game.author)}</td>
+  <td><span class="badge">${esc(game.license)}</span></td>
+  <td><a class="small" href="${esc(game.source)}" target="_blank" rel="noopener noreferrer">Código original</a></td>
+</tr>`,
+		)
+		.join("");
+	const body = `
+<div class="page-head">
+  <div>
+    <p class="muted"><a href="/games">← Juegos</a></p>
+    <h1>Créditos de los juegos</h1>
+    <p class="muted">Juegos open source autoalojados. Cada uno conserva su licencia y su autoría.</p>
+  </div>
+</div>
+<div class="card">
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Juego</th><th>Autor</th><th>Licencia</th><th>Fuente</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </div>
+</div>
+<p class="hint">Las adaptaciones de puntuación y el alojamiento dentro de Inici no cambian la autoría original.</p>`;
+	return shell("Créditos de juegos · Proxy Web", body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+		head: `<link rel="stylesheet" href="${asset("css/games.css")}">`,
+	});
 }
 
 export function bookmarksPage({ user, bookmarks = [], notice = "", error = "" } = {}) {
@@ -2132,10 +3166,10 @@ export function chatPage({
 				(canDelete || (!isStaffRole(user?.role) && allowDelete && own));
 			const attachment = m.attachment
 				? m.attachment.type?.startsWith("image/")
-					? `<a class="chat-attachment" href="/api/chat/files/${esc(m.attachment.id)}" target="_blank" rel="noopener"><img src="/api/chat/files/${esc(m.attachment.id)}" alt="${esc(m.attachment.name)}" loading="lazy"></a>`
+					? `<a class="chat-attachment" href="/api/chat/files/${esc(m.attachment.id)}" ${chatFileAttrs(m.attachment)} title="Abrir en el chat"><img src="/api/chat/files/${esc(m.attachment.id)}" alt="${esc(m.attachment.name)}" loading="lazy"></a>`
 					: m.attachment.type?.startsWith("audio/")
 						? audioPlayerMarkup(m.attachment)
-						: `<a class="chat-attachment file" href="/api/chat/files/${esc(m.attachment.id)}" target="_blank" rel="noopener">${esc(m.attachment.name)} · ${esc(fmtBytes(m.attachment.size))}</a>`
+						: `<a class="chat-attachment file" href="/api/chat/files/${esc(m.attachment.id)}" ${chatFileAttrs(m.attachment)} title="Abrir en el chat">${esc(m.attachment.name)} · ${esc(fmtBytes(m.attachment.size))}</a>`
 				: "";
 			const poll = m.poll
 				? `<div class="chat-poll">${(m.poll.options || [])
@@ -2565,6 +3599,185 @@ export function requestsPage({
 </div>`,
 		{ user, topbar: topbar(user) },
 	);
+}
+
+export function announcementsPage({
+	user,
+	announcements = [],
+	editing = null,
+	notice = "",
+	error = "",
+} = {}) {
+	const okMessages = {
+		create: "Anuncio publicado.",
+		update: "Anuncio actualizado.",
+		delete: "Anuncio eliminado.",
+		toggle: "Estado del anuncio actualizado.",
+	};
+	const errorMessages = {
+		empty: "Escribe un título o contenido.",
+		notfound: "Anuncio no encontrado.",
+		action: "Acción no válida.",
+	};
+	const noticeText = okMessages[notice] || "";
+	const errorText = errorMessages[error] || "";
+	const initialJson = JSON.stringify(editing?.html || "").replace(/</g, "\\u003c");
+	const items = announcements.length
+		? announcements
+				.map(
+					(item) => `<article class="ann-admin-item">
+  <div class="ann-admin-main">
+    <div class="ann-admin-title">
+      <strong>${esc(item.title || "Sin título")}</strong>
+      <span class="badge${item.active ? " ok" : ""}">${item.active ? "Activo" : "Oculto"}</span>
+    </div>
+    <p class="muted">${esc(item.author || "sistema")} · ${esc(fmtDate(item.createdAt))}</p>
+    <div class="ann-admin-preview">${item.html || '<span class="muted">Sin contenido.</span>'}</div>
+  </div>
+  <div class="ann-admin-actions">
+    <a class="small" href="/admin/announcements?edit=${encodeURIComponent(item.id)}">Editar</a>
+    <form method="post" action="/api/admin/announcements">
+      <input type="hidden" name="action" value="toggle">
+      <input type="hidden" name="id" value="${esc(item.id)}">
+      <input type="hidden" name="active" value="${item.active ? "0" : "1"}">
+      <button class="small" type="submit">${item.active ? "Ocultar" : "Activar"}</button>
+    </form>
+    <form method="post" action="/api/admin/announcements" onsubmit="return confirm('¿Borrar este anuncio?')">
+      <input type="hidden" name="action" value="delete">
+      <input type="hidden" name="id" value="${esc(item.id)}">
+      <button class="small danger" type="submit">Borrar</button>
+    </form>
+  </div>
+</article>`,
+				)
+				.join("")
+		: '<p class="empty">Todavía no hay anuncios.</p>';
+	const form = `<form method="post" action="/api/admin/announcements" class="card ann-form" id="ann-form">
+  <input type="hidden" name="action" value="${editing ? "update" : "create"}">
+  ${editing ? `<input type="hidden" name="id" value="${esc(editing.id)}">` : ""}
+  <div class="ann-form-head">
+    <h2>${editing ? "Editar anuncio" : "Nuevo anuncio"}</h2>
+    ${editing ? '<a class="small" href="/admin/announcements">Cancelar edición</a>' : ""}
+  </div>
+  <label for="ann-title">Título</label>
+  <input id="ann-title" name="title" maxlength="160" value="${esc(editing?.title || "")}" placeholder="Título del anuncio">
+  <label>Contenido</label>
+  <div class="ann-toolbar" id="ann-toolbar" role="toolbar" aria-label="Formato del anuncio">
+    <button type="button" data-cmd="bold" title="Negrita" aria-label="Negrita"><b>B</b></button>
+    <button type="button" data-cmd="italic" title="Cursiva" aria-label="Cursiva"><i>I</i></button>
+    <button type="button" data-cmd="underline" title="Subrayado" aria-label="Subrayado"><u>U</u></button>
+    <button type="button" data-cmd="strikeThrough" title="Tachado" aria-label="Tachado"><s>S</s></button>
+    <span class="ann-toolbar-sep" aria-hidden="true"></span>
+    <button type="button" data-cmd="formatBlock" data-value="h2" title="Título grande" aria-label="Título grande">H2</button>
+    <button type="button" data-cmd="insertUnorderedList" title="Lista" aria-label="Lista">• Lista</button>
+    <button type="button" data-cmd="createLink" title="Enlace" aria-label="Insertar enlace">Enlace</button>
+    <button type="button" data-cmd="insertImage" title="Imagen por URL" aria-label="Insertar imagen por URL">Imagen URL</button>
+    <button type="button" id="ann-upload" title="Subir imagen" aria-label="Subir imagen">Subir imagen</button>
+    <input type="file" id="ann-image" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+    <button type="button" data-cmd="removeFormat" title="Quitar formato" aria-label="Quitar formato">Limpiar</button>
+  </div>
+  <div class="ann-editor" id="ann-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Escribe el anuncio..."></div>
+  <span class="hint" id="ann-upload-status" role="status"></span>
+  <textarea name="html" id="ann-html" hidden></textarea>
+  <div class="ann-form-row">
+    <label class="check"><input type="checkbox" name="active" value="1"${!editing || editing.active ? " checked" : ""}> Activo</label>
+    ${editing ? '<label class="check"><input type="checkbox" name="resetSeen" value="1" checked> Volver a mostrar a todos al guardar</label>' : ""}
+  </div>
+  <div class="actions">
+    <button class="primary" type="submit">${editing ? "Guardar cambios" : "Publicar anuncio"}</button>
+  </div>
+  <p class="hint">Se muestra una vez a cada persona al entrar. Admite negrita, cursiva, subrayado, listas, enlaces e imágenes por URL o subidas desde tu equipo.</p>
+</form>
+<script type="application/json" id="ann-initial">${initialJson}</script>
+<script>
+(() => {
+  const editor = document.getElementById("ann-editor");
+  const hidden = document.getElementById("ann-html");
+  const form = document.getElementById("ann-form");
+  const toolbar = document.getElementById("ann-toolbar");
+  if (!editor || !hidden || !form) return;
+  try {
+    const initial = document.getElementById("ann-initial");
+    editor.innerHTML = JSON.parse(initial?.textContent || '""');
+  } catch {}
+  try { document.execCommand("styleWithCSS", false, false); } catch {}
+  toolbar?.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-cmd]");
+    if (!button) return;
+    event.preventDefault();
+    const cmd = button.dataset.cmd;
+    editor.focus();
+    if (cmd === "createLink") {
+      const url = prompt("URL del enlace (https://...)");
+      if (!url) return;
+      if (!/^(https?:|mailto:)/i.test(url)) { alert("URL no válida."); return; }
+      document.execCommand("createLink", false, url);
+    } else if (cmd === "insertImage") {
+      const url = prompt("URL directa de la imagen (https://...)");
+      if (!url) return;
+      if (!/^(https?:|data:image\\/)/i.test(url)) { alert("URL de imagen no válida."); return; }
+      document.execCommand("insertImage", false, url);
+    } else if (cmd === "formatBlock") {
+      document.execCommand("formatBlock", false, button.dataset.value || "p");
+    } else {
+      document.execCommand(cmd, false, null);
+    }
+  });
+  const uploadButton = document.getElementById("ann-upload");
+  const fileInput = document.getElementById("ann-image");
+  const uploadStatus = document.getElementById("ann-upload-status");
+  uploadButton?.addEventListener("click", () => fileInput?.click());
+  fileInput?.addEventListener("change", async () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    if (uploadStatus) uploadStatus.textContent = "Subiendo imagen...";
+    try {
+      const data = new FormData();
+      data.append("image", file);
+      const response = await fetch("/api/admin/announcements/upload", {
+        method: "POST",
+        credentials: "same-origin",
+        body: data,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.url) {
+        throw new Error(result.message || "No se pudo subir la imagen.");
+      }
+      editor.focus();
+      document.execCommand("insertImage", false, result.url);
+      if (uploadStatus) uploadStatus.textContent = "Imagen insertada.";
+    } catch (err) {
+      if (uploadStatus) uploadStatus.textContent = err.message || "Error al subir la imagen.";
+    } finally {
+      fileInput.value = "";
+    }
+  });
+  form.addEventListener("submit", () => {
+    hidden.value = editor.innerHTML;
+  });
+})();
+</script>`;
+	const body = `<div class="page-head">
+  <div>
+    <p class="muted"><a href="/admin">← Administración</a></p>
+    <h1>Anuncios</h1>
+    <p class="muted">Mensajes que cada persona verá una vez al entrar en el panel.</p>
+  </div>
+</div>
+${noticeText ? `<p class="msg ok">${esc(noticeText)}</p>` : ""}
+${errorText ? `<p class="msg error">${esc(errorText)}</p>` : ""}
+<div class="ann-admin-layout">
+  <div class="card ann-admin-list">
+    <div class="ann-form-head"><h2>Publicados</h2><span class="muted">${announcements.length}</span></div>
+    ${items}
+  </div>
+  ${form}
+</div>`;
+	return shell("Anuncios · Administración", body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+	});
 }
 
 export function adminPage({
@@ -3389,12 +4602,13 @@ export function overviewPage({ user, data = {} } = {}) {
 		["Sesiones", stats.sessions, "/admin/sessions"],
 		["Alertas abiertas", stats.alerts, "/admin/security"],
 		["Solicitudes", stats.requests, "/admin/requests?status=pending"],
+		["Invitaciones", stats.invites, "/invites"],
 		["Copias", stats.backups, "/admin/system"],
 		["Informes", stats.reports, "/admin/reports"],
 		["Peticiones/min", stats.requestsPerMinute, "/admin/traffic"],
 		["Streams Wisp", stats.streams, "/admin/traffic"],
 	]
-		.filter(([, value]) => value !== undefined)
+		.filter(([label, value]) => value !== undefined && (label !== "Copias" || user.role === "creator"))
 		.map(
 			([label, value, href]) => `<a class="overview-stat" href="${href}"><span>${esc(label)}</span><strong>${esc(value ?? 0)}</strong></a>`,
 		)
@@ -3788,6 +5002,7 @@ ${adminTabs("settings")}
     </div>
     <label class="check"><input type="checkbox" name="blockAds"${settings.blockAds ? " checked" : ""}> Bloquear anuncios y rastreadores (mejora Poki y webs con mucha publicidad)</label>
     <p class="hint">El límite de ancho de banda es por usuario y suma subida y bajada; ${esc(settings.proxyBandwidthPerUserKbps ?? 25000)} Kbps ≈ ${esc(Math.round((settings.proxyBandwidthPerUserKbps ?? 25000) / 1000))} Mbps (0 = sin límite). El vídeo de los CDN conocidos usa un cupo aparte para que las miniaturas no le quiten velocidad al reproductor. Un stream es una conexión de red de la web (imágenes, vídeo, juegos…). Si hay muchos usuarios, baja el ancho de banda o los streams antes que el búfer.</p>
+    <p class="hint">La cuenta del creador queda fuera de estos límites: sin tope de ancho de banda, streams ni conexiones, aunque el grupo tenga reglas más bajas.</p>
     <p class="hint">Lista real de bloqueo: <b>${esc(adblock.count || 0)}</b> dominios${adblock.updatedAt ? ` · actualizada ${esc(fmtDate(adblock.updatedAt))}` : " · pendiente de descargar"}.</p>
     <form method="post" action="/api/admin/adblock/update" style="margin-top:8px">
       <button class="small" type="submit">Actualizar lista de anuncios</button>
@@ -4111,6 +5326,100 @@ ${adminTabs("audit", user.role)}
 	return shell("Auditoría · Administración", body, { user, topbar: topbar(user) });
 }
 
+export function systemFilesPage({
+	user,
+	roots = [],
+	root = "pi",
+	currentPath = "",
+	entries = null,
+	file = null,
+	truncated = false,
+} = {}) {
+	const rootInfo = roots.find((item) => item.key === root) || roots[0] || {};
+	const rootHref = `/admin/system/files?root=${encodeURIComponent(root)}`;
+	const segments = String(currentPath || "").split("/").filter(Boolean);
+	const crumbs = [`<a href="${rootHref}">${esc(rootInfo.label || root)}</a>`];
+	let accumulated = "";
+	for (const segment of segments) {
+		accumulated = accumulated ? `${accumulated}/${segment}` : segment;
+		crumbs.push(
+			`<a href="${rootHref}&path=${encodeURIComponent(accumulated)}">${esc(segment)}</a>`,
+		);
+	}
+	const rootTabs = roots
+		.map(
+			(item) =>
+				`<a class="small${item.key === root ? " primary-small" : ""}" href="/admin/system/files?root=${encodeURIComponent(item.key)}">${esc(item.label)}</a>`,
+		)
+		.join("");
+	const parent = segments.length ? segments.slice(0, -1).join("/") : "";
+	const rows = (entries || [])
+		.map((entry) => {
+			const href =
+				entry.type === "link"
+					? ""
+					: `${rootHref}&path=${encodeURIComponent(entry.path)}`;
+			const name = href
+				? `<a href="${href}">${esc(entry.name)}</a>`
+				: `<span>${esc(entry.name)}</span>`;
+			const type =
+				entry.type === "directory"
+					? '<span class="badge">carpeta</span>'
+					: entry.type === "link"
+						? '<span class="badge">enlace</span>'
+						: '<span class="badge muted-badge">archivo</span>';
+			const download =
+				entry.type === "file"
+					? `<a class="small" href="${rootHref}&path=${encodeURIComponent(entry.path)}&download=1">Descargar</a>`
+					: "";
+			return `<tr>
+  <td>${name}${entry.type === "link" ? `<br><span class="muted mono">${esc(entry.link)}</span>` : ""}</td>
+  <td>${type}</td>
+  <td class="num">${entry.type === "file" ? esc(fmtBytes(entry.size)) : "—"}</td>
+  <td class="mono">${esc(fmtDate(entry.mtime))}</td>
+  <td class="actions">${download}</td>
+</tr>`;
+		})
+		.join("");
+	const listing = `<div class="file-path">${crumbs.join('<span aria-hidden="true">/</span>')}</div>
+<p class="hint">Enlaces simbólicos no se siguen. Solo se muestran archivos dentro del contexto del proxy.</p>
+${truncated ? '<p class="warn">Mostrando las primeras 500 entradas.</p>' : ""}
+<div class="table-wrap">
+  <table class="table system-files-table">
+    <thead><tr><th>Nombre</th><th>Tipo</th><th class="num">Tamaño</th><th>Modificado</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="empty">Carpeta vacía.</td></tr>'}</tbody>
+  </table>
+</div>`;
+	const preview = file
+		? `<div class="file-path">${crumbs.join('<span aria-hidden="true">/</span>')}</div>
+<p class="muted">${esc(fmtBytes(file.size))} · ${esc(fmtDate(file.mtime))}</p>
+${file.binary ? '<p class="empty">Es un archivo binario; no se muestra el contenido.</p>' : `<pre class="panel file-preview">${esc(file.text)}</pre>`}
+${file.truncated ? '<p class="hint">Vista previa limitada a 128 KB.</p>' : ""}
+<div class="actions">
+  <a class="small" href="${rootHref}${parent ? `&path=${encodeURIComponent(parent)}` : ""}">Volver a la carpeta</a>
+  <a class="small primary-small" href="${rootHref}&path=${encodeURIComponent(currentPath)}&download=1">Descargar archivo</a>
+</div>`
+		: "";
+	const body = `
+${adminTabs("system", "creator")}
+<div class="page-head">
+  <div>
+    <h1>Archivos del proxy</h1>
+    <p class="muted">Solo el creador. Puede contener datos sensibles del proxy.</p>
+  </div>
+  <div class="actions"><a class="small" href="/admin/system">Volver a Sistema</a></div>
+</div>
+<div class="card">
+  <div class="actions" style="margin-bottom:14px">${rootTabs}</div>
+  ${file ? preview : listing}
+</div>`;
+	return shell("Archivos del sistema · Administración", body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+	});
+}
+
 export function systemPage({
 	user,
 	stats,
@@ -4184,6 +5493,11 @@ ${adminTabs("system")}
     </section>
   </div>
   <p class="hint">La aplicación y el Wisp principal corren en la Pi. Los datos viven en el PC por NFS. El Wisp secundario del PC está encendido con peso 0 y solo entra cuando el balanceador lo activa.</p>
+  <div class="card">
+    <h2>Archivos del proxy</h2>
+    <p class="muted">Explora las carpetas de la Pi y del PC. El contenido no se muestra hasta abrir el explorador.</p>
+    <a class="small" href="/admin/system/files">Explorar archivos</a>
+  </div>
   <div class="stats">
     <div class="stat"><div class="k">Uptime</div><div class="v">${esc(fmtDuration(stats.uptime))}</div></div>
     <div class="stat"><div class="k">Memoria del proceso</div><div class="v">${esc(fmtBytes(stats.procRss))}</div></div>
@@ -4398,7 +5712,7 @@ export function adminReportsPage({ user, reports = [], status = "", notice = "",
 ${adminTabs("reports", user.role)}
 <div class="card">
   <h1>Informes</h1>
-  <p class="muted">Informes enviados por diseño, pentest y QA. Revisa, comenta y cambia el estado.</p>
+  <p class="muted">Informes enviados por cualquier usuario desde el botón «Informar» de una página, o por diseño, pentest y QA. Revisa, comenta y cambia el estado.</p>
   <div class="filter">
     <a class="small${status === "" ? " active" : ""}" href="/admin/reports">Todos</a>
     ${Object.entries(REPORT_STATUS_LABELS).map(([value, label]) => `<a class="small${status === value ? " active" : ""}" href="/admin/reports?status=${value}">${label}</a>`).join("")}
@@ -4434,6 +5748,7 @@ ${adminTabs("reports", user.role)}
       <h2>Zona / página</h2>
       <p>${esc(report.area || "—")}</p>
       ${report.url ? `<p class="mono">${esc(report.url)}</p>` : ""}
+      ${report.source === "page" ? '<p class="hint">Enviado desde el botón «Informar» de la página proxificada.</p>' : ""}
     </section>
     <section>
       <h2>Navegador / dispositivo</h2>

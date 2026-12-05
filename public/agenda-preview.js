@@ -5,7 +5,16 @@
 
 	const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 	const STATUS = { confirmada: "Confirmada", oficial: "Oficial" };
-	const TYPES = { tarea: "Tarea", examen: "Examen", trabajo: "Trabajo", aviso: "Aviso" };
+	const TYPES = {
+		tarea: "Tarea",
+		examen: "Examen",
+		trabajo: "Trabajo",
+		aviso: "Aviso",
+		cita: "Cita",
+		recado: "Recado",
+		compra: "Compra",
+		recordatorio: "Recordatorio",
+	};
 
 	function whenLabel(dateKey) {
 		const [year, month, day] = String(dateKey || "").split("-").map(Number);
@@ -42,7 +51,7 @@
 			for (const entry of entries) {
 				const parts = String(entry.dueDate || "").split("-");
 				const item = document.createElement("a");
-				item.className = `agenda-preview-item type-${entry.type}`;
+				item.className = `agenda-preview-item type-${entry.type}${entry.personal ? " is-personal" : ""}`;
 				item.href = entry.slug ? `/agenda/e/${encodeURIComponent(entry.slug)}` : "/agenda";
 				item.title = `${TYPES[entry.type] || "Tarea"}: ${entry.title}`;
 
@@ -57,13 +66,13 @@
 				const body = document.createElement("span");
 				body.className = "agenda-preview-body";
 				const meta = document.createElement("small");
-				meta.textContent = [
-					TYPES[entry.type] || "Tarea",
-					entry.subject,
-					STATUS[entry.status],
-				]
-					.filter(Boolean)
-					.join(" · ");
+				meta.textContent = entry.personal
+					? [TYPES[entry.type] || "Personal", entry.subject !== "Personal" ? entry.subject : ""]
+							.filter(Boolean)
+							.join(" · ")
+					: [TYPES[entry.type] || "Tarea", entry.subject, STATUS[entry.status]]
+							.filter(Boolean)
+							.join(" · ");
 				const title = document.createElement("strong");
 				title.textContent = entry.title || "";
 				body.append(meta, title);

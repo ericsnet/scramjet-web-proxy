@@ -49,12 +49,65 @@
 		active = -1;
 	}
 
+	const SHORTCUT_ICONS = {
+		chat: "◉",
+		calendar: "▦",
+		star: "☆",
+		clock: "◷",
+		lock: "▣",
+		user: "◉",
+		mail: "✉",
+		gamepad: "▦",
+	};
+	let shortcutsPromise = null;
+
+	function loadShortcuts() {
+		if (!shortcutsPromise) {
+			shortcutsPromise = fetch("/api/shortcuts", { cache: "no-store" })
+				.then((response) => (response.ok ? response.json() : null))
+				.catch(() => null);
+		}
+		return shortcutsPromise;
+	}
+
+	async function renderShortcuts() {
+		const data = await loadShortcuts();
+		if (backdrop.hidden || input.value.trim()) return;
+		const list = Array.isArray(data?.items) ? data.items : [];
+		results.replaceChildren();
+		items = [];
+		if (!list.length) {
+			const empty = document.createElement("div");
+			empty.className = "pw-search-empty";
+			empty.textContent = "Escribe al menos 2 caracteres.";
+			results.appendChild(empty);
+			return;
+		}
+		const heading = document.createElement("div");
+		heading.className = "pw-search-group";
+		heading.textContent = "Tus accesos";
+		results.appendChild(heading);
+		for (const entry of list.slice(0, 4)) {
+			const icon = SHORTCUT_ICONS[entry.icon] || "→";
+			const item = makeItem({
+				icon,
+				title: entry.label,
+				subtitle: entry.href,
+				href: entry.href,
+			});
+			item.addEventListener("mouseenter", () => setActive(items.indexOf(item)));
+			results.appendChild(item);
+			items.push(item);
+		}
+		setActive(0);
+	}
+
 	function show() {
 		backdrop.hidden = false;
 		backdrop.style.display = "flex";
 		input.focus();
 		input.select();
-		if (!input.value.trim()) render([], "Escribe al menos 2 caracteres.");
+		if (!input.value.trim()) renderShortcuts();
 	}
 
 	function searchUrl(query) {
@@ -149,7 +202,8 @@
 	async function runSearch() {
 		const query = input.value.trim();
 		if (query.length < 2) {
-			render([], "Escribe al menos 2 caracteres.");
+			if (!query) renderShortcuts();
+			else render([], "Escribe al menos 2 caracteres.");
 			return;
 		}
 		const id = ++requestId;
@@ -171,6 +225,10 @@
 
 	input.addEventListener("input", () => {
 		clearTimeout(timer);
+		if (!input.value.trim()) {
+			renderShortcuts();
+			return;
+		}
 		timer = setTimeout(runSearch, 160);
 	});
 

@@ -28,6 +28,19 @@ const bookmarkForm = document.getElementById("bookmark-form");
 const bookmarkLabel = document.getElementById("bookmark-label");
 const bookmarkUrlInput = document.getElementById("bookmark-url");
 const bookmarkCancel = document.getElementById("bookmark-cancel");
+const pageReportButton = document.getElementById("page-report-btn");
+const externalButton = document.getElementById("external-btn");
+const pageReportDialog = document.getElementById("page-report-dialog");
+const pageReportForm = document.getElementById("page-report-form");
+const pageReportUrl = document.getElementById("page-report-url");
+const pageReportArea = document.getElementById("page-report-area");
+const pageReportPage = document.getElementById("page-report-page");
+const pageReportCategory = document.getElementById("page-report-category");
+const pageReportDescription = document.getElementById("page-report-description");
+const pageReportStatus = document.getElementById("page-report-status");
+const pageReportCancel = document.getElementById("page-report-cancel");
+const pageReportSubmit = document.getElementById("page-report-submit");
+const pageReportToast = document.getElementById("page-report-toast");
 const favoritesWrap = document.getElementById("favorites-wrap");
 const favoritesBox = document.getElementById("favorites");
 const recentWrap = document.getElementById("recent-wrap");
@@ -341,6 +354,56 @@ function createLazyImagesPlugin() {
 	return plugin;
 }
 
+function createPokiPlugin() {
+	const ManagedPlugin = globalThis.$scramjetController?.ManagedPlugin;
+	const PluginClass = globalThis.$scramjet?.Plugin;
+	if (typeof ManagedPlugin !== "function" && typeof PluginClass !== "function") return null;
+	const plugin =
+		typeof ManagedPlugin === "function"
+			? new ManagedPlugin("poki-memory", [])
+			: new PluginClass("poki-memory");
+	if (!Array.isArray(plugin.dependencies)) plugin.dependencies = [];
+	plugin.install = (frame) => {
+		plugin.tap(frame.hooks.init.pre, ({ window, client }) => {
+			try {
+				let original = "";
+				try {
+					original = client?.url?.href || "";
+				} catch {}
+				if (!original) {
+					try {
+						original = window.document.baseURI;
+					} catch {}
+				}
+				if (!original) {
+					try {
+						const match = String(window.location.href || "").match(
+							/\/~\/sj\/[^/]+\/[^/]+\/(.*)$/,
+						);
+						if (match) original = decodeURIComponent(match[1]);
+					} catch {}
+				}
+				const host = new URL(original).hostname.toLowerCase();
+				const gameHost =
+					host === "gdn.poki.com" ||
+					host.endsWith(".gdn.poki.com") ||
+					host === "poki-gdn.com" ||
+					host.endsWith(".poki-gdn.com");
+				if (!gameHost) return;
+				const memory = Number(window.navigator?.deviceMemory) || 8;
+				const targetDpr = memory <= 2 ? 0.5 : memory <= 4 ? 0.75 : 1;
+				if (Number(window.devicePixelRatio) > targetDpr) {
+					Object.defineProperty(window, "devicePixelRatio", {
+						configurable: true,
+						get: () => targetDpr,
+					});
+				}
+			} catch {}
+		});
+	};
+	return plugin;
+}
+
 function createNewTabPlugin() {
 	const ManagedPlugin = globalThis.$scramjetController?.ManagedPlugin;
 	if (typeof ManagedPlugin !== "function") return null;
@@ -428,6 +491,16 @@ async function init() {
 			flags: {
 				sourcemaps: false,
 			},
+			// YouTube carga varios MB de JavaScript y el rewriter se pasa
+			// varios segundos con los accesos calculados. Desactivarlo solo
+			// en YouTube reduce mucho el tiempo hasta que aparece la interfaz.
+			siteFlags: {
+				"https://(www\\.)?youtube\\.com/.*": {
+					sourcemaps: true,
+					disableComputedWrap: true,
+					allowFailedIntercepts: true,
+				},
+			},
 		},
 	});
 	await controller.wait();
@@ -446,6 +519,8 @@ async function init() {
 	if (lazyImages) plugins.push(lazyImages);
 	const newTabs = createNewTabPlugin();
 	if (newTabs) plugins.push(newTabs);
+	const pokiClean = createPokiPlugin();
+	if (pokiClean) plugins.push(pokiClean);
 	frame = controller.createFrame(frameElement, {
 		plugins,
 	});
@@ -603,11 +678,18 @@ function handleFrameUrl(url) {
 		try {
 			lastHost = new URL(external).host;
 		} catch {}
+		if (externalButton) {
+			externalButton.hidden = false;
+			externalButton.dataset.url = external;
+		}
 		updateActiveTab(external);
 		checkPolicy(external).then((policy) => {
 			if (policy?.blocked) showBlocked(external, policy.message);
 			else logActivity(external);
 		});
+	} else if (externalButton) {
+		externalButton.hidden = true;
+		externalButton.dataset.url = "";
 	}
 
 	// Algunas webs acaban navegando a una ruta de nuestro dominio sin proxificar.
@@ -1147,6 +1229,92 @@ bookmarkForm?.addEventListener("submit", async (event) => {
 	}
 });
 
+let pageReportToastTimer = null;
+function showPageReportToast(message) {
+	if (!pageReportToast) return;
+	pageReportToast.textContent = message;
+	pageReportToast.hidden = false;
+	if (pageReportToastTimer) clearTimeout(pageReportToastTimer);
+	pageReportToastTimer = setTimeout(() => {
+		pageReportToast.hidden = true;
+		pageReportToastTimer = null;
+	}, 4500);
+}
+
+function openPageReportDialog() {
+	if (!pageReportDialog || !pageReportForm) return;
+	const raw = lastExternal || externalUrl(currentUrl) || frameAddress.value || address.value;
+	let url = "";
+	try {
+		const parsed = new URL(raw);
+		if (/^https?:$/.test(parsed.protocol)) url = parsed.href;
+	} catch {}
+	if (!url) {
+		showPageReportToast("Abre una página antes de informar de un error.");
+		return;
+	}
+	pageReportUrl.value = url;
+	try {
+		pageReportArea.value = new URL(url).hostname;
+	} catch {
+		pageReportArea.value = "";
+	}
+	pageReportPage.textContent = url;
+	pageReportCategory.value = "no-carga";
+	pageReportDescription.value = "";
+	pageReportStatus.textContent = "";
+	pageReportSubmit.disabled = false;
+	if (typeof pageReportDialog.showModal === "function") pageReportDialog.showModal();
+}
+
+pageReportButton?.addEventListener("click", openPageReportDialog);
+externalButton?.addEventListener("click", () => {
+	const url = externalButton.dataset.url || lastExternal;
+	if (!url) return;
+	window.open(url, "_blank", "noopener,noreferrer");
+});
+pageReportCancel?.addEventListener("click", () => pageReportDialog?.close());
+pageReportForm?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const description = pageReportDescription.value.trim();
+	if (description.length < 4) {
+		pageReportStatus.textContent = "Cuéntanos un poco más sobre lo que falla.";
+		pageReportDescription.focus();
+		return;
+	}
+	pageReportSubmit.disabled = true;
+	pageReportStatus.textContent = "Enviando…";
+	try {
+		const response = await fetch("/api/page-report", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				url: pageReportUrl.value,
+				area: pageReportArea.value,
+				category: pageReportCategory.value,
+				description,
+			}),
+		});
+		const data = await response.json().catch(() => ({}));
+		if (!response.ok) {
+			const messages = {
+				rate: "Has enviado demasiados informes. Espera un poco.",
+				url: "La dirección de la página no es válida.",
+				description: "Cuéntanos un poco más sobre lo que falla.",
+			};
+			pageReportStatus.textContent =
+				messages[data.error] || "No se pudo enviar. Inténtalo de nuevo.";
+			return;
+		}
+		pageReportDialog.close();
+		showPageReportToast("Informe enviado. Gracias.");
+	} catch {
+		pageReportStatus.textContent = "No se pudo enviar. Comprueba la conexión.";
+	} finally {
+		pageReportSubmit.disabled = false;
+	}
+});
+
 blockedRequestBtn?.addEventListener("click", async () => {
 	if (!blockedUrl) return;
 	blockedRequestBtn.disabled = true;
@@ -1245,21 +1413,26 @@ window.addEventListener("keydown", (event) => {
 
 loadBookmarks();
 
-// "Tu espacio" se ordena con el peso de uso del panel: lo reciente manda.
-fetch("/api/usage/affinity", { cache: "no-store" })
+// "Tu espacio" muestra los cuatro atajos elegidos o, si faltan, los más usados.
+fetch("/api/shortcuts", { cache: "no-store" })
 	.then((r) => (r.ok ? r.json() : null))
 	.then((data) => {
-		if (!data?.enabled || !Array.isArray(data.top) || !data.top.length) return;
+		const items = Array.isArray(data?.items) ? data.items : [];
 		const box = document.querySelector(".home-actions");
-		if (!box) return;
-		const weight = (href) => {
-			const path = String(href || "/").split(/[?#]/)[0].replace(/\/+$/, "") || "/";
-			const key = path === "/" ? "nav.home" : `nav.${path.replace(/^\//, "").replace(/\//g, ".")}`;
-			return data.top.find((item) => item.key === key)?.score || 0;
-		};
-		const items = [...box.children];
-		const sorted = items.slice().sort((a, b) => weight(b.getAttribute("href")) - weight(a.getAttribute("href")));
-		if (sorted.some((item, i) => item !== items[i])) box.append(...sorted);
+		if (!box || !items.length) return;
+		const cards = new Map(
+			[...box.children].map((card) => [card.getAttribute("href"), card]),
+		);
+		const selected = items
+			.map((item) => cards.get(item.href))
+			.filter(Boolean)
+			.slice(0, 4);
+		if (!selected.length) return;
+		for (const card of box.children) card.hidden = true;
+		for (const card of selected) {
+			card.hidden = false;
+			box.append(card);
+		}
 	})
 	.catch(() => {});
 

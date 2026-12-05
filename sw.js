@@ -26,6 +26,44 @@ self.addEventListener("push", (event) => {
 	);
 });
 
+function urlBase64ToUint8Array(value) {
+	const padding = "=".repeat((4 - (value.length % 4)) % 4);
+	const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+	const raw = atob(base64);
+	const bytes = new Uint8Array(raw.length);
+	for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+	return bytes;
+}
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+	event.waitUntil(
+		(async () => {
+			try {
+				let subscription = event.newSubscription;
+				if (!subscription) {
+					const response = await fetch("/api/push/config", {
+						cache: "no-store",
+						credentials: "same-origin",
+					});
+					if (!response.ok) return;
+					const config = await response.json();
+					if (!config.publicKey) return;
+					subscription = await self.registration.pushManager.subscribe({
+						userVisibleOnly: true,
+						applicationServerKey: urlBase64ToUint8Array(config.publicKey),
+					});
+				}
+				await fetch("/api/push/subscribe", {
+					method: "POST",
+					credentials: "same-origin",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ subscription: subscription.toJSON() }),
+				});
+			} catch {}
+		})(),
+	);
+});
+
 self.addEventListener("notificationclick", (event) => {
 	event.notification.close();
 	const target = new URL(

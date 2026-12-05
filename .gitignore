@@ -16,3 +16,10 @@ README.local.md
 /backups
 /data.local-*
 /backups.local-*
+
+# Copias locales y artefactos de build
+.backup-eaglercraft-*/
+eaglercraft-plugin/target/
+eaglercraft-roles-plugin/target/
+eaglercraft-roles-plugin/libs/*
+!eaglercraft-roles-plugin/libs/README.md

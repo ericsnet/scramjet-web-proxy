@@ -8,6 +8,8 @@
 	let lastSeq = 0;
 	let unread = 0;
 	let stopped = false;
+	let ready = false;
+	let realtimeTimer = 0;
 	let stack = null;
 
 	function stackTarget() {
@@ -195,8 +197,20 @@
 		}
 		lastSeq = Math.max(lastSeq, Number(data.latestSeq) || 0);
 		unread = Math.max(0, Number(data.unread) || 0);
+		ready = true;
 		updateBadge();
 	}
+
+	function schedulePoll() {
+		if (!ready || stopped) return;
+		if (realtimeTimer) return;
+		realtimeTimer = setTimeout(() => {
+			realtimeTimer = 0;
+			poll();
+		}, 120);
+	}
+
+	window.addEventListener("inici:chat-update", schedulePoll);
 
 	async function init() {
 		const data = await api("/api/chat/unread");

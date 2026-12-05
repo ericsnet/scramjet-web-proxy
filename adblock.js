@@ -118,6 +118,10 @@ export const AD_HOSTS = Object.freeze([
 	"ads-api.tiktok.com",
 	"business-api.tiktok.com",
 	"t.poki.io",
+	// Red publicitaria de los sitios de Aylo (Pornhub, RedTube, YouPorn…).
+	// Se bloquea la publicidad y el tracking, nunca el CDN del vídeo (phncdn).
+	"trafficjunky.net",
+	"trafficjunky.com",
 	// Redes publicitarias y de identidad habituales.
 	"adroll.com",
 	"adform.net",

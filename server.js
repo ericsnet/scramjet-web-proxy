@@ -10,6 +10,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import multer from "multer";
 import { server as wisp, logging as wispLogging, packet as wispPacket } from "@mercuryworkshop/wisp-js/server";
 
 import {
@@ -50,6 +51,7 @@ import {
 	setUserTheme,
 	setUserUsageOptOut,
 	setUserNotify,
+	setUserShortcuts,
 	isSecureRequest,
 	addUnblockOverride,
 	recordLoginSuccess,
@@ -91,6 +93,7 @@ import {
 	settingsPage,
 	auditPage,
 	systemPage,
+	systemFilesPage,
 	adminLogsPage,
 	reportsPage,
 	adminReportDetailPage,
@@ -110,6 +113,10 @@ import {
 	agendaPage,
 	agendaAdminPage,
 	agendaEntryPage,
+	gamesPage,
+	gamePage,
+	gamesCreditsPage,
+	announcementsPage,
 	bookmarksPage,
 	historyPage,
 	chatPage,
@@ -141,11 +148,31 @@ import {
 	flushAudit,
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
+import {
+	allScores,
+	bestScore,
+	getGame,
+	listGameBests,
+	listGames,
+	submitGameScore,
+} from "./games.js";
+import { availableShortcuts, resolveShortcuts } from "./shortcuts.js";
+import {
+	joinRoom as joinBeachRoom,
+	updateRoomPlayer as updateBeachRoomPlayer,
+	leaveRoom as leaveBeachRoom,
+	roomSnapshot as beachRoomSnapshot,
+	listRooms as listBeachRooms,
+	startRace as startBeachRace,
+	stopRace as stopBeachRace,
+} from "./beachroad-multiplayer.js";
 import { checkHostPolicy, checkUrlPolicy, groupRulesForUser, isUserScheduleOpen, matchSite } from "./host-policy.js";
 import { createWispToken } from "./wisp-token.js";
 import {
 	agendaEntryBySlug,
+	agendaMonthBounds,
 	agendaSubjects,
+	agendaTypes,
 	agendaUpcoming,
 	createAgendaEntry,
 	deleteAgendaEntry,
@@ -159,6 +186,17 @@ import {
 	updateAgendaEntry,
 	verifyAgendaEntry,
 } from "./agenda.js";
+import {
+	flushAnnouncements,
+	listAnnouncements,
+	getAnnouncement,
+	unseenAnnouncements,
+	markAnnouncementsSeen,
+	createAnnouncement,
+	updateAnnouncement,
+	deleteAnnouncement,
+	toggleAnnouncement,
+} from "./announcements.js";
 import {
 	claimDevice,
 	flushPush,
@@ -225,11 +263,17 @@ import {
 } from "./groups.js";
 import {
 	createInvite,
+	createInviteRequest,
 	findInviteByToken,
+	fulfillInviteRequest,
+	getInviteRequest,
 	inviteStatus,
+	listInviteRequests,
 	listInvites,
 	consumeInvite,
 	revokeInvite,
+	resolveInviteRequest,
+	countPendingInviteRequests,
 	flushInvites,
 } from "./invites.js";
 import {
@@ -269,6 +313,9 @@ import {
 	canManageRole,
 	canAssignRole,
 	canCreateInvites,
+	canCreateDirectInvites,
+	canRequestInvites,
+	canApproveInviteRequests,
 	SPECIALIST_ROLES,
 } from "./roles.js";
 import {
@@ -332,6 +379,33 @@ import {
 } from "./chat.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ANNOUNCEMENT_IMAGE_DIR = path.join(__dirname, "data", "announcement-images");
+const ANNOUNCEMENT_IMAGE_TYPES = {
+	"image/png": ".png",
+	"image/jpeg": ".jpg",
+	"image/gif": ".gif",
+	"image/webp": ".webp",
+};
+const announcementUpload = multer({
+	storage: multer.diskStorage({
+		destination: (req, file, callback) => {
+			try {
+				fs.mkdirSync(ANNOUNCEMENT_IMAGE_DIR, { recursive: true, mode: 0o700 });
+				callback(null, ANNOUNCEMENT_IMAGE_DIR);
+			} catch (err) {
+				callback(err);
+			}
+		},
+		filename: (req, file, callback) => {
+			const ext = ANNOUNCEMENT_IMAGE_TYPES[file.mimetype] || "";
+			callback(null, crypto.randomUUID() + ext);
+		},
+	}),
+	limits: { fileSize: 8 * 1024 * 1024, files: 1 },
+	fileFilter: (req, file, callback) => {
+		callback(null, !!ANNOUNCEMENT_IMAGE_TYPES[file.mimetype]);
+	},
+});
 
 let creatorCache = { at: 0, set: new Set() };
 
@@ -389,6 +463,26 @@ const execFileAsync = promisify(execFile);
 const app = express();
 app.set("trust proxy", "loopback");
 app.disable("x-powered-by");
+// El snapshot de los mundos de Eaglercraft puede pesar varios MB, asi que
+// este endpoint tiene su propio limite antes del parser general. Se exige
+// sesion antes de aceptar el cuerpo para no permitir subidas anonimas grandes.
+app.use("/api/eaglercraft/snapshot", (req, res, next) => {
+	if (req.method === "POST" && !getSession(req)) {
+		return res.status(401).json({ error: "unauthorized" });
+	}
+	next();
+});
+app.use("/api/eaglercraft/snapshot", express.json({ limit: "64mb" }));
+app.use("/api/admin/announcements", (req, res, next) => {
+	if (req.method === "POST") {
+		const session = getSession(req);
+		if (!session || !isAdminRole(session.role)) {
+			return res.status(403).json({ error: "forbidden" });
+		}
+	}
+	next();
+});
+app.use("/api/admin/announcements", express.urlencoded({ extended: false, limit: "512kb" }));
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
 
@@ -400,6 +494,10 @@ app.use((req, res, next) => {
 	res.setHeader("Permissions-Policy", "geolocation=(), microphone=(self), camera=()");
 	res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 	res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+	next();
+});
+app.use("/games/vendor", (req, res, next) => {
+	res.setHeader("X-Frame-Options", "SAMEORIGIN");
 	next();
 });
 app.use((req, res, next) => {
@@ -450,6 +548,7 @@ function escapeRegExp(value) {
 const wispUserConnections = new Map();
 const wispUserStreams = new Map();
 const wispBuckets = new Map();
+const eaglerConnections = new Map();
 
 // CDN de vídeo y streaming. Su tráfico usa un cubo de ancho de banda propio
 // para que las miniaturas y los scripts de una página cargada de imágenes
@@ -467,6 +566,10 @@ const MEDIA_HOSTS = new Set([
 	"vimeocdn.com",
 	"fbcdn.net",
 	"cdninstagram.com",
+	"gdn.poki.com",
+	"poki-gdn.com",
+	"a.poki-cdn.com",
+	"game-cdn.poki.com",
 ]);
 
 function isMediaHost(hostname) {
@@ -484,8 +587,22 @@ function wispUserKey(username) {
 	return String(username || "anónimo").toLowerCase().slice(0, 64);
 }
 
+const CREATOR_MAX_STREAMS = 1_000_000;
+const CREATOR_MAX_CONNECTIONS = 1_000_000;
+
+function isCreatorUser(user) {
+	return Boolean(user) && (user.role === "creator" || hasAnyRole(user.roles, ["creator"]));
+}
+
 function effectiveWispLimits(username) {
 	const user = getUser(username);
+	if (isCreatorUser(user)) {
+		return {
+			bandwidthKbps: 0,
+			maxStreams: CREATOR_MAX_STREAMS,
+			maxConnections: CREATOR_MAX_CONNECTIONS,
+		};
+	}
 	const group = groupRulesForUser(user);
 	const rules = group?.rules || {};
 	const settings = getSettings();
@@ -1005,7 +1122,33 @@ function requireInviter(req, res, next) {
 			res,
 			403,
 			"Acceso restringido",
-			"No puedes crear invitaciones con este rol.",
+			"No puedes acceder a las invitaciones con este rol.",
+		);
+	}
+	next();
+}
+
+function requireDirectInviter(req, res, next) {
+	if (!canCreateDirectInvites(req.user)) {
+		return sendHttpError(
+			req,
+			res,
+			403,
+			"Acceso restringido",
+			"Los moderadores deben solicitar un enlace y esperar su aprobación.",
+		);
+	}
+	next();
+}
+
+function requireInviteRequester(req, res, next) {
+	if (!canRequestInvites(req.user)) {
+		return sendHttpError(
+			req,
+			res,
+			403,
+			"Acceso restringido",
+			"Solo los moderadores pueden solicitar un enlace.",
 		);
 	}
 	next();
@@ -1310,6 +1453,7 @@ const wispConnections = new Map(); // sessionId -> Set<{ username, socket }>
 const chatUploadBuckets = new Map(); // username:ip -> [timestamps]
 const chatTyping = new Map(); // channelId -> Map(lowerUsername -> { name, at })
 const reportBuckets = new Map(); // username -> [timestamps]
+const gameScoreBuckets = new Map(); // username:game -> [timestamps]
 const vaultBuckets = new Map(); // username -> [timestamps]
 
 function allowVault(username) {
@@ -1335,6 +1479,19 @@ function allowReport(username) {
 	}
 	bucket.push(now);
 	reportBuckets.set(key, bucket);
+	return true;
+}
+
+function allowGameScore(username, gameId) {
+	const key = `${String(username || "").toLowerCase()}:${String(gameId || "")}`;
+	const now = Date.now();
+	const bucket = (gameScoreBuckets.get(key) || []).filter((at) => now - at < 60 * 60 * 1000);
+	if (bucket.length >= 120 || (bucket.length && now - bucket[bucket.length - 1] < 2000)) {
+		gameScoreBuckets.set(key, bucket);
+		return false;
+	}
+	bucket.push(now);
+	gameScoreBuckets.set(key, bucket);
 	return true;
 }
 
@@ -1410,15 +1567,39 @@ function trackWisp(sessionId, username, socket) {
 	});
 }
 
+function trackEagler(sessionId, username, socket) {
+	let set = eaglerConnections.get(sessionId);
+	if (!set) {
+		set = new Set();
+		eaglerConnections.set(sessionId, set);
+	}
+	const entry = { username, socket };
+	set.add(entry);
+	socket.on("close", () => {
+		set.delete(entry);
+		if (!set.size) eaglerConnections.delete(sessionId);
+	});
+}
+
 function closeSessionConnections(sessionId) {
 	const set = wispConnections.get(sessionId);
-	if (!set) return;
-	for (const { socket } of set) {
-		try {
-			socket.destroy();
-		} catch {}
+	if (set) {
+		for (const { socket } of set) {
+			try {
+				socket.destroy();
+			} catch {}
+		}
+		wispConnections.delete(sessionId);
 	}
-	wispConnections.delete(sessionId);
+	const eaglerSet = eaglerConnections.get(sessionId);
+	if (eaglerSet) {
+		for (const { socket } of eaglerSet) {
+			try {
+				socket.destroy();
+			} catch {}
+		}
+		eaglerConnections.delete(sessionId);
+	}
 }
 
 const sessionStreams = new Map();
@@ -1440,6 +1621,28 @@ function removeSessionStream(entry) {
 	if (!set) return;
 	set.delete(entry);
 	if (!set.size) sessionStreams.delete(entry.key);
+}
+
+function sendUserEvent(username, event, data) {
+	const key = String(username || "").toLowerCase();
+	const set = sessionStreams.get(key);
+	if (!set) return 0;
+	const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+	let count = 0;
+	for (const entry of [...set]) {
+		try {
+			if (entry.res.writableEnded) throw new Error("closed");
+			entry.res.write(frame);
+			count += 1;
+		} catch {
+			try {
+				entry.res.end();
+			} catch {}
+			set.delete(entry);
+		}
+	}
+	if (!set.size) sessionStreams.delete(key);
+	return count;
 }
 
 function sendSessionEnd(res, reason) {
@@ -1726,6 +1929,11 @@ app.get("/favicon.png", (req, res) => {
 	res.type("image/png").sendFile(path.join(__dirname, "public/favicon.png"));
 });
 
+app.get("/apple-touch-icon.png", (req, res) => {
+	res.set("Cache-Control", "public, max-age=86400");
+	res.type("image/png").sendFile(path.join(__dirname, "public/apple-touch-icon.png"));
+});
+
 app.get(["/favicon.svg", "/favicon.ico"], (req, res) => res.redirect(302, "/favicon.png"));
 
 app.get("/manifest.webmanifest", (req, res) => {
@@ -1780,6 +1988,18 @@ app.post("/api/usage", requireAuth, sameOrigin, (req, res) => {
 		events,
 	});
 	res.set("Cache-Control", "no-store").status(204).end();
+});
+
+app.get("/api/shortcuts", requireAuth, (req, res) => {
+	const user = getUser(req.user.username);
+	const enabled = usageEnabledFor(req.user);
+	const items = resolveShortcuts({
+		user,
+		pins: user?.shortcuts || [],
+		affinity: enabled ? affinityFor(req.user.username, 8) : [],
+	});
+	res.set("Cache-Control", "no-store");
+	res.json({ items, pins: user?.shortcuts || [], enabled });
 });
 
 app.get("/api/usage/affinity", requireAuth, (req, res) => {
@@ -2518,42 +2738,145 @@ app.get("/password-manager.css", (req, res) => {
 
 app.use(requireAuth);
 
+app.use(
+	"/announcement-images",
+	express.static(ANNOUNCEMENT_IMAGE_DIR, { maxAge: "7d", immutable: true }),
+);
+
+app.get("/api/beachroad/rooms", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({ rooms: listBeachRooms() });
+});
+
+app.post("/api/beachroad/join", sameOrigin, (req, res) => {
+	const result = joinBeachRoom({
+		room: req.body?.room,
+		username: req.user.username,
+		name: req.body?.name,
+		car: req.body?.car,
+		paint: req.body?.paint,
+		topSpeed: req.body?.topSpeed,
+	});
+	if (result.error) {
+		return res.status(result.error === "full" ? 409 : 400).json({
+			error: result.error,
+			message: result.error === "full" ? "La sala está llena." : "No se pudo entrar en la sala.",
+		});
+	}
+	res.set("Cache-Control", "no-store");
+	res.json(result);
+});
+
+app.post("/api/beachroad/state", sameOrigin, (req, res) => {
+	const result = updateBeachRoomPlayer({
+		room: req.body?.room,
+		playerId: req.body?.playerId,
+		z: req.body?.z,
+		off: req.body?.off,
+		yaw: req.body?.yaw,
+		v: req.body?.v,
+	});
+	if (result.error) return res.status(404).json({ error: "notfound" });
+	res.status(204).end();
+});
+
+app.post("/api/beachroad/leave", sameOrigin, (req, res) => {
+	leaveBeachRoom({ room: req.body?.room, playerId: req.body?.playerId });
+	res.status(204).end();
+});
+
+app.post("/api/beachroad/race/start", sameOrigin, (req, res) => {
+	const result = startBeachRace({
+		room: req.body?.room,
+		playerId: req.body?.playerId,
+	});
+	if (result.error) {
+		return res.status(result.error === "notfound" ? 404 : 409).json({
+			error: result.error,
+			message:
+				result.error === "running"
+					? "Ya hay una carrera en marcha."
+					: "No se pudo iniciar la carrera.",
+		});
+	}
+	res.set("Cache-Control", "no-store").json(result);
+});
+
+app.post("/api/beachroad/race/stop", sameOrigin, (req, res) => {
+	const result = stopBeachRace({
+		room: req.body?.room,
+		playerId: req.body?.playerId,
+	});
+	if (result.error) return res.status(404).json({ error: "notfound" });
+	res.status(204).end();
+});
+
+app.get("/api/beachroad/snapshot", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json(
+		beachRoomSnapshot({
+			room: req.query.room,
+			playerId: req.query.player,
+		}),
+	);
+});
+
 app.get("/api/chat/presence", (req, res) => {
 	// getSession actualiza lastActiveAt solo con actividad real, no con el
 	// polling periódico del chat.
+	markChatOpen(req.user.username);
 	res.set("Cache-Control", "no-store").status(204).end();
 });
 
 const INVITE_NOTICES = {
 	created: "Enlace de invitación creado.",
 	revoked: "Invitación revocada.",
+	requested: "Solicitud enviada. Un administrador o el creador la revisará.",
+	approved: "Solicitud aprobada. El moderador ya puede generar su enlace.",
+	denied: "Solicitud denegada.",
 };
+
+function invitesView(req, extra = {}) {
+	const canCreate = canCreateDirectInvites(req.user);
+	const canRequest = canRequestInvites(req.user);
+	const canApprove = canApproveInviteRequests(req.user);
+	return {
+		user: req.user,
+		canCreate,
+		canRequest,
+		canApprove,
+		invites: canCreate ? listInvites(req.user.username) : [],
+		requests: canApprove ? listInviteRequests({ status: "pending" }) : [],
+		myRequests: canRequest ? listInviteRequests({ username: req.user.username }) : [],
+		...extra,
+	};
+}
 
 app.get("/invites", requireInviter, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
-		invitesPage({
-			user: req.user,
-			invites: listInvites(req.user.username),
-			notice: INVITE_NOTICES[req.query.ok] || "",
-			error: req.query.error ? String(req.query.error).slice(0, 200) : "",
-		}),
+		invitesPage(
+			invitesView(req, {
+				notice: INVITE_NOTICES[req.query.ok] || "",
+				error: req.query.error ? String(req.query.error).slice(0, 200) : "",
+			}),
+		),
 	);
 });
 
-app.post("/api/invites", requireInviter, sameOrigin, (req, res) => {
+app.post("/api/invites", requireDirectInviter, sameOrigin, (req, res) => {
 	const result = createInvite(req.user.username);
 	if (result.error) {
 		res.set("Cache-Control", "no-store");
 		return res.status(400).type("html").send(
-			invitesPage({
-				user: req.user,
-				invites: listInvites(req.user.username),
-				error:
-					result.error === "limit"
-						? `Has alcanzado el límite de ${result.limit} invitaciones activas.`
-						: "No se pudo crear la invitación.",
-			}),
+			invitesPage(
+				invitesView(req, {
+					error:
+						result.error === "limit"
+							? `Has alcanzado el límite de ${result.limit} invitaciones activas.`
+							: "No se pudo crear la invitación.",
+				}),
+			),
 		);
 	}
 	audit(req, "invite.create", result.invite.id, "1 uso / 7 días");
@@ -2561,27 +2884,135 @@ app.post("/api/invites", requireInviter, sameOrigin, (req, res) => {
 	const link = new URL(`/invite/${result.token}`, origin).href;
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
-		invitesPage({
-			user: req.user,
-			invites: listInvites(req.user.username),
-			newLink: link,
-			notice: "Enlace creado. Cópialo ahora: no se volverá a mostrar.",
-		}),
+		invitesPage(
+			invitesView(req, {
+				newLink: link,
+				notice: "Enlace creado. Cópialo ahora: no se volverá a mostrar.",
+			}),
+		),
 	);
 });
 
-app.post("/api/invites/:id/revoke", requireInviter, sameOrigin, (req, res) => {
-	const result = revokeInvite(req.params.id, req.user.username, {
-		admin: isAdminRole(req.user.role),
-	});
+app.post("/api/invite-requests", requireInviteRequester, sameOrigin, (req, res) => {
+	const result = createInviteRequest(req.user.username, req.body?.reason);
+	if (result.error) {
+		const message =
+			result.error === "exists"
+				? "Ya tienes una solicitud pendiente o aprobada."
+				: result.error === "cooldown"
+					? "Espera unos minutos antes de volver a solicitar un enlace."
+					: "No se pudo enviar la solicitud.";
+		return res.redirect(303, `/invites?error=${encodeURIComponent(message)}`);
+	}
+	audit(req, "invite.request.create", result.request.id, result.request.reason || "Sin motivo");
+	res.redirect(303, "/invites?ok=requested");
+});
+
+app.post("/api/invite-requests/:id/approve", requireAdmin, sameOrigin, (req, res) => {
+	const request = getInviteRequest(req.params.id);
+	if (!request) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La solicitud ya no existe.")}`,
+		);
+	}
+	const requester = getUser(request.username);
+	if (!requester || requester.effectivelyBlocked || !canRequestInvites(requester)) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("El solicitante ya no es moderador o su cuenta no está disponible.")}`,
+		);
+	}
+	if (String(request.username).toLowerCase() === String(req.user.username).toLowerCase()) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("No puedes aprobar tu propia solicitud.")}`,
+		);
+	}
+	const result = resolveInviteRequest(request.id, "approved", req.user.username);
 	if (result.error) {
 		return res.redirect(
 			303,
-			`/invites?error=${encodeURIComponent("No se pudo revocar la invitación.")}`,
+			`/invites?error=${encodeURIComponent("La solicitud ya no está pendiente.")}`,
 		);
 	}
-	audit(req, "invite.revoke", result.invite.id);
-	res.redirect(303, "/invites?ok=revoked");
+	audit(req, "invite.request.approve", request.username, request.reason || "");
+	res.redirect(303, "/invites?ok=approved");
+});
+
+app.post("/api/invite-requests/:id/deny", requireAdmin, sameOrigin, (req, res) => {
+	const request = getInviteRequest(req.params.id);
+	if (!request) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La solicitud ya no existe.")}`,
+		);
+	}
+	const result = resolveInviteRequest(request.id, "denied", req.user.username);
+	if (result.error) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La solicitud ya no está pendiente.")}`,
+		);
+	}
+	audit(req, "invite.request.deny", request.username, request.reason || "");
+	res.redirect(303, "/invites?ok=denied");
+});
+
+app.post("/api/invite-requests/:id/claim", sameOrigin, (req, res) => {
+	const request = getInviteRequest(req.params.id);
+	if (!request) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La solicitud ya no existe.")}`,
+		);
+	}
+	if (String(request.username).toLowerCase() !== String(req.user.username).toLowerCase()) {
+		return sendHttpError(req, res, 403, "Acceso restringido", "Esta solicitud no es tuya.");
+	}
+	if (request.status === "fulfilled") {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("Ya generaste el enlace de esta solicitud. Si lo perdiste, pide otro.")}`,
+		);
+	}
+	if (request.status !== "approved") {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La solicitud todavía no está aprobada.")}`,
+		);
+	}
+	const created = createInvite(req.user.username);
+	if (created.error) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent(
+				created.error === "limit"
+					? `Has alcanzado el límite de ${created.limit} invitaciones activas.`
+					: "No se pudo generar el enlace.",
+			)}`,
+		);
+	}
+	const fulfilled = fulfillInviteRequest(request.id, req.user.username, created.invite.id);
+	if (fulfilled.error) {
+		revokeInvite(created.invite.id, req.user.username, { admin: true });
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("No se pudo completar la solicitud. Inténtalo de nuevo.")}`,
+		);
+	}
+	const origin = `${req.protocol}://${req.get("host")}`;
+	const link = new URL(`/invite/${created.token}`, origin).href;
+	audit(req, "invite.request.claim", created.invite.id, "Enlace generado");
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		invitesPage(
+			invitesView(req, {
+				newLink: link,
+				notice: "Solicitud aprobada. Enlace generado: cópialo ahora, no se volverá a mostrar.",
+			}),
+		),
+	);
 });
 
 app.get("/welcome", (req, res) => {
@@ -2784,6 +3215,7 @@ app.get("/api/search", (req, res) => {
 		["Favoritos", "/bookmarks"],
 		["Historial", "/history"],
 		["Chat", "/chat"],
+		["Juegos", "/games"],
 		["Mi cuenta", "/account"],
 	];
 	if (isStaffRole(req.user.role)) {
@@ -2805,8 +3237,10 @@ app.get("/api/search", (req, res) => {
 			["Vigilancia", "/admin/monitor"],
 			["Uso del panel", "/admin/usage"],
 			["Ajustes", "/admin/settings"],
-			["Sistema", "/admin/system"],
 		);
+	}
+	if (req.user.role === "creator") {
+		sections.push(["Sistema", "/admin/system"]);
 	}
 	res.set("Cache-Control", "no-store");
 	res.json({
@@ -2901,6 +3335,32 @@ function chatEnriched(messages, user, meta) {
 }
 
 const lastChatPush = new Map();
+const chatOpenAt = new Map();
+
+function markChatOpen(username) {
+	const key = String(username || "").toLowerCase();
+	if (key) chatOpenAt.set(key, Date.now());
+}
+
+function broadcastChatUpdate(message) {
+	const channel = getChatChannel(message.channelId);
+	if (!channel) return;
+	const payload = {
+		channelId: channel.id,
+		messageId: message.id,
+		username: message.username,
+		at: message.at,
+	};
+	if (channel.type === "public") {
+		for (const username of [...sessionStreams.keys()]) {
+			sendUserEvent(username, "chat-update", payload);
+		}
+		return;
+	}
+	for (const member of channel.members || []) {
+		sendUserEvent(member, "chat-update", payload);
+	}
+}
 
 async function notifyChatMessage(message, sender) {
 	if (!getSettings().pushEnabled) return;
@@ -2918,11 +3378,10 @@ async function notifyChatMessage(message, sender) {
 	const baseBody = text || (message.attachment ? "Te ha enviado un archivo" : "Nuevo mensaje");
 	const now = Date.now();
 	const busy = new Set();
-	for (const session of listSessions()) {
-		const at = new Date(session.lastActiveAt || session.lastSeenAt || 0).getTime();
-		if (now - at < 2 * 60 * 1000) {
-			busy.add(String(session.username || "").toLowerCase());
-		}
+	const activeCutoff = now - 8_000;
+	for (const [name, at] of chatOpenAt) {
+		if (at >= activeCutoff) busy.add(name);
+		else chatOpenAt.delete(name);
 	}
 	for (const user of users) {
 		if (user.username.toLowerCase() === sender.toLowerCase()) continue;
@@ -3069,6 +3528,7 @@ app.get("/chat", (req, res) => {
 app.get("/api/chat/unread", (req, res) => {
 	const settings = getSettings();
 	if (!settings.chatEnabled) return res.json({ enabled: false, unread: 0, latestSeq: 0 });
+	markChatOpen(req.user.username);
 	res.set("Cache-Control", "no-store");
 	res.json({ enabled: true, ...getChatUnread(req.user.username), currentUser: req.user.username });
 });
@@ -3076,6 +3536,7 @@ app.get("/api/chat/unread", (req, res) => {
 app.get("/api/chat/channels", (req, res) => {
 	const settings = getSettings();
 	if (!settings.chatEnabled) return res.status(403).json({ error: "disabled" });
+	markChatOpen(req.user.username);
 	const online = settings.chatShowOnline
 		? hideCreatorData(req, chatOnlineUsers(), (name) => name)
 		: [];
@@ -3186,6 +3647,7 @@ app.post("/api/chat/read", sameOrigin, (req, res) => {
 app.get("/api/chat/notifications", (req, res) => {
 	const settings = getSettings();
 	if (!settings.chatEnabled) return res.json({ enabled: false, messages: [], latestSeq: 0, unread: 0 });
+	markChatOpen(req.user.username);
 	const after = Math.max(0, Number.parseInt(req.query.after, 10) || 0);
 	const result = listChatNotifications(req.user.username, { after, limit: 10 });
 	res.set("Cache-Control", "no-store");
@@ -3201,6 +3663,7 @@ app.get("/api/chat/notifications", (req, res) => {
 app.get("/api/chat/messages", (req, res) => {
 	const settings = getSettings();
 	if (!settings.chatEnabled) return res.status(403).json({ error: "disabled" });
+	markChatOpen(req.user.username);
 	const channelId = chatChannelOf(req);
 	const after = Math.max(0, Number.parseInt(req.query.after, 10) || 0);
 	const before = Math.max(0, Number.parseInt(req.query.before, 10) || 0);
@@ -3259,6 +3722,7 @@ app.post("/api/chat/messages", sameOrigin, (req, res) => {
 			retryAfter: result.retryAfter || 0,
 		});
 	}
+	broadcastChatUpdate(result.message);
 	notifyChatMessage(result.message, req.user.username).catch(() => {});
 	if (!json) return res.redirect(303, "/chat?ok=sent");
 	res.status(201).json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
@@ -3473,9 +3937,14 @@ app.get("/api/chat/files/:id", (req, res) => {
 	res.set("Cache-Control", "private, max-age=3600");
 	res.set("X-Content-Type-Options", "nosniff");
 	res.type(attachment.type || "application/octet-stream");
+	const inline =
+		/^(?:image|audio|video|text)\//.test(String(attachment.type || "")) ||
+		attachment.type === "application/pdf" ||
+		attachment.type === "application/json" ||
+		attachment.type === "application/xml";
 	res.set(
 		"Content-Disposition",
-		`${attachment.type === "application/pdf" ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(attachment.name || "archivo")}`,
+		`${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(attachment.name || "archivo")}`,
 	);
 	res.sendFile(file.path);
 });
@@ -3572,7 +4041,7 @@ const AGENDA_ERRORS = {
 	"date-future": "La fecha está demasiado lejos.",
 	link: "El enlace debe empezar por http:// o https://.",
 	rate: "Has creado demasiadas entradas hoy. Inténtalo mañana.",
-	duplicate: "Ya existe una entrada igual para ese grupo y fecha.",
+	duplicate: "Ya existe una entrada igual ese día.",
 	limit: "La agenda está llena. Avisa al administrador.",
 	forbidden: "No puedes modificar esa entrada.",
 	notfound: "La entrada ya no existe.",
@@ -3611,6 +4080,10 @@ function agendaCanPickGroup(user) {
 
 function agendaCanTouch(req, entry) {
 	if (!entry) return false;
+	if (entry.scope === "personal") {
+		const owner = String(entry.createdBy || "").toLowerCase();
+		return Boolean(owner) && owner === String(req.user.username || "").toLowerCase();
+	}
 	if (agendaCanPickGroup(req.user)) return true;
 	return Boolean(req.user.group) && entry.groupId === req.user.group;
 }
@@ -3629,23 +4102,26 @@ app.get("/agenda", (req, res) => {
 		: scope;
 	if (canPickGroup && !groupId) groupId = groups[0]?.id || "";
 	const group = getGroup(groupId);
-	const show = ["all", "upcoming", "past"].includes(String(req.query.show))
-		? String(req.query.show)
-		: "all";
+	const bounds = agendaMonthBounds(req.query.month);
+	const month = bounds.month;
+	const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day || ""))
+		? String(req.query.day)
+		: "";
 	const subject = String(req.query.subject || "");
 	const type = String(req.query.type || "");
-	const entries = group
-		? listAgenda({
-				groupId: group.id,
-				viewer: req.user.username,
-				role: req.user.role,
-				viewerGroup: req.user.group,
-				show,
-				subject,
-				type,
-			})
-		: [];
-	const subjects = group ? agendaSubjects(group.id) : [];
+	const entries = listAgenda({
+		groupId: group?.id || "",
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+		subject,
+		type,
+		rangeStart: bounds.gridStart,
+		rangeEnd: bounds.gridEnd,
+		includePersonal: true,
+	});
+	const subjects = agendaSubjects(group?.id || "", req.user.username);
+	const types = agendaTypes(group?.id || "", req.user.username);
 	const memberCount = group
 		? listUsers().filter((user) => user.group === group.id).length
 		: 0;
@@ -3657,7 +4133,8 @@ app.get("/agenda", (req, res) => {
 			groups,
 			entries,
 			subjects,
-			filters: { show, subject, type },
+			types,
+			filters: { month, day, subject, type },
 			memberCount,
 			notice: AGENDA_OK[req.query.ok] || "",
 			error: AGENDA_ERRORS[req.query.error] || "",
@@ -3706,22 +4183,32 @@ app.get("/api/agenda", (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.json({
 		group: group?.name || "",
-		entries: group ? agendaUpcoming(group.id, Number(req.query.limit) || 5, Date.now(), 14) : [],
+		entries: agendaUpcoming(
+			group?.id || "",
+			Number(req.query.limit) || 5,
+			Date.now(),
+			14,
+			req.user.username,
+		),
 	});
 });
 
 app.post("/api/agenda", sameOrigin, (req, res) => {
+	const personal = String(req.body.scope || "") === "personal";
 	const canPickGroup = agendaCanPickGroup(req.user);
 	const staff = isStaffRole(req.user.role);
-	const groupId = canPickGroup
-		? String(req.body.group || req.user.group || "")
-		: String(req.user.group || "");
+	const groupId = personal
+		? ""
+		: canPickGroup
+			? String(req.body.group || req.user.group || "")
+			: String(req.user.group || "");
 	const next = agendaBack(req, staff ? "/admin/agenda" : "/agenda");
 	const result = createAgendaEntry({
 		viewer: req.user.username,
 		role: req.user.role,
 		viewerGroup: req.user.group,
 		groupId,
+		scope: personal ? "personal" : "group",
 		subject: req.body.subject,
 		title: req.body.title,
 		notes: req.body.notes,
@@ -3732,7 +4219,11 @@ app.post("/api/agenda", sameOrigin, (req, res) => {
 		requestedSlug: req.body.slug,
 	});
 	if (result.error) return res.redirect(303, agendaBack(req, next, { error: result.error }));
-	audit(req, "agenda.create", result.entry.title, `${getGroup(groupId)?.name || groupId} · ${result.entry.dueDate}`);
+	if (personal) {
+		audit(req, "agenda.personal.create", "", result.entry.dueDate);
+	} else {
+		audit(req, "agenda.create", result.entry.title, `${getGroup(groupId)?.name || groupId} · ${result.entry.dueDate}`);
+	}
 	res.redirect(303, agendaBack(req, next, { ok: "created" }));
 });
 
@@ -3759,7 +4250,11 @@ app.post("/api/agenda/:id/update", sameOrigin, (req, res) => {
 		},
 	});
 	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
-	audit(req, "agenda.update", result.entry.title, `${result.entry.dueDate}`);
+	if (raw.scope === "personal") {
+		audit(req, "agenda.personal.update", "", result.entry.dueDate);
+	} else {
+		audit(req, "agenda.update", result.entry.title, `${result.entry.dueDate}`);
+	}
 	let target = safeNext(req.body?.next || "/agenda");
 	if (raw.slug && result.entry.slug !== raw.slug) {
 		const oldPath = `/agenda/e/${raw.slug}`;
@@ -3785,7 +4280,11 @@ app.post("/api/agenda/:id/delete", sameOrigin, (req, res) => {
 		viewerGroup: req.user.group,
 	});
 	if (result.error) return res.redirect(303, agendaBack(req, "/agenda", { error: result.error }));
-	audit(req, "agenda.delete", result.entry.title, `${result.entry.dueDate}`);
+	if (raw.scope === "personal") {
+		audit(req, "agenda.personal.delete", "", result.entry.dueDate);
+	} else {
+		audit(req, "agenda.delete", result.entry.title, `${result.entry.dueDate}`);
+	}
 	res.redirect(303, agendaBack(req, "/agenda", { ok: "deleted" }));
 });
 
@@ -3997,12 +4496,23 @@ app.get("/account", (req, res) => {
 											? "Notificaciones desactivadas en tus dispositivos."
 											: req.query.ok === "push-revoked"
 												? "Dispositivo revocado."
-												: "";
+												: req.query.ok === "shortcuts"
+													? "Accesos actualizados."
+													: "";
 	const error = ACCOUNT_ERRORS[req.query.error] || "";
 	const usage = {
 		enabled: usageEnabled(),
 		optOut: !!req.user.usageOptOut,
 		top: usageEnabledFor(req.user) ? affinityFor(req.user.username, 6) : [],
+	};
+	const accountUser = getUser(req.user.username);
+	const shortcuts = {
+		items: availableShortcuts(accountUser),
+		selected: resolveShortcuts({
+			user: accountUser,
+			pins: accountUser?.shortcuts || [],
+			affinity: usageEnabledFor(req.user) ? affinityFor(req.user.username, 8) : [],
+		}).map((item) => item.key),
 	};
 	const push = {
 		enabled: settings.pushEnabled !== false,
@@ -4015,6 +4525,7 @@ app.get("/account", (req, res) => {
 		accountPage({
 			user: req.user,
 			usage,
+			shortcuts,
 			push,
 			sessions,
 			currentId: req.user.id,
@@ -4066,6 +4577,269 @@ app.get("/qa", requireTool("qa"), (req, res) => {
 			error: req.query.error === "empty" ? "El título y la descripción son obligatorios." : "",
 		}),
 	);
+});
+
+const PAGE_REPORT_CATEGORIES = {
+	"no-carga": { label: "No carga o se queda cargando", severity: "high" },
+	video: { label: "Vídeo o audio con error", severity: "high" },
+	login: { label: "Problemas para iniciar sesión", severity: "medium" },
+	botones: { label: "Botones o enlaces que no funcionan", severity: "medium" },
+	contenido: { label: "Faltan imágenes o contenido", severity: "low" },
+	otro: { label: "Otro problema", severity: "medium" },
+};
+
+function cleanReportUrl(value) {
+	try {
+		const url = new URL(String(value || ""));
+		if (!/^https?:$/.test(url.protocol)) return null;
+		url.username = "";
+		url.password = "";
+		return url.href.slice(0, 500);
+	} catch {
+		return null;
+	}
+}
+
+app.post("/api/page-report", sameOrigin, (req, res) => {
+	if (!allowReport(req.user.username)) {
+		return res.status(429).json({ error: "rate" });
+	}
+	const url = cleanReportUrl(req.body?.url);
+	if (!url) return res.status(400).json({ error: "url" });
+	const description = String(req.body?.description || "").trim().slice(0, 1200);
+	if (description.length < 4) {
+		return res.status(400).json({ error: "description" });
+	}
+	const requested = String(req.body?.category || "otro");
+	const categoryKey = Object.prototype.hasOwnProperty.call(PAGE_REPORT_CATEGORIES, requested)
+		? requested
+		: "otro";
+	const category = PAGE_REPORT_CATEGORIES[categoryKey];
+	const host = new URL(url).hostname.replace(/^www\./i, "").slice(0, 80);
+	const result = createReport(req.user.username, {
+		title: `${host || "Página"} · ${category.label}`,
+		type: "bug",
+		severity: category.severity,
+		area: host,
+		url,
+		description,
+		browser: String(req.get("user-agent") || "").slice(0, 200),
+		source: "page",
+	});
+	if (result.error) {
+		return res.status(400).json({ error: result.error });
+	}
+	audit(req, "report.page", result.report.id, `${host} · ${categoryKey}`);
+	res.status(201).json({ ok: true, id: result.report.id });
+});
+
+function gameGroupRanking(gameId, groupId = "") {
+	const game = getGame(gameId);
+	if (!game) return [];
+	const scores = allScores(gameId);
+	const rows = [];
+	for (const entry of listUsers()) {
+		if (groupId && entry.group !== groupId) continue;
+		const score = scores[String(entry.username).toLowerCase()];
+		if (!score) continue;
+		rows.push({
+			username: entry.username,
+			value: score.value,
+			meta: score.meta || {},
+			at: score.at,
+		});
+	}
+	rows.sort((a, b) =>
+		game.higherIsBetter ? b.value - a.value : a.value - b.value,
+	);
+	return rows.map((row, index) => ({ ...row, rank: index + 1 }));
+}
+
+app.get("/games", requireAuth, (req, res) => {
+	const canPickGroup = isAdminRole(req.user.role);
+	const groups = canPickGroup
+		? listGroups()
+		: req.user.group
+			? [getGroup(req.user.group)].filter(Boolean)
+			: [];
+	let groupId = canPickGroup
+		? String(req.query.group || req.user.group || groups[0]?.id || "")
+		: String(req.user.group || "");
+	if (canPickGroup && !groupId) groupId = groups[0]?.id || "";
+	const group = getGroup(groupId);
+	const games = listGames();
+	const rankings = {};
+	for (const game of games) {
+		rankings[game.id] = gameGroupRanking(game.id, groupId).slice(0, 3);
+	}
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		gamesPage({
+			user: req.user,
+			games,
+			bests: listGameBests(req.user.username),
+			rankings,
+			group,
+			groups,
+			canPickGroup,
+			notice: req.query.ok === "score" ? "Marca guardada." : "",
+			error: req.query.error ? String(req.query.error).slice(0, 120) : "",
+		}),
+	);
+});
+
+app.get("/games/play/:id", requireAuth, (req, res) => {
+	const game = getGame(req.params.id);
+	if (!game) {
+		return sendHttpError(
+			req,
+			res,
+			404,
+			"Juego no encontrado",
+			"Ese juego no existe o ya no está disponible.",
+		);
+	}
+	const canPickGroup = isAdminRole(req.user.role);
+	const groupId = canPickGroup
+		? String(req.query.group || req.user.group || "")
+		: String(req.user.group || "");
+	const group = getGroup(groupId);
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		gamePage({
+			user: req.user,
+			game,
+			best: bestScore(game.id, req.user.username),
+			ranking: gameGroupRanking(game.id, groupId).slice(0, 10),
+			group,
+		}),
+	);
+});
+
+app.get("/games/credits", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		gamesCreditsPage({
+			user: req.user,
+			games: listGames(),
+		}),
+	);
+});
+
+// El cliente Eaglercraft es un HTML de ~36 MB; cachearlo evita descargarlo
+// entero en cada visita sin impedir actualizarlo con una recarga forzada.
+app.get("/games/vendor/eaglercraft/index.html", (req, res) => {
+	res.set("Cache-Control", "public, max-age=3600");
+	res.type("html").sendFile(
+		path.join(__dirname, "public/games/vendor/eaglercraft/index.html"),
+	);
+});
+
+const EAGLER_SNAPSHOT_DIR = path.join(__dirname, "data", "eaglercraft", "worlds");
+
+function eaglerSnapshotFile(username) {
+	const key = crypto
+		.createHash("sha256")
+		.update(String(username || "").toLowerCase())
+		.digest("hex");
+	return path.join(EAGLER_SNAPSHOT_DIR, key + ".json");
+}
+
+app.get("/api/eaglercraft/snapshot", (req, res) => {
+	try {
+		const file = eaglerSnapshotFile(req.user.username);
+		res.set("Cache-Control", "no-store");
+		res.set("X-Eaglercraft-User", req.user.username);
+		if (!fs.existsSync(file)) return res.json({ empty: true });
+		const stat = fs.statSync(file);
+		if (!stat.isFile() || stat.size > 64 * 1024 * 1024) {
+			return res.json({ empty: true });
+		}
+		res.type("application/json").send(fs.readFileSync(file));
+	} catch (err) {
+		res.status(500).json({ error: "snapshot-read", message: err.message });
+	}
+});
+
+app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
+	const snapshot = req.body;
+	if (
+		!snapshot ||
+		typeof snapshot !== "object" ||
+		snapshot.version !== 1 ||
+		typeof snapshot.db !== "string" ||
+		!Array.isArray(snapshot.stores)
+	) {
+		return res.status(400).json({ error: "invalid-snapshot" });
+	}
+	let payload;
+	try {
+		payload = JSON.stringify(snapshot);
+	} catch {
+		return res.status(400).json({ error: "invalid-snapshot" });
+	}
+	if (payload.length > 60 * 1024 * 1024) {
+		return res.status(413).json({ error: "snapshot-too-large" });
+	}
+	try {
+		fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
+		const file = eaglerSnapshotFile(req.user.username);
+		const tmp = file + ".tmp";
+		console.log("[eaglercraft] snapshot POST", req.user.username, Buffer.byteLength(payload));
+		fs.writeFileSync(tmp, payload, { mode: 0o600 });
+		if (fs.existsSync(file)) {
+			try {
+				fs.copyFileSync(file, file + ".bak");
+			} catch {}
+		}
+		fs.renameSync(tmp, file);
+		res.json({
+			ok: true,
+			size: Buffer.byteLength(payload),
+			updatedAt: new Date().toISOString(),
+		});
+	} catch (err) {
+		res.status(500).json({ error: "snapshot-write", message: err.message });
+	}
+});
+
+app.get("/api/announcements/unseen", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({ items: unseenAnnouncements(req.user.username) });
+});
+
+app.post("/api/announcements/seen", sameOrigin, (req, res) => {
+	const result = markAnnouncementsSeen(req.user.username, req.body?.ids);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.json({ ok: true });
+});
+
+app.post("/api/games/:id/score", sameOrigin, (req, res) => {
+	const game = getGame(req.params.id);
+	if (!game) return res.status(404).json({ error: "notfound" });
+	if (!allowGameScore(req.user.username, game.id)) {
+		return res.status(429).json({ error: "rate" });
+	}
+	const result = submitGameScore({
+		gameId: game.id,
+		username: req.user.username,
+		value: req.body?.value,
+		meta: req.body?.meta,
+	});
+	if (result.error) return res.status(400).json({ error: result.error });
+	const groupId = isAdminRole(req.user.role)
+		? String(req.query.group || req.user.group || "")
+		: String(req.user.group || "");
+	const ranking = gameGroupRanking(game.id, groupId);
+	const mine = ranking.find(
+		(row) => String(row.username).toLowerCase() === String(req.user.username).toLowerCase(),
+	);
+	res.json({
+		...result,
+		ranking: ranking.slice(0, 10),
+		rank: mine?.rank || null,
+		total: ranking.length,
+	});
 });
 
 app.get("/reports", requireReportsAccess, (req, res) => {
@@ -4486,6 +5260,18 @@ app.post("/api/push/test", sameOrigin, async (req, res) => {
 	res.json({ ok: true, sent: result.sent });
 });
 
+app.post("/api/account/shortcuts", sameOrigin, (req, res) => {
+	const values = Array.isArray(req.body.shortcuts)
+		? req.body.shortcuts
+		: req.body.shortcuts
+			? [req.body.shortcuts]
+			: [];
+	const allowed = new Set(availableShortcuts(getUser(req.user.username)).map((item) => item.key));
+	const clean = values.filter((key) => allowed.has(String(key)));
+	setUserShortcuts(req.user.username, clean);
+	res.redirect(303, "/account?ok=shortcuts");
+});
+
 app.post("/api/account/notify", sameOrigin, (req, res) => {
 	setUserNotify(req.user.username, {
 		dm: req.body.dm === "on",
@@ -4719,6 +5505,7 @@ function adminOverviewData(req) {
 			sessions: sessions.length,
 			alerts: security.open || 0,
 			requests: countPendingRequests(),
+			invites: countPendingInviteRequests(),
 			backups: backupCount(),
 			reports: req.user.role === "creator" ? countOpenReports() : undefined,
 			requestsPerMinute: traffic.http.lastMinute || 0,
@@ -4774,6 +5561,80 @@ app.get("/admin", requireStaff, (req, res) => {
 			notice,
 		}),
 	);
+});
+
+app.post(
+	"/api/admin/announcements/upload",
+	sameOrigin,
+	requireAdmin,
+	(req, res, next) => {
+		announcementUpload.single("image")(req, res, (err) => {
+			if (err) {
+				return res.status(400).json({
+					error: "upload",
+					message: err.message || "No se pudo subir la imagen.",
+				});
+			}
+			next();
+		});
+	},
+	(req, res) => {
+		if (!req.file) return res.status(400).json({ error: "no-file" });
+		res.set("Cache-Control", "no-store");
+		res.json({ ok: true, url: "/announcement-images/" + req.file.filename });
+	},
+);
+
+app.get("/admin/announcements", requireAdmin, (req, res) => {
+	const editing = req.query.edit ? getAnnouncement(req.query.edit) : null;
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		announcementsPage({
+			user: req.user,
+			announcements: listAnnouncements(),
+			editing,
+			notice: String(req.query.ok || ""),
+			error: String(req.query.error || ""),
+		}),
+	);
+});
+
+app.post("/api/admin/announcements", sameOrigin, requireAdmin, (req, res) => {
+	const action = String(req.body?.action || "");
+	const id = String(req.body?.id || "");
+	const title = String(req.body?.title || "");
+	const html = String(req.body?.html || "");
+	let result = { error: "action" };
+	if (action === "create") {
+		result = createAnnouncement({
+			title,
+			html,
+			active: req.body?.active === "1",
+			author: req.user.username,
+		});
+	} else if (action === "update") {
+		result = updateAnnouncement(id, {
+			title,
+			html,
+			active: req.body?.active === "1",
+			resetSeen: req.body?.resetSeen === "1",
+		});
+	} else if (action === "delete") {
+		result = deleteAnnouncement(id);
+	} else if (action === "toggle") {
+		result = toggleAnnouncement(id, req.body?.active === "1");
+	}
+	if (result.error) {
+		return res.redirect(303, `/admin/announcements?error=${encodeURIComponent(result.error)}`);
+	}
+	audit(req, `announcement.${action}`, result.announcement?.id || id, title.slice(0, 120));
+	if (action === "create" && result.announcement) {
+		return res.redirect(303, `/admin/announcements?ok=create&edit=${encodeURIComponent(result.announcement.id)}`);
+	}
+	if (action === "update" && id) {
+		return res.redirect(303, `/admin/announcements?ok=update&edit=${encodeURIComponent(id)}`);
+	}
+	return res.redirect(303, `/admin/announcements?ok=${encodeURIComponent(action)}`);
 });
 
 const PREVIEW_ERROR_CODES = [
@@ -5767,7 +6628,212 @@ async function workerStatus() {
 	}
 }
 
-app.get("/admin/system", requireAdmin, async (req, res) => {
+const SYSTEM_FILE_ROOTS = {
+	pi: {
+		label: "Pi · aplicación",
+		path: path.join(__dirname),
+		description: "Código, configuración y enlaces del proxy",
+	},
+	pc: {
+		label: "PC · datos",
+		path: "/srv/webproxy-data",
+		description: "Datos, copias y claves del proxy",
+	},
+};
+
+const SYSTEM_FILE_HIDDEN = new Set([".git", "node_modules"]);
+
+function resolveSystemPath(rootKey, relative) {
+	const root = SYSTEM_FILE_ROOTS[rootKey];
+	if (!root) return null;
+	const base = fs.realpathSync(root.path);
+	const clean = String(relative || "")
+		.replace(/\\/g, "/")
+		.replace(/^\/+/, "");
+	if (clean.includes("\0")) return null;
+	if (clean.split("/").some((part) => part === "..")) return null;
+	const target = path.resolve(base, clean);
+	let stat;
+	try {
+		stat = fs.lstatSync(target);
+	} catch {
+		return null;
+	}
+	if (stat.isSymbolicLink()) return null;
+	let real;
+	try {
+		real = fs.realpathSync(target);
+	} catch {
+		return null;
+	}
+	if (real !== base && !real.startsWith(`${base}${path.sep}`)) return null;
+	return {
+		base,
+		real,
+		relative: path.relative(base, real).split(path.sep).join("/"),
+	};
+}
+
+function listSystemDirectory(rootKey, relative) {
+	const resolved = resolveSystemPath(rootKey, relative);
+	if (!resolved) return null;
+	let stat;
+	try {
+		stat = fs.statSync(resolved.real);
+	} catch {
+		return null;
+	}
+	if (!stat.isDirectory()) return null;
+	let names = [];
+	try {
+		names = fs.readdirSync(resolved.real);
+	} catch {
+		return null;
+	}
+	const entries = [];
+	for (const name of names) {
+		if (SYSTEM_FILE_HIDDEN.has(name)) continue;
+		const full = path.join(resolved.real, name);
+		let info;
+		try {
+			info = fs.lstatSync(full);
+		} catch {
+			continue;
+		}
+		const type = info.isDirectory()
+			? "directory"
+			: info.isSymbolicLink()
+				? "link"
+				: info.isFile()
+					? "file"
+					: "other";
+		let link = "";
+		if (type === "link") {
+			try {
+				link = fs.readlinkSync(full);
+			} catch {}
+		}
+		entries.push({
+			name,
+			path: resolved.relative ? `${resolved.relative}/${name}` : name,
+			type,
+			size: type === "file" ? info.size : 0,
+			mtime: info.mtime.toISOString(),
+			link,
+		});
+	}
+	entries.sort(
+		(a, b) =>
+			(a.type === "directory" ? 0 : 1) - (b.type === "directory" ? 0 : 1) ||
+			a.name.localeCompare(b.name, "es"),
+	);
+	return {
+		entries: entries.slice(0, 500),
+		truncated: entries.length > 500,
+	};
+}
+
+function readSystemFile(rootKey, relative) {
+	const resolved = resolveSystemPath(rootKey, relative);
+	if (!resolved) return null;
+	let stat;
+	try {
+		stat = fs.statSync(resolved.real);
+	} catch {
+		return null;
+	}
+	if (!stat.isFile()) return null;
+	const max = 128 * 1024;
+	let buffer;
+	try {
+		const fd = fs.openSync(resolved.real, "r");
+		const length = Math.min(stat.size, max);
+		buffer = Buffer.alloc(length);
+		const read = fs.readSync(fd, buffer, 0, length, 0);
+		fs.closeSync(fd);
+		buffer = buffer.subarray(0, read);
+	} catch {
+		return null;
+	}
+	const binary = buffer.subarray(0, 4096).includes(0);
+	return {
+		name: path.basename(resolved.real),
+		path: resolved.relative,
+		size: stat.size,
+		mtime: stat.mtime.toISOString(),
+		binary,
+		truncated: stat.size > max,
+		text: binary ? "" : buffer.toString("utf8"),
+	};
+}
+
+app.get("/admin/system/files", requireCreator, (req, res) => {
+	const rootKey = req.query.root === "pc" ? "pc" : "pi";
+	const requested = String(req.query.path || "");
+	const roots = Object.entries(SYSTEM_FILE_ROOTS).map(([key, item]) => ({
+		key,
+		label: item.label,
+		description: item.description,
+	}));
+	const resolved = resolveSystemPath(rootKey, requested);
+	if (!resolved) {
+		return sendHttpError(
+			req,
+			res,
+			403,
+			"Ruta no permitida",
+			"Solo se pueden ver carpetas dentro del contexto del proxy.",
+		);
+	}
+	let stat;
+	try {
+		stat = fs.statSync(resolved.real);
+	} catch {
+		return sendHttpError(req, res, 404, "No encontrado", "Esa carpeta o archivo no existe.");
+	}
+	if (stat.isFile() && req.query.download === "1") {
+		audit(req, "system.download", `${rootKey}:${resolved.relative}`, `${stat.size} bytes`);
+		res.set("Cache-Control", "no-store");
+		return res.download(resolved.real, path.basename(resolved.real));
+	}
+	audit(req, "system.files", `${rootKey}:${resolved.relative || "/"}`, stat.isDirectory() ? "directorio" : "archivo");
+	if (stat.isDirectory()) {
+		const listing = listSystemDirectory(rootKey, resolved.relative);
+		if (!listing) {
+			return sendHttpError(req, res, 403, "No permitido", "No se puede leer esa carpeta.");
+		}
+		res.set("Cache-Control", "no-store");
+		return res.type("html").send(
+			systemFilesPage({
+				user: req.user,
+				roots,
+				root: rootKey,
+				currentPath: resolved.relative,
+				entries: listing.entries,
+				truncated: listing.truncated,
+			}),
+		);
+	}
+	if (stat.isFile()) {
+		const file = readSystemFile(rootKey, resolved.relative);
+		if (!file) {
+			return sendHttpError(req, res, 403, "No permitido", "No se puede leer ese archivo.");
+		}
+		res.set("Cache-Control", "no-store");
+		return res.type("html").send(
+			systemFilesPage({
+				user: req.user,
+				roots,
+				root: rootKey,
+				currentPath: resolved.relative,
+				file,
+			}),
+		);
+	}
+	return sendHttpError(req, res, 403, "No permitido", "Ese tipo de archivo no se puede abrir.");
+});
+
+app.get("/admin/system", requireCreator, async (req, res) => {
 	const disk = diskStats("/");
 	const dataPath = (() => {
 		try {
@@ -6531,6 +7597,20 @@ setInterval(() => {
 		}
 		if (close) closeSessionConnections(id);
 	}
+	for (const [id, set] of eaglerConnections) {
+		if (!active.has(id)) {
+			closeSessionConnections(id);
+			continue;
+		}
+		let close = false;
+		for (const entry of set) {
+			const user = getUser(entry.username);
+			if (user && !isAdminRole(user.role) && !isUserScheduleOpen(user, tz)) {
+				close = true;
+			}
+		}
+		if (close) closeSessionConnections(id);
+	}
 }, 60_000).unref();
 
 function shutdown() {
@@ -6546,14 +7626,141 @@ function shutdown() {
 	flushSecurity();
 	flushUsage();
 	flushAgenda();
+	flushAnnouncements();
 	flushPush();
 	process.exit(0);
 }
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
+const EAGLER_HOST = process.env.EAGLER_HOST || "127.0.0.1";
+const EAGLER_PORT = Number(process.env.EAGLER_PORT) || 25565;
+
+function eaglerRole(user) {
+	const roles = Array.isArray(user?.roles) && user.roles.length
+		? user.roles.map(String)
+		: [String(user?.role || "user")];
+	if (roles.includes("creator")) return "creator";
+	if (roles.includes("admin")) return "admin";
+	if (roles.includes("moderator")) return "mod";
+	return "user";
+}
+
+function rejectUpgrade(socket, status, message) {
+	try {
+		const body = message || "";
+		socket.write(
+			`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+		);
+	} catch {}
+	socket.destroy();
+}
+
+function handleEaglerUpgrade(req, socket, head) {
+	const origin = req.headers.origin;
+	if (!origin) {
+		rejectUpgrade(socket, "403 Forbidden", "Origen no permitido");
+		return;
+	}
+	try {
+		if (new URL(origin).host !== req.headers.host) {
+			rejectUpgrade(socket, "403 Forbidden", "Origen no permitido");
+			return;
+		}
+	} catch {
+		rejectUpgrade(socket, "403 Forbidden", "Origen no valido");
+		return;
+	}
+
+	const session = getSession(req);
+	const settings = getSettings();
+	const currentUser = session ? getUser(session.username) : null;
+	if (
+		!session ||
+		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||
+		(settings.quarantineMode && !isAdminRole(session.role)) ||
+		(settings.maintenanceMode && !isAdminRole(session.role)) ||
+		session.mustChangePassword ||
+		(!isAdminRole(session.role) &&
+			!isUserScheduleOpen(currentUser, settings.timezone))
+	) {
+		if (settings.quarantineMode) {
+			if (session) {
+				recordQuarantineAttempt(
+					req,
+					session,
+					"eagler",
+					"Conexion WebSocket Eaglercraft rechazada",
+				);
+			} else {
+				metric("quarantine_rejected_total");
+			}
+		}
+		rejectUpgrade(
+			socket,
+			session ? "403 Forbidden" : "401 Unauthorized",
+			session ? "Acceso no permitido" : "Inicia sesion para jugar",
+		);
+		return;
+	}
+
+	const upstream = net.connect(EAGLER_PORT, EAGLER_HOST, () => {
+		const headers = [];
+		for (let i = 0; i < req.rawHeaders.length; i += 2) {
+			const name = String(req.rawHeaders[i] || "");
+			const value = String(req.rawHeaders[i + 1] || "");
+			const lower = name.toLowerCase();
+			if (
+				lower === "host" ||
+				lower === "x-real-ip" ||
+				lower === "x-forwarded-for" ||
+				lower === "cookie" ||
+				lower === "authorization" ||
+				lower === "proxy-connection" ||
+				lower === "x-proxy-user" ||
+				lower === "x-proxy-role"
+			) {
+				continue;
+			}
+			headers.push(`${name}: ${value}`);
+		}
+		headers.push(`Host: ${EAGLER_HOST}:${EAGLER_PORT}`);
+		headers.push(`X-Real-IP: ${req.ip || ""}`);
+		const proxyUser = String(session.username || "")
+			.replace(/[^\x20-\x7e]/g, "")
+			.slice(0, 64);
+		headers.push(`X-Proxy-User: ${proxyUser}`);
+		headers.push(`X-Proxy-Role: ${eaglerRole(currentUser)}`);
+		upstream.write(`GET / HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`);
+		if (head && head.length) upstream.write(head);
+		upstream.pipe(socket);
+		socket.pipe(upstream);
+	});
+
+	trackEagler(session.id, session.username, socket);
+	upstream.on("error", () => {
+		try {
+			socket.destroy();
+		} catch {}
+	});
+	socket.on("error", () => {
+		try {
+			upstream.destroy();
+		} catch {}
+	});
+	socket.on("close", () => {
+		try {
+			upstream.destroy();
+		} catch {}
+	});
+}
+
 server.on("upgrade", (req, socket, head) => {
 	req.ip = clientIp(req);
+	if (req.url && req.url.startsWith("/eagler/")) {
+		handleEaglerUpgrade(req, socket, head);
+		return;
+	}
 	if (!req.url || !req.url.startsWith("/wisp/")) {
 		socket.destroy();
 		return;

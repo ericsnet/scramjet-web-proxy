@@ -389,15 +389,25 @@
 		if (attachment) return "Archivo";
 		return "Adjunto";
 	}
+	function markChatFile(link, attachment) {
+		link.href = `/api/chat/files/${encodeURIComponent(attachment.id)}`;
+		link.dataset.chatFile = "";
+		link.dataset.fileId = attachment.id;
+		link.dataset.fileName = attachment.name || "archivo";
+		link.dataset.fileType = attachment.type || "";
+		link.dataset.fileSize = String(attachment.size || 0);
+		link.title = "Abrir en el chat";
+		link.removeAttribute("target");
+		link.removeAttribute("rel");
+	}
+
 	function makeAttachment(attachment) {
 		if (!attachment) return null;
 		const url = `/api/chat/files/${encodeURIComponent(attachment.id)}`;
 		if (String(attachment.type || "").startsWith("image/")) {
 			const link = document.createElement("a");
 			link.className = "chat-attachment";
-			link.href = url;
-			link.target = "_blank";
-			link.rel = "noopener";
+			markChatFile(link, attachment);
 			const image = document.createElement("img");
 			image.src = url;
 			image.alt = attachment.name || "imagen";
@@ -410,12 +420,184 @@
 		}
 		const link = document.createElement("a");
 		link.className = "chat-attachment file";
-		link.href = url;
-		link.target = "_blank";
-		link.rel = "noopener";
+		markChatFile(link, attachment);
 		link.textContent = `${attachment.name || "archivo"} · ${Math.ceil((attachment.size || 0) / 1024)} KB`;
 		return link;
 	}
+
+	let fileViewer = null;
+	let fileViewerBlob = "";
+	let fileViewerReturn = null;
+	let fileViewerToken = 0;
+
+	function fileSizeLabel(bytes) {
+		const size = Math.max(0, Number(bytes) || 0);
+		if (size < 1024) return `${size} B`;
+		if (size < 1024 * 1024) return `${Math.ceil(size / 1024)} KB`;
+		return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+	}
+
+	function ensureFileViewer() {
+		if (fileViewer) return fileViewer;
+		const viewer = document.createElement("div");
+		viewer.className = "chat-file-viewer";
+		viewer.hidden = true;
+		viewer.innerHTML = `
+      <div class="chat-file-viewer-backdrop" data-file-close></div>
+      <section class="chat-file-viewer-panel" role="dialog" aria-modal="true" aria-labelledby="chat-file-title">
+        <header class="chat-file-viewer-head">
+          <div class="chat-file-viewer-title">
+            <strong id="chat-file-title"></strong>
+            <span data-file-meta></span>
+          </div>
+          <button type="button" class="chat-file-viewer-close" data-file-close aria-label="Cerrar">×</button>
+        </header>
+        <div class="chat-file-viewer-body" data-file-body></div>
+        <footer class="chat-file-viewer-foot">
+          <a class="small" data-file-download href="#" download>Descargar</a>
+        </footer>
+      </section>`;
+		viewer.addEventListener("click", (event) => {
+			if (event.target.closest("[data-file-close]")) closeFileViewer();
+		});
+		document.body.appendChild(viewer);
+		fileViewer = viewer;
+		return viewer;
+	}
+
+	function closeFileViewer() {
+		if (!fileViewer || fileViewer.hidden) return;
+		fileViewerToken += 1;
+		fileViewer.hidden = true;
+		document.body.classList.remove("chat-file-viewer-open");
+		fileViewer.querySelector("[data-file-body]")?.replaceChildren();
+		if (fileViewerBlob) {
+			URL.revokeObjectURL(fileViewerBlob);
+			fileViewerBlob = "";
+		}
+		const back = fileViewerReturn;
+		fileViewerReturn = null;
+		if (back?.focus) back.focus();
+	}
+
+	function showFileFallback(body, name) {
+		const wrap = document.createElement("div");
+		wrap.className = "chat-file-fallback";
+		const icon = document.createElement("span");
+		icon.className = "chat-file-fallback-icon";
+		icon.textContent = /\.([a-z0-9]{1,5})$/i.exec(name)?.[1]?.toUpperCase() || "FILE";
+		const text = document.createElement("p");
+		text.textContent = "No se puede previsualizar este archivo. Puedes descargarlo.";
+		wrap.append(icon, text);
+		body.replaceChildren(wrap);
+	}
+
+	async function openFileViewer(trigger) {
+		const data = trigger.dataset || {};
+		const id = String(data.fileId || "");
+		if (!id) return;
+		const url = `/api/chat/files/${encodeURIComponent(id)}`;
+		const name = String(data.fileName || "archivo");
+		const type = String(data.fileType || "");
+		const size = Number(data.fileSize) || 0;
+		const viewer = ensureFileViewer();
+		const token = (fileViewerToken += 1);
+		fileViewerReturn = trigger;
+		if (fileViewerBlob) {
+			URL.revokeObjectURL(fileViewerBlob);
+			fileViewerBlob = "";
+		}
+		viewer.querySelector("#chat-file-title").textContent = name;
+		viewer.querySelector("[data-file-meta]").textContent = [type || "Archivo", fileSizeLabel(size)]
+			.filter(Boolean)
+			.join(" · ");
+		const download = viewer.querySelector("[data-file-download]");
+		download.href = url;
+		download.setAttribute("download", name);
+		const body = viewer.querySelector("[data-file-body]");
+		body.replaceChildren();
+		viewer.hidden = false;
+		document.body.classList.add("chat-file-viewer-open");
+		viewer.querySelector(".chat-file-viewer-close")?.focus();
+
+		if (type.startsWith("image/")) {
+			const image = document.createElement("img");
+			image.className = "chat-file-image";
+			image.src = url;
+			image.alt = name;
+			body.appendChild(image);
+			return;
+		}
+		if (type.startsWith("video/")) {
+			const video = document.createElement("video");
+			video.className = "chat-file-video";
+			video.controls = true;
+			video.playsInline = true;
+			video.src = url;
+			body.appendChild(video);
+			return;
+		}
+		if (type.startsWith("audio/")) {
+			const audio = document.createElement("audio");
+			audio.className = "chat-file-audio";
+			audio.controls = true;
+			audio.src = url;
+			body.appendChild(audio);
+			return;
+		}
+		if (type === "application/pdf") {
+			const frame = document.createElement("iframe");
+			frame.className = "chat-file-pdf";
+			frame.title = name;
+			body.appendChild(frame);
+			try {
+				const response = await fetch(url, { cache: "no-store" });
+				if (!response.ok) throw new Error("pdf");
+				const blob = await response.blob();
+				if (viewer.hidden || token !== fileViewerToken) return;
+				fileViewerBlob = URL.createObjectURL(blob);
+				frame.src = fileViewerBlob;
+			} catch {
+				if (!viewer.hidden && token === fileViewerToken) showFileFallback(body, name);
+			}
+			return;
+		}
+		if (
+			type.startsWith("text/") ||
+			type === "application/json" ||
+			type === "application/xml"
+		) {
+			const pre = document.createElement("pre");
+			pre.className = "chat-file-text";
+			pre.textContent = "Cargando…";
+			body.appendChild(pre);
+			try {
+				const response = await fetch(url, { cache: "no-store" });
+				if (!response.ok) throw new Error("text");
+				let text = await response.text();
+				if (text.length > 500000) text = `${text.slice(0, 500000)}\n…`;
+				if (!viewer.hidden && token === fileViewerToken) pre.textContent = text;
+			} catch {
+				if (!viewer.hidden && token === fileViewerToken) showFileFallback(body, name);
+			}
+			return;
+		}
+		showFileFallback(body, name);
+	}
+
+	document.addEventListener("click", (event) => {
+		const trigger = event.target.closest?.("[data-chat-file]");
+		if (!trigger) return;
+		event.preventDefault();
+		openFileViewer(trigger).catch(() => {});
+	});
+	document.addEventListener("keydown", (event) => {
+		if (event.key === "Escape" && fileViewer && !fileViewer.hidden) {
+			event.preventDefault();
+			event.stopPropagation();
+			closeFileViewer();
+		}
+	});
 	function parsePeaks(value) {
 		return String(value || "")
 			.split(",")
@@ -2336,6 +2518,21 @@
 		}
 	}
 
+	let realtimeRefreshTimer = 0;
+	let realtimeChannelsTimer = 0;
+	window.addEventListener("inici:chat-update", (event) => {
+		const detail = event.detail || {};
+		if (!detail.channelId || detail.channelId === channelId) {
+			clearTimeout(realtimeRefreshTimer);
+			realtimeRefreshTimer = setTimeout(() => {
+				refresh();
+			}, 80);
+		}
+		clearTimeout(realtimeChannelsTimer);
+		realtimeChannelsTimer = setTimeout(() => {
+			refreshChannels();
+		}, 160);
+	});
 	markChatPresence(true);
 	setInterval(refresh, 5000);
 	setInterval(refreshChannels, 15000);

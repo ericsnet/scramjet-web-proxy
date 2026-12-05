@@ -2269,3 +2269,530 @@ html.admin-motion-ready .app-content .wrap > * {
 	overflow-wrap: anywhere;
 	color: var(--text-soft);
 }
+
+.shortcut-options {
+	display: grid;
+	gap: 6px;
+	margin: 12px 0 16px;
+}
+
+.shortcut-option {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 9px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg-2);
+}
+
+.shortcut-option input {
+	margin: 0;
+}
+
+.shortcut-option .muted {
+	margin-left: auto;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+}
+
+.file-path {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0 0 10px;
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	word-break: break-word;
+}
+
+pre.panel.file-preview {
+	width: 100%;
+	max-height: min(78vh, 1000px);
+	overflow: auto;
+	padding: 16px;
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: 13px;
+	line-height: 1.65;
+}
+
+/* Calendario de la agenda */
+
+.cal-card {
+	overflow: hidden;
+	padding: 0;
+}
+
+.cal-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	padding: 16px 18px;
+	border-bottom: 1px solid var(--border);
+}
+
+.cal-title {
+	margin: 0;
+	font-size: 18px;
+}
+
+.cal-title::first-letter {
+	text-transform: uppercase;
+}
+
+.cal-sub {
+	margin: 2px 0 0;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.cal-nav {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cal-nav a {
+	min-width: 36px;
+	justify-content: center;
+	text-align: center;
+	text-decoration: none;
+}
+
+.cal-table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+
+.cal-table th {
+	padding: 8px 4px;
+	border-bottom: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.cal-table td {
+	height: 100px;
+	padding: 6px;
+	border-right: 1px solid var(--border);
+	border-bottom: 1px solid var(--border);
+	vertical-align: top;
+}
+
+.cal-table td:last-child {
+	border-right: 0;
+}
+
+.cal-table tbody tr:last-child td {
+	border-bottom: 0;
+}
+
+.cal-cell.is-outside {
+	background: color-mix(in srgb, var(--bg-2) 55%, transparent);
+}
+
+.cal-cell.is-outside .cal-day {
+	color: var(--dim);
+}
+
+.cal-cell.is-selected {
+	background: var(--accent-soft);
+	box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.cal-day {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 26px;
+	height: 26px;
+	padding: 0 4px;
+	border-radius: 999px;
+	color: var(--text-soft);
+	font-size: 12.5px;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.cal-day:hover {
+	background: var(--surface-2);
+	color: var(--text);
+}
+
+.cal-cell.is-today .cal-day {
+	background: var(--accent);
+	color: var(--bg);
+}
+
+.cal-chips {
+	display: grid;
+	gap: 3px;
+	margin-top: 4px;
+}
+
+.cal-chip {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	overflow: hidden;
+	padding: 2px 5px;
+	border-radius: 5px;
+	font-size: 11px;
+	line-height: 1.35;
+	text-decoration: none;
+}
+
+.cal-chip-time {
+	flex: none;
+	font-family: var(--font-mono);
+	font-size: 10px;
+	opacity: 0.85;
+}
+
+.cal-chip-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cal-chip.type-tarea {
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+
+.cal-chip.type-examen {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.cal-chip.type-trabajo {
+	background: var(--warning-soft);
+	color: var(--warning);
+}
+
+.cal-chip.type-aviso {
+	background: var(--success-soft);
+	color: var(--success);
+}
+
+.cal-more {
+	padding: 0 5px;
+	color: var(--muted);
+	font-size: 10px;
+}
+
+.cal-dots {
+	display: none;
+}
+
+.cal-legend,
+.cal-legend li {
+	display: flex;
+	align-items: center;
+}
+
+.cal-legend {
+	flex-wrap: wrap;
+	gap: 14px;
+	margin: 0;
+	padding: 10px 18px;
+	border-top: 1px solid var(--border);
+	color: var(--muted);
+	font-size: 11.5px;
+	list-style: none;
+}
+
+.cal-legend li {
+	gap: 6px;
+}
+
+.cal-legend i {
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+}
+
+.cal-legend .type-tarea {
+	background: var(--accent);
+}
+
+.cal-legend .type-examen {
+	background: var(--danger);
+}
+
+.cal-legend .type-trabajo {
+	background: var(--warning);
+}
+
+.cal-legend .type-aviso {
+	background: var(--success);
+}
+
+.cal-day-panel {
+	margin-top: 16px;
+}
+
+.cal-day-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 14px;
+}
+
+.cal-day-head h2 {
+	margin: 0;
+	font-size: 16px;
+}
+
+.cal-day-head h2::first-letter {
+	text-transform: uppercase;
+}
+
+.cal-day-head p {
+	margin: 3px 0 0;
+}
+
+@media (max-width: 760px) {
+	.cal-head {
+		padding: 13px 14px;
+	}
+
+	.cal-title {
+		font-size: 16px;
+	}
+
+	.cal-table th {
+		padding: 6px 2px;
+		font-size: 10px;
+	}
+
+	.cal-table td {
+		height: 64px;
+		padding: 3px 2px;
+	}
+
+	.cal-day {
+		min-width: 22px;
+		height: 22px;
+		font-size: 11px;
+	}
+
+	.cal-chips {
+		display: none;
+	}
+
+	.cal-dots {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 3px;
+		margin-top: 5px;
+		padding-left: 5px;
+	}
+
+	.cal-dots i {
+		width: 5px;
+		height: 5px;
+		border-radius: 999px;
+	}
+
+	.cal-dots .type-tarea {
+		background: var(--accent);
+	}
+
+	.cal-dots .type-examen {
+		background: var(--danger);
+	}
+
+	.cal-dots .type-trabajo {
+		background: var(--warning);
+	}
+
+	.cal-dots .type-aviso {
+		background: var(--success);
+	}
+
+	.cal-legend {
+		gap: 10px;
+		padding: 9px 14px;
+	}
+
+	.cal-day-head {
+		flex-direction: column;
+	}
+}
+
+/* Agenda personal */
+
+.cal-chip.type-cita {
+	background: var(--accent-soft);
+	color: var(--accent-strong);
+}
+
+.cal-chip.type-recado {
+	background: var(--success-soft);
+	color: var(--success);
+}
+
+.cal-chip.type-compra {
+	background: var(--warning-soft);
+	color: var(--warning);
+}
+
+.cal-chip.type-recordatorio {
+	background: var(--danger-soft);
+	color: var(--danger);
+}
+
+.cal-legend .type-cita,
+.cal-dots .type-cita {
+	background: var(--accent);
+}
+
+.cal-legend .type-recado,
+.cal-dots .type-recado {
+	background: var(--success);
+}
+
+.cal-legend .type-compra,
+.cal-dots .type-compra {
+	background: var(--warning);
+}
+
+.cal-legend .type-recordatorio,
+.cal-dots .type-recordatorio {
+	background: var(--danger);
+}
+
+.agenda-status.status-personal {
+	border-style: dashed;
+	border-color: color-mix(in srgb, var(--text-soft) 45%, transparent);
+	background: transparent;
+	color: var(--text-soft);
+}
+
+.cal-chip.is-personal {
+	outline: 1px dashed color-mix(in srgb, currentColor 55%, transparent);
+	outline-offset: -1px;
+}
+
+.agenda-item.is-personal .agenda-date {
+	border-style: dashed;
+}
+
+
+
+.system-files-table td.actions,
+.system-files-table th:last-child {
+	white-space: nowrap;
+	text-align: right;
+}
+
+/* Agenda en móviles pequeños */
+@media (max-width: 520px) {
+	.cal-head {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		padding: 11px 12px;
+	}
+
+	.cal-title {
+		font-size: 15px;
+	}
+
+	.cal-sub {
+		font-size: 11px;
+	}
+
+	.cal-nav {
+		justify-content: flex-end;
+	}
+
+	.cal-nav a {
+		min-width: 32px;
+		padding: 5px 8px;
+	}
+
+	.cal-table th {
+		padding: 5px 1px;
+		font-size: 9px;
+		letter-spacing: 0;
+	}
+
+	.cal-table td {
+		height: 56px;
+		padding: 2px 1px;
+	}
+
+	.cal-day {
+		min-width: 20px;
+		height: 20px;
+		font-size: 10.5px;
+	}
+
+	.cal-dots {
+		gap: 2px;
+		margin-top: 4px;
+		padding-left: 3px;
+	}
+
+	.cal-dots i {
+		width: 4px;
+		height: 4px;
+	}
+
+	.cal-legend {
+		gap: 8px;
+		padding: 8px 10px;
+		font-size: 10.5px;
+	}
+
+	.cal-day-head {
+		gap: 8px;
+	}
+
+	.cal-day-head h2 {
+		font-size: 15px;
+	}
+
+	.cal-day-panel .agenda-item {
+		padding: 12px;
+	}
+
+	.cal-day-panel .agenda-date {
+		flex-basis: 38px;
+		width: 38px;
+	}
+
+	.cal-day-panel .agenda-actions {
+		gap: 6px;
+	}
+}
+
+@media (max-width: 360px) {
+	.cal-table td {
+		height: 52px;
+	}
+
+	.cal-table th {
+		font-size: 8px;
+	}
+
+	.cal-day {
+		min-width: 18px;
+		height: 18px;
+		font-size: 10px;
+	}
+
+	.cal-legend {
+		font-size: 10px;
+	}
+}

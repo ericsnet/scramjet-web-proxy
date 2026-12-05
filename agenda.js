@@ -22,6 +22,18 @@ export const AGENDA_TYPES = Object.freeze({
 	aviso: "Aviso",
 });
 
+export const PERSONAL_AGENDA_TYPES = Object.freeze({
+	tarea: "Tarea",
+	cita: "Cita",
+	recado: "Recado",
+	compra: "Compra",
+	recordatorio: "Recordatorio",
+});
+
+export function agendaTypeLabel(type) {
+	return AGENDA_TYPES[type] || PERSONAL_AGENDA_TYPES[type] || "Tarea";
+}
+
 const DONEABLE_TYPES = new Set(["tarea", "trabajo"]);
 
 export function isDoneableType(type) {
@@ -83,6 +95,31 @@ export function addDays(dateKey, amount) {
 	const date = new Date(`${dateKey}T12:00:00Z`);
 	date.setUTCDate(date.getUTCDate() + Number(amount || 0));
 	return date.toISOString().slice(0, 10);
+}
+
+const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export function agendaMonthBounds(month, today = todayKey()) {
+	const key = MONTH_KEY.test(String(month || "")) ? String(month) : today.slice(0, 7);
+	const [year, monthNumber] = key.split("-").map(Number);
+	const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+	const offset = (new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay() + 6) % 7;
+	const weeks = Math.ceil((offset + days) / 7);
+	const first = `${key}-01`;
+	const gridStart = addDays(first, -offset);
+	const gridEnd = addDays(gridStart, weeks * 7 - 1);
+	return {
+		month: key,
+		year,
+		monthNumber,
+		days,
+		offset,
+		weeks,
+		first,
+		last: `${key}-${String(days).padStart(2, "0")}`,
+		gridStart,
+		gridEnd,
+	};
 }
 
 export function agendaStatusForRole(role) {
@@ -147,8 +184,8 @@ function cleanLink(value) {
 
 function normalizeType(value) {
 	const text = String(value || "").trim().toLowerCase();
-	if (AGENDA_TYPES[text]) return text;
-	for (const [key, label] of Object.entries(AGENDA_TYPES)) {
+	if (AGENDA_TYPES[text] || PERSONAL_AGENDA_TYPES[text]) return text;
+	for (const [key, label] of Object.entries({ ...AGENDA_TYPES, ...PERSONAL_AGENDA_TYPES })) {
 		if (label.toLowerCase() === text) return key;
 	}
 	return "tarea";
@@ -188,6 +225,7 @@ function findEntry(id) {
 }
 
 function canEdit(entry, viewer, role, viewerGroup = "") {
+	if (entry.scope === "personal") return sameUser(entry.createdBy, viewer);
 	if (canChooseGroup(role)) return true;
 	if (role === "moderator") {
 		return Boolean(viewerGroup) && entry.groupId === viewerGroup && entry.status !== "oficial";
@@ -197,19 +235,24 @@ function canEdit(entry, viewer, role, viewerGroup = "") {
 
 function decorate(entry, viewer, role, viewerGroup = "") {
 	const staff = isStaff(role);
-	const showAuthor = canChooseGroup(role);
+	const personal = entry.scope === "personal";
+	const showAuthor = canChooseGroup(role) && !personal;
 	const verifyScope =
-		canChooseGroup(role) ||
-		(role === "moderator" && Boolean(viewerGroup) && entry.groupId === viewerGroup);
+		!personal &&
+		(canChooseGroup(role) ||
+			(role === "moderator" && Boolean(viewerGroup) && entry.groupId === viewerGroup));
 	return {
 		id: entry.id,
 		groupId: entry.groupId,
+		scope: entry.scope || "group",
 		slug: entry.slug || "",
+		createdBy: entry.createdBy,
+		personal,
 		subject: entry.subject,
 		title: entry.title,
 		notes: entry.notes,
 		type: entry.type,
-		doneable: isDoneableType(entry.type),
+		doneable: personal || isDoneableType(entry.type),
 		dueDate: entry.dueDate,
 		dueTime: entry.dueTime,
 		link: entry.link,
@@ -220,9 +263,9 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 		authorRole: showAuthor ? entry.createdByRole : "",
 		done: Object.keys(entry.doneBy || {}).length,
 		mine: Boolean(viewer && entry.doneBy && entry.doneBy[viewer]),
-		reports: staff ? (entry.reports || []).length : 0,
-		canSeeReports: staff,
-		reportList: staff
+		reports: staff && !personal ? (entry.reports || []).length : 0,
+		canSeeReports: staff && !personal,
+		reportList: staff && !personal
 			? (entry.reports || []).map((report) => ({
 					username: showAuthor ? report.username : "",
 					reason: report.reason,
@@ -237,17 +280,34 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 	};
 }
 
-function duplicateOf({ groupId, subject, title, dueDate }, ignoreId = "") {
+function duplicateOf(
+	{ groupId, scope = "group", owner = "", subject, title, dueDate },
+	ignoreId = "",
+) {
 	const key = `${subject}::${title}`.toLowerCase();
 	return (
-		db.entries.find(
-			(entry) =>
-				entry.id !== ignoreId &&
-				entry.groupId === groupId &&
+		db.entries.find((entry) => {
+			if (entry.id === ignoreId) return false;
+			if ((entry.scope || "group") !== scope) return false;
+			if (scope === "personal") {
+				if (!sameUser(entry.createdBy, owner)) return false;
+			} else if (entry.groupId !== groupId) {
+				return false;
+			}
+			return (
 				entry.dueDate === dueDate &&
-				`${entry.subject}::${entry.title}`.toLowerCase() === key,
-		) || null
+				`${entry.subject}::${entry.title}`.toLowerCase() === key
+			);
+		}) || null
 	);
+}
+
+function personalSlug() {
+	let candidate = "";
+	do {
+		candidate = `personal-${crypto.randomBytes(5).toString("hex")}`;
+	} while (db.entries.some((entry) => entry.slug === candidate));
+	return candidate;
 }
 
 function createdToday(username) {
@@ -259,8 +319,8 @@ function createdToday(username) {
 	).length;
 }
 
-function validate(data, { unlimited = false } = {}) {
-	const subject = cleanText(data.subject, 40);
+function validate(data, { unlimited = false, personal = false } = {}) {
+	const subject = cleanText(data.subject, 40) || (personal ? "Personal" : "");
 	const title = cleanText(data.title, 120);
 	const notes = cleanLongText(data.notes, 1000);
 	const type = normalizeType(data.type);
@@ -286,15 +346,28 @@ export function listAgenda({
 	subject = "",
 	type = "",
 	pastDays = PAST_DAYS,
+	rangeStart = "",
+	rangeEnd = "",
+	includePersonal = false,
 } = {}) {
-	if (!groupId) return [];
+	if (!groupId && !includePersonal) return [];
 	const today = todayKey();
 	const from = addDays(today, -Math.max(1, pastDays));
 	const wantedSubject = String(subject || "").toLowerCase();
 	const wantedType = String(type || "");
 	return db.entries
-		.filter((entry) => entry.groupId === groupId)
 		.filter((entry) => {
+			if (entry.scope === "personal") {
+				return includePersonal && sameUser(entry.createdBy, viewer);
+			}
+			return entry.groupId === groupId;
+		})
+		.filter((entry) => {
+			if (rangeStart || rangeEnd) {
+				if (rangeStart && entry.dueDate < rangeStart) return false;
+				if (rangeEnd && entry.dueDate > rangeEnd) return false;
+				return true;
+			}
 			if (show === "upcoming") return entry.dueDate >= today;
 			if (show === "past") return entry.dueDate < today && entry.dueDate >= from;
 			return entry.dueDate >= from;
@@ -305,24 +378,38 @@ export function listAgenda({
 		.map((entry) => decorate(entry, viewer, role, viewerGroup));
 }
 
-export function agendaSubjects(groupId) {
+export function agendaTypes(groupId, viewer = "") {
+	const types = new Set();
+	for (const entry of db.entries) {
+		const personal = entry.scope === "personal";
+		if (personal ? sameUser(entry.createdBy, viewer) : entry.groupId === groupId) {
+			if (entry.type) types.add(entry.type);
+		}
+	}
+	return [...types];
+}
+
+export function agendaSubjects(groupId, viewer = "") {
 	const subjects = new Set();
 	for (const entry of db.entries) {
-		if (entry.groupId === groupId && entry.subject) subjects.add(entry.subject);
+		const personal = entry.scope === "personal";
+		if (personal ? sameUser(entry.createdBy, viewer) : entry.groupId === groupId) {
+			if (entry.subject) subjects.add(entry.subject);
+		}
 	}
 	return [...subjects].sort((a, b) => a.localeCompare(b, "es"));
 }
 
-export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14) {
+export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14, viewer = "") {
 	const today = todayKey(now);
 	const until = addDays(today, Math.max(1, Number(days) || 14));
 	return db.entries
-		.filter(
-			(entry) =>
-				entry.groupId === groupId &&
-				entry.dueDate >= today &&
-				entry.dueDate <= until,
-		)
+		.filter((entry) => {
+			const personal = entry.scope === "personal";
+			if (personal) return Boolean(viewer) && sameUser(entry.createdBy, viewer);
+			return entry.groupId === groupId;
+		})
+		.filter((entry) => entry.dueDate >= today && entry.dueDate <= until)
 		.sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
 		.slice(0, Math.max(1, Math.min(5, Number(limit) || 5)))
 		.map((entry) => ({
@@ -334,6 +421,7 @@ export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14) 
 			dueDate: entry.dueDate,
 			dueTime: entry.dueTime,
 			status: entry.status,
+			personal: entry.scope === "personal",
 		}));
 }
 
@@ -342,6 +430,7 @@ export function createAgendaEntry({
 	role = "user",
 	viewerGroup = "",
 	groupId,
+	scope = "group",
 	subject,
 	title,
 	notes,
@@ -352,10 +441,13 @@ export function createAgendaEntry({
 	requestedSlug = "",
 	bulk = false,
 }) {
-	const cleanGroupId = String(groupId || "");
-	if (!getGroup(cleanGroupId)) return { error: "group" };
-	if (!canChooseGroup(role) && cleanGroupId !== String(viewerGroup || "")) {
-		return { error: "group" };
+	const personal = scope === "personal";
+	const cleanGroupId = personal ? "" : String(groupId || "");
+	if (!personal) {
+		if (!getGroup(cleanGroupId)) return { error: "group" };
+		if (!canChooseGroup(role) && cleanGroupId !== String(viewerGroup || "")) {
+			return { error: "group" };
+		}
 	}
 	const unlimited = canChooseGroup(role);
 	if (!unlimited && db.entries.length >= MAX_ENTRIES) return { error: "limit" };
@@ -364,11 +456,13 @@ export function createAgendaEntry({
 	}
 	const data = validate(
 		{ subject, title, notes, type, dueDate, dueTime, link },
-		{ unlimited },
+		{ unlimited, personal },
 	);
 	if (data.error) return { error: data.error };
 	let slug = "";
-	if (String(requestedSlug || "").trim()) {
+	if (personal) {
+		slug = personalSlug();
+	} else if (String(requestedSlug || "").trim()) {
 		slug = slugify(requestedSlug);
 		if (!slug) return { error: "slug" };
 		if (db.entries.some((entry) => entry.slug === slug)) return { error: "slug-taken" };
@@ -377,6 +471,8 @@ export function createAgendaEntry({
 	}
 	const duplicate = duplicateOf({
 		groupId: cleanGroupId,
+		scope: personal ? "personal" : "group",
+		owner: viewer,
 		subject: data.subject,
 		title: data.title,
 		dueDate: data.dueDate,
@@ -386,6 +482,7 @@ export function createAgendaEntry({
 	const entry = {
 		id: crypto.randomBytes(8).toString("hex"),
 		groupId: cleanGroupId,
+		scope: personal ? "personal" : "group",
 		slug,
 		subject: data.subject,
 		title: data.title,
@@ -398,7 +495,7 @@ export function createAgendaEntry({
 		createdByRole: role,
 		createdAt: now,
 		updatedAt: now,
-		status: agendaStatusForRole(role),
+		status: personal ? "personal" : agendaStatusForRole(role),
 		doneBy: {},
 		reports: [],
 	};
@@ -411,8 +508,12 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
 	if (!canEdit(entry, viewer, role, viewerGroup)) return { error: "forbidden" };
-	let nextSlug = entry.slug || uniqueSlug(`${entry.subject}-${entry.title}`, entry.id);
-	if (data.slug !== undefined) {
+	let nextSlug =
+		entry.slug ||
+		(entry.scope === "personal"
+			? personalSlug()
+			: uniqueSlug(`${entry.subject}-${entry.title}`, entry.id));
+	if (entry.scope !== "personal" && data.slug !== undefined) {
 		const wanted = slugify(data.slug);
 		if (!wanted) return { error: "slug" };
 		if (db.entries.some((item) => item.id !== entry.id && item.slug === wanted)) {
@@ -429,11 +530,14 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 		dueTime: data.dueTime === undefined ? entry.dueTime : data.dueTime,
 		link: data.link === undefined ? entry.link : data.link,
 	};
-	const clean = validate(merged, { unlimited: canChooseGroup(role) });
+	const personal = entry.scope === "personal";
+	const clean = validate(merged, { unlimited: canChooseGroup(role), personal });
 	if (clean.error) return { error: clean.error };
 	const duplicate = duplicateOf(
 		{
 			groupId: entry.groupId,
+			scope: personal ? "personal" : "group",
+			owner: entry.createdBy,
 			subject: clean.subject,
 			title: clean.title,
 			dueDate: clean.dueDate,
@@ -446,13 +550,13 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 	entry.title = clean.title;
 	entry.notes = clean.notes;
 	entry.type = clean.type;
-	if (!isDoneableType(clean.type)) entry.doneBy = {};
+	if (!personal && !isDoneableType(clean.type)) entry.doneBy = {};
 	entry.dueDate = clean.dueDate;
 	entry.dueTime = clean.dueTime;
 	entry.link = clean.link;
 	entry.updatedAt = new Date().toISOString();
 	entry.updatedBy = viewer;
-	if (isStaff(role)) {
+	if (!personal && isStaff(role)) {
 		const nextStatus = agendaStatusForRole(role);
 		if ((STATUS_RANK[nextStatus] ?? 0) > (STATUS_RANK[entry.status] ?? 0)) {
 			entry.status = nextStatus;
@@ -475,6 +579,7 @@ export function verifyAgendaEntry({ id, role = "user", viewerGroup = "" }) {
 	if (!isStaff(role)) return { error: "forbidden" };
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
+	if (entry.scope === "personal") return { error: "forbidden" };
 	if (
 		!canChooseGroup(role) &&
 		!(role === "moderator" && Boolean(viewerGroup) && entry.groupId === viewerGroup)
@@ -509,6 +614,7 @@ export function setAgendaDone({ id, viewer, done = true }) {
 export function reportAgendaEntry({ id, viewer, reason = "" }) {
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
+	if (entry.scope === "personal") return { error: "forbidden" };
 	if (!viewer) return { error: "forbidden" };
 	const text = cleanLongText(reason, 200);
 	if (text.length < 4) return { error: "reason" };
@@ -528,6 +634,7 @@ export function listAgendaAdmin({
 } = {}) {
 	const wanted = String(query || "").trim().toLowerCase();
 	return db.entries
+		.filter((entry) => entry.scope !== "personal")
 		.filter((entry) => !groupId || entry.groupId === groupId)
 		.filter((entry) => !status || entry.status === status)
 		.filter(
@@ -552,6 +659,7 @@ export function getAgendaEntry(id) {
 	return {
 		id: entry.id,
 		groupId: entry.groupId,
+		scope: entry.scope || "group",
 		slug: entry.slug || "",
 		createdBy: entry.createdBy,
 		status: entry.status,
