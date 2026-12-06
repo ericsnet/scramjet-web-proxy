@@ -51,3 +51,39 @@ export function sharedDataReason() {
 	}
 	return "";
 }
+
+function isMountPoint(target) {
+	try {
+		const real = fs.realpathSync(target);
+		const info = fs.readFileSync("/proc/self/mountinfo", "utf8");
+		return info
+			.split("\n")
+			.some((line) => line.split(" ")[4] === real);
+	} catch {
+		return false;
+	}
+}
+
+let readOnlyCache = { at: 0, value: null };
+
+/**
+ * Modo solo lectura: los datos locales existen (copia de emergencia) pero el
+ * almacenamiento compartido no está montado. Se puede navegar y leer, pero
+ * cualquier acción que guarde cambios se rechaza.
+ */
+export function sharedDataReadOnly() {
+	if (process.env.WEBPROXY_READ_ONLY === "1") return true;
+	if (!sharedDataRequired() || localDataAllowed()) return false;
+	const now = Date.now();
+	if (readOnlyCache.value !== null && now - readOnlyCache.at < 2000) {
+		return readOnlyCache.value;
+	}
+	const mount = process.env.WEBPROXY_SHARED_MOUNT || "/srv/webproxy-data";
+	const value = sharedDataReady() && !isMountPoint(mount);
+	readOnlyCache = { at: now, value };
+	return value;
+}
+
+export function strictReadOnly() {
+	return process.env.WEBPROXY_READ_ONLY_STRICT === "1";
+}

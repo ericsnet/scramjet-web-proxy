@@ -17,6 +17,7 @@ import {
 	isStaffRole,
 } from "./roles.js";
 import { countPendingInviteRequests } from "./invites.js";
+import { sharedDataReadOnly } from "./data-guard.js";
 
 export function esc(value) {
 	return String(value ?? "")
@@ -180,6 +181,7 @@ function groupAvatar(name, className = "group-avatar") {
 function shell(title, body, { topbar = "", chatFab = true, wide = false, full = false, head = "", user = null } = {}) {
 	const bodyClass = `app-body${topbar ? "" : " auth-shell"}${full ? " layout-chat chat-body" : ""}`;
 	const usageOn = !!topbar && !!user && getSettings().usageAnalytics !== false && !user.usageOptOut;
+	const readOnly = sharedDataReadOnly();
 	return `<!doctype html>
 <html lang="es">
 <head>
@@ -220,6 +222,7 @@ ${usageOn ? `<script src="${asset("usage.js")}" defer></script>` : ""}
 ${topbar && !full ? '<script src="/vendor/gsap.min.js" defer></script><script src="/admin-motion.js" defer></script>' : ""}
 </head>
 <body class="${bodyClass}" data-usage-enabled="${usageOn ? "1" : "0"}">
+${readOnly ? '<div class="readonly-banner" role="status"><strong>Modo solo lectura</strong><span>El almacenamiento compartido no está disponible. Puedes consultar la web, pero no se guardarán mensajes, favoritos ni cambios.</span></div>' : ""}
 <div id="page-progress" class="page-progress" hidden><i></i></div>
 ${topbar}
 ${full

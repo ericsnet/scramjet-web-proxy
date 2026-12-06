@@ -202,6 +202,30 @@ El testigo de que el almacenamiento está listo es `data/.webproxy-data`. Si
 desaparece con la app ya en marcha, las peticiones también pasan a modo
 mantenimiento hasta que vuelva.
 
+### Modo solo lectura
+
+Si hay datos locales de emergencia pero `/srv/webproxy-data` **no está
+montado**, la app arranca en modo solo lectura en vez de mantenimiento:
+
+- se puede navegar, leer el chat, ver favoritos, etc.;
+- se muestra un aviso fijo en la parte superior;
+- `POST`, `PUT`, `PATCH` y `DELETE` se rechazan con un 403 y un mensaje claro
+  (escribir mensajes, guardar favoritos, editar ajustes, borrar historial...);
+- solo se permiten `GET`, `HEAD`, `OPTIONS`, el login y el logout, porque la
+  sesión necesita guardarse para poder entrar.
+
+Variables útiles:
+
+```bash
+WEBPROXY_READ_ONLY=1          # fuerza el modo solo lectura
+WEBPROXY_READ_ONLY_STRICT=1   # bloquea también el login/logout
+WEBPROXY_SHARED_MOUNT=/ruta   # punto de montaje que se comprueba
+```
+
+Para volver a escritura normal, monta el NFS (o define
+`WEBPROXY_ALLOW_LOCAL_DATA=1` si de verdad quieres escribir en los datos
+locales).
+
 ### Tailscale Funnel (ejemplo)
 
 Tailscale Funnel solo permite los puertos 443, 8443 y 10000:

@@ -1,4 +1,4 @@
-import { sharedDataReady } from "./data-guard.js";
+import { sharedDataReady, sharedDataReadOnly, strictReadOnly } from "./data-guard.js";
 import { sendMaintenancePage } from "./maintenance.js";
 
 import http from "node:http";
@@ -537,6 +537,26 @@ app.use((req, res, next) => {
 			.send("maintenance");
 	}
 	return sendMaintenancePage(req, res);
+});
+
+// Modo solo lectura: el almacenamiento compartido no está montado y se está
+// usando una copia local. Se permite navegar, pero no guardar contenido.
+// Solo se dejan pasar el login/logout (bookkeeping de sesión) salvo que se
+// active WEBPROXY_READ_ONLY_STRICT=1.
+const READ_ONLY_AUTH_PATHS = new Set(["/api/login", "/api/login/mfa", "/logout"]);
+app.use((req, res, next) => {
+	if (!sharedDataReadOnly()) return next();
+	if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+		return next();
+	}
+	if (!strictReadOnly() && READ_ONLY_AUTH_PATHS.has(req.path)) return next();
+	return sendHttpError(
+		req,
+		res,
+		503,
+		"Modo solo lectura",
+		"El almacenamiento compartido no está disponible. Puedes consultar la web, pero no se pueden guardar mensajes, favoritos ni ningún otro cambio.",
+	);
 });
 // El snapshot de los mundos de Eaglercraft puede pesar varios MB, asi que
 // este endpoint tiene su propio limite antes del parser general. Se exige
