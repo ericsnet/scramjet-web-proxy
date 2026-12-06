@@ -224,7 +224,8 @@ WEBPROXY_SHARED_MOUNT=/ruta   # punto de montaje que se comprueba
 
 Para volver a escritura normal, monta el NFS (o define
 `WEBPROXY_ALLOW_LOCAL_DATA=1` si de verdad quieres escribir en los datos
-locales).
+locales). El modo solo lectura queda fijado hasta reiniciar el servicio, así
+que después de montar hay que ejecutar `sudo systemctl restart webproxy`.
 
 ### Tailscale Funnel (ejemplo)
 

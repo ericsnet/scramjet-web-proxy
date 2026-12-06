@@ -65,15 +65,20 @@ function isMountPoint(target) {
 }
 
 let readOnlyCache = { at: 0, value: null };
+let readOnlyLatched = false;
 
 /**
  * Modo solo lectura: los datos locales existen (copia de emergencia) pero el
  * almacenamiento compartido no está montado. Se puede navegar y leer, pero
  * cualquier acción que guarde cambios se rechaza.
+ *
+ * Una vez activado se mantiene hasta reiniciar el proceso: si el NFS se monta
+ * con la app ya en marcha, no debe empezar a escribir estado antiguo encima.
  */
 export function sharedDataReadOnly() {
 	if (process.env.WEBPROXY_READ_ONLY === "1") return true;
 	if (!sharedDataRequired() || localDataAllowed()) return false;
+	if (readOnlyLatched) return true;
 	const now = Date.now();
 	if (readOnlyCache.value !== null && now - readOnlyCache.at < 2000) {
 		return readOnlyCache.value;
@@ -81,6 +86,7 @@ export function sharedDataReadOnly() {
 	const mount = process.env.WEBPROXY_SHARED_MOUNT || "/srv/webproxy-data";
 	const value = sharedDataReady() && !isMountPoint(mount);
 	readOnlyCache = { at: now, value };
+	if (value) readOnlyLatched = true;
 	return value;
 }
 
