@@ -186,6 +186,22 @@ quedan en `data/` y `backups/`. Más detalles en `deploy/README.md`.
 PROXY_URL="https://proxy.example.com" ./status.sh
 ```
 
+### Mantenimiento si falta el almacenamiento
+
+Si usas `WEBPROXY_REQUIRE_SHARED_DATA=1` y el NAS no está montado, la app no
+se queda en un 503 genérico:
+
+- arranca un servidor mínimo que sirve `public/error-storage.html`;
+- responde `200 maintenance` en `/healthz` para que el reverse proxy no oculte
+  la pantalla con su propio error;
+- no importa el resto de la aplicación, así que **no se lee ni se escribe nada
+  en `data/`**;
+- cuando el almacenamiento vuelve, arranca la app normal automáticamente.
+
+El testigo de que el almacenamiento está listo es `data/.webproxy-data`. Si
+desaparece con la app ya en marcha, las peticiones también pasan a modo
+mantenimiento hasta que vuelva.
+
 ### Tailscale Funnel (ejemplo)
 
 Tailscale Funnel solo permite los puertos 443, 8443 y 10000:
