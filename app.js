@@ -5016,7 +5016,7 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 			});
 		}
 
-		if (!force && baseVersion && baseVersion !== "*" && baseVersion !== currentVersion) {
+		if (!force && currentVersion !== version && baseVersion !== "*" && baseVersion !== currentVersion) {
 			res.set("X-Eaglercraft-Version", currentVersion);
 			return res.status(409).json({
 				error: "conflict",
