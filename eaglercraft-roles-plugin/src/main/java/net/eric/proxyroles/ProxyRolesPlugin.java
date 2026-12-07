@@ -3,17 +3,79 @@ package net.eric.proxyroles;
 import net.lax1dude.eaglercraft.backend.server.api.attribute.IAttributeKey;
 import net.lax1dude.eaglercraft.backend.server.api.attribute.IAttributeManager;
 import org.bukkit.ChatColor;
+import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
 public class ProxyRolesPlugin extends JavaPlugin {
+    private static final String[][] HELP_COMMANDS = {
+            {"help", "Muestra esta ayuda"},
+            {"list", "Lista los jugadores conectados"},
+            {"me", "Muestra un mensaje de accion"},
+            {"tell", "Envia un mensaje privado"},
+            {"msg", "Envia un mensaje privado"},
+            {"seed", "Muestra la semilla del mundo"},
+            {"kick", "Expulsa a un jugador"},
+            {"tp", "Teletransporta a un jugador"},
+            {"teleport", "Teletransporta a un jugador"},
+            {"say", "Envia un mensaje global"},
+            {"gamemode", "Cambia el modo de juego"},
+            {"give", "Da objetos a un jugador"},
+            {"time", "Cambia la hora del mundo"},
+            {"weather", "Cambia el clima"},
+            {"difficulty", "Cambia la dificultad"},
+            {"effect", "Aplica o quita efectos"},
+            {"enchant", "Encanta el objeto en mano"},
+            {"xp", "Da experiencia"},
+            {"ban", "Banea a un jugador"},
+            {"pardon", "Perdona a un jugador"},
+            {"banlist", "Lista los jugadores baneados"},
+            {"whitelist", "Gestiona la lista blanca"},
+            {"setworldspawn", "Cambia el punto de aparicion del mundo"},
+            {"spawnpoint", "Cambia tu punto de aparicion"},
+            {"setblock", "Coloca un bloque"},
+            {"fill", "Rellena una zona con bloques"},
+            {"clone", "Copia una zona de bloques"},
+            {"summon", "Invoca una entidad"},
+            {"kill", "Mata entidades"},
+            {"clear", "Vacia el inventario"},
+            {"playsound", "Reproduce un sonido"},
+            {"particle", "Genera particulas"},
+            {"title", "Muestra un titulo en pantalla"},
+            {"tellraw", "Envia un mensaje JSON"},
+            {"scoreboard", "Gestiona marcadores"},
+            {"worldborder", "Cambia el borde del mundo"},
+            {"save-all", "Guarda el mundo"},
+            {"save-on", "Activa el guardado automatico"},
+            {"save-off", "Desactiva el guardado automatico"},
+            {"op", "Da permisos de operador"},
+            {"deop", "Quita permisos de operador"},
+            {"stop", "Detiene el servidor"},
+            {"gamerule", "Cambia reglas del juego"},
+            {"defaultgamemode", "Cambia el modo de juego por defecto"},
+            {"execute", "Ejecuta un comando desde otra entidad"},
+            {"testfor", "Comprueba entidades"},
+            {"testforblock", "Comprueba bloques"},
+            {"achievement", "Gestiona logros"},
+            {"blockdata", "Cambia datos de un bloque"},
+            {"spreadplayers", "Reparte jugadores por el mapa"},
+            {"toggledownfall", "Activa o desactiva la lluvia"},
+            {"reload", "Recarga el servidor"},
+            {"trigger", "Activa objetivos de scoreboard"},
+            {"publish", "Publica el mundo en LAN"},
+            {"setidletimeout", "Cambia el tiempo de inactividad"},
+            {"proxyrole", "Gestiona los roles de Minecraft"}
+    };
     private final Map<UUID, PermissionAttachment> attachments = new HashMap<UUID, PermissionAttachment>();
     private final Map<String, String> pendingRoles = new HashMap<String, String>();
     private final Map<UUID, String> manualRoles = new HashMap<UUID, String>();
@@ -32,6 +94,11 @@ public class ProxyRolesPlugin extends JavaPlugin {
         if (getCommand("proxyrole") != null) {
             getCommand("proxyrole").setExecutor(command);
             getCommand("proxyrole").setTabCompleter(command);
+        }
+        HelpCommand helpCommand = new HelpCommand(this);
+        if (getCommand("comandos") != null) {
+            getCommand("comandos").setExecutor(helpCommand);
+            getCommand("comandos").setTabCompleter(helpCommand);
         }
         getLogger().info("ProxyRoles activo.");
     }
@@ -85,6 +152,67 @@ public class ProxyRolesPlugin extends JavaPlugin {
         if (role != null) return role;
         String manual = manualRoles.get(player.getUniqueId());
         return manual == null ? normalizeRole(getConfig().getString("default-role", "user")) : manual;
+    }
+
+    private boolean canUse(Player player, List<String> permissions, String name) {
+        return permissions.contains("minecraft.command." + name)
+                || permissions.contains("bukkit.command." + name)
+                || player.hasPermission("minecraft.command." + name)
+                || player.hasPermission("bukkit.command." + name);
+    }
+
+    public void sendHelp(Player player, int requestedPage) {
+        String role = roleOf(player);
+        List<String> permissions = getConfig().getStringList("roles." + role + ".permissions");
+        Map<String, String> commands = new LinkedHashMap<String, String>();
+        for (String[] entry : HELP_COMMANDS) {
+            if (canUse(player, permissions, entry[0])) commands.put(entry[0], entry[1]);
+        }
+        for (String permission : permissions) {
+            String name = null;
+            if (permission.startsWith("minecraft.command.")) {
+                name = permission.substring("minecraft.command.".length());
+            } else if (permission.startsWith("bukkit.command.")) {
+                name = permission.substring("bukkit.command.".length());
+            } else if (permission.startsWith("essentials.")) {
+                String candidate = permission.substring("essentials.".length());
+                if (getServer().getPluginCommand(candidate) != null) name = candidate;
+            } else if (permission.equals("proxyroles.manage")) {
+                name = "proxyrole";
+            }
+            if (name != null && name.length() > 0 && !commands.containsKey(name)) {
+                commands.put(name, "Comando del servidor");
+            }
+        }
+        commands.put("help", "Muestra esta ayuda");
+        commands.put("comandos", "Lista los comandos disponibles para tu rol");
+        if (player.hasPermission("proxyroles.manage")) {
+            commands.put("proxyrole", "Gestiona los roles de Minecraft");
+        }
+
+        List<String> names = new ArrayList<String>(commands.keySet());
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        int pageSize = 8;
+        int pages = Math.max(1, (names.size() + pageSize - 1) / pageSize);
+        int page = Math.max(1, Math.min(requestedPage, pages));
+        player.sendMessage(ChatColor.DARK_GRAY + "---------- " + ChatColor.GOLD
+                + "Comandos disponibles" + ChatColor.GRAY + " (" + page + "/" + pages + ")"
+                + ChatColor.DARK_GRAY + " ----------");
+        player.sendMessage(ChatColor.GRAY + "Rol: " + ChatColor.WHITE + role);
+        if (names.isEmpty()) {
+            player.sendMessage(ChatColor.GRAY + "No tienes comandos disponibles.");
+            return;
+        }
+        int start = (page - 1) * pageSize;
+        int end = Math.min(start + pageSize, names.size());
+        for (int i = start; i < end; i++) {
+            String name = names.get(i);
+            player.sendMessage(ChatColor.YELLOW + "/" + name + ChatColor.GRAY + " - " + commands.get(name));
+        }
+        if (pages > 1) {
+            player.sendMessage(ChatColor.GRAY + "Usa " + ChatColor.YELLOW + "/comandos <pagina>"
+                    + ChatColor.GRAY + " para ver mas.");
+        }
     }
 
     public void applyRole(Player player, String role) {

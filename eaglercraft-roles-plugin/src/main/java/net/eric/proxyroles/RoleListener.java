@@ -7,6 +7,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 
 public class RoleListener implements Listener {
     private final ProxyRolesPlugin plugin;
@@ -37,6 +38,28 @@ public class RoleListener implements Listener {
             plugin.getLogger().warning("Login Eaglercraft sin rol de proxy para " + event.getProfileUsername());
         }
         plugin.setPendingRole(event.getProfileUsername(), role);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onCommandPreprocess(PlayerCommandPreprocessEvent event) {
+        String message = event.getMessage();
+        if (message == null) return;
+        String trimmed = message.trim();
+        if (!(trimmed.equals("/") || trimmed.equalsIgnoreCase("/help")
+                || trimmed.toLowerCase().startsWith("/help "))) {
+            return;
+        }
+        event.setCancelled(true);
+        int page = 1;
+        String[] parts = trimmed.split("\\s+");
+        if (parts.length > 1) {
+            try {
+                page = Integer.parseInt(parts[1]);
+            } catch (NumberFormatException ignored) {
+                page = 1;
+            }
+        }
+        plugin.sendHelp(event.getPlayer(), page);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

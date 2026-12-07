@@ -9,6 +9,10 @@ commands:
     description: Gestiona los roles de Minecraft
     usage: /proxyrole help
     aliases: [prole]
+  comandos:
+    description: Lista los comandos disponibles para tu rol
+    usage: /comandos [pagina]
+    aliases: [ayuda]
 permissions:
   proxyroles.manage:
     description: Cambiar roles manualmente
