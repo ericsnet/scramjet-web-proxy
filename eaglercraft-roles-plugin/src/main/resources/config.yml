@@ -7,7 +7,8 @@ default-role: user
 
 roles:
   user:
-    prefix: "&7[USER] &f"
+    prefix: "\u200B\u200B\u200B\u200B[USER] "
+    short-prefix: "\u200B\u200B\u200B\u200B[u]"
     permissions:
       - "proxyroles.user"
       - "minecraft.command.help"
@@ -21,7 +22,8 @@ roles:
       - "bukkit.command.tell"
       - "bukkit.command.seed"
   mod:
-    prefix: "&9[MOD] &f"
+    prefix: "\u200B\u200B\u200B[MOD] "
+    short-prefix: "\u200B\u200B\u200B[m]"
     permissions:
       - "proxyroles.user"
       - "proxyroles.mod"
@@ -52,7 +54,8 @@ roles:
       - "essentials.socialspy"
       - "essentials.invsee"
   admin:
-    prefix: "&c[ADMIN] &f"
+    prefix: "\u200B\u200B[ADMIN] "
+    short-prefix: "\u200B\u200B[A]"
     permissions:
       - "proxyroles.user"
       - "proxyroles.mod"
@@ -135,7 +138,8 @@ roles:
       - "essentials.weather"
       - "essentials.god"
   creator:
-    prefix: "&6[CREATOR] &f"
+    prefix: "\u200B[creador] "
+    short-prefix: "\u200B[cr]"
     permissions:
       - "proxyroles.user"
       - "proxyroles.mod"
