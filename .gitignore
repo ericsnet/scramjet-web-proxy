@@ -23,3 +23,5 @@ eaglercraft-plugin/target/
 eaglercraft-roles-plugin/target/
 eaglercraft-roles-plugin/libs/*
 !eaglercraft-roles-plugin/libs/README.md
+
+__pycache__/
