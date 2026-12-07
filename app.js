@@ -5075,8 +5075,14 @@ app.post("/api/eaglercraft/private/share", sameOrigin, (req, res) => {
 	const username = String(req.body?.username || "").trim().toLowerCase();
 	if (!username) return res.status(400).json({ error: "username" });
 	if (!getUser(username)) return res.status(404).json({ error: "unknown-user" });
+	try {
+		syncPrivateWorld();
+	} catch (err) {
+		console.error("No se pudo sincronizar el mundo privado:", err.message);
+		return res.status(500).json({ error: "sync-failed", message: err.message });
+	}
 	const users = writePrivateUsers([...privateUsers(), username]);
-	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users });
+	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users, syncing: true });
 });
 
 app.post("/api/eaglercraft/private/unshare", sameOrigin, (req, res) => {
@@ -7951,6 +7957,13 @@ const EAGLER_PRIVATE_USERS_FILE = path.join(
 	"eaglercraft",
 	"private-users.json",
 );
+const EAGLER_PRIVATE_STAGING =
+	process.env.EAGLER_PRIVATE_STAGING || "/srv/webproxy-data/eaglercraft-private-staging";
+const EAGLER_CONVERT_SCRIPT = path.join(
+	__dirname,
+	"scripts",
+	"convert-eaglercraft-world.py",
+);
 let privateUsersCache = { at: 0, value: null };
 
 function privateUsers() {
@@ -7990,6 +8003,23 @@ function writePrivateUsers(names) {
 	});
 	privateUsersCache = { at: 0, value: null };
 	return users;
+}
+
+function syncPrivateWorld() {
+	const snapshot = eaglerSnapshotFile(EAGLER_PRIVATE_OWNER);
+	if (!fs.existsSync(snapshot)) {
+		throw new Error("No hay ningún mundo guardado para el propietario.");
+	}
+	const worldDir = path.join(EAGLER_PRIVATE_STAGING, "world");
+	fs.rmSync(worldDir, { recursive: true, force: true });
+	fs.mkdirSync(worldDir, { recursive: true });
+	execFileSync("python3", [EAGLER_CONVERT_SCRIPT, snapshot, worldDir], {
+		timeout: 30000,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	fs.writeFileSync(path.join(EAGLER_PRIVATE_STAGING, "ready"), new Date().toISOString(), {
+		mode: 0o644,
+	});
 }
 
 function eaglerRole(user) {

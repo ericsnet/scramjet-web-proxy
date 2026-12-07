@@ -2792,10 +2792,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 			}
 			if (privateStatus) {
 				privateStatus.textContent =
-					(action === "share" ? "Acceso concedido a " : "Acceso retirado a ") +
-					username.trim() +
-					". Con acceso: " +
-					data.users.join(", ");
+					action === "share"
+						? "Acceso concedido a " +
+							username.trim() +
+							". Sincronizando tu mundo con el servidor; espera unos segundos antes de entrar."
+						: "Acceso retirado a " + username.trim() + ". Con acceso: " + data.users.join(", ");
 			}
 		} catch {
 			if (privateStatus) privateStatus.textContent = "No se pudo conectar con el servidor.";
