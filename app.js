@@ -4878,6 +4878,67 @@ function eaglerSnapshotFile(username) {
 	return path.join(EAGLER_SNAPSHOT_DIR, key + ".json");
 }
 
+// Serialización estable: el orden de las claves no cambia la versión.
+function stableStringify(value) {
+	if (value === null || typeof value !== "object") return JSON.stringify(value);
+	if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+	const keys = Object.keys(value).sort();
+	return `{${keys
+		.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+		.join(",")}}`;
+}
+
+// La versión no incluye savedAt: dos capturas del mismo mundo deben coincidir.
+function snapshotVersion(data) {
+	const canonical = stableStringify({
+		version: data.version,
+		db: data.db,
+		schemaVersion: data.schemaVersion,
+		stores: data.stores,
+	});
+	return crypto.createHash("sha256").update(canonical).digest("hex");
+}
+
+function snapshotMetaFile(file) {
+	return file + ".meta.json";
+}
+
+function readSnapshotMeta(file) {
+	try {
+		return JSON.parse(fs.readFileSync(snapshotMetaFile(file), "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+function snapshotUpdatedAt(file, meta) {
+	if (meta?.updatedAt) return meta.updatedAt;
+	try {
+		return fs.statSync(file).mtime.toISOString();
+	} catch {
+		return "";
+	}
+}
+
+app.get("/api/eaglercraft/snapshot/meta", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	const file = eaglerSnapshotFile(req.user.username);
+	if (!fs.existsSync(file)) return res.json({ empty: true });
+	try {
+		const stat = fs.statSync(file);
+		const data = JSON.parse(fs.readFileSync(file, "utf8"));
+		const meta = readSnapshotMeta(file) || {};
+		res.json({
+			version: snapshotVersion(data),
+			updatedAt: snapshotUpdatedAt(file, meta),
+			savedBy: meta.savedBy || "",
+			size: stat.size,
+		});
+	} catch (err) {
+		res.status(500).json({ error: "snapshot-meta", message: err.message });
+	}
+});
+
 app.get("/api/eaglercraft/snapshot", (req, res) => {
 	try {
 		const file = eaglerSnapshotFile(req.user.username);
@@ -4888,7 +4949,17 @@ app.get("/api/eaglercraft/snapshot", (req, res) => {
 		if (!stat.isFile() || stat.size > 64 * 1024 * 1024) {
 			return res.json({ empty: true });
 		}
-		res.type("application/json").send(fs.readFileSync(file));
+		const raw = fs.readFileSync(file, "utf8");
+		const data = JSON.parse(raw);
+		const meta = readSnapshotMeta(file) || {};
+		const version = snapshotVersion(data);
+		res.set("ETag", `"${version}"`);
+		res.set("X-Eaglercraft-Version", version);
+		res.set("X-Eaglercraft-Updated-At", snapshotUpdatedAt(file, meta));
+		if (meta.savedBy) res.set("X-Eaglercraft-Saved-By", meta.savedBy);
+		const ifNoneMatch = String(req.get("If-None-Match") || "").replace(/^"|"$/g, "");
+		if (ifNoneMatch && ifNoneMatch === version) return res.status(304).end();
+		res.type("application/json").send(raw);
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-read", message: err.message });
 	}
@@ -4917,6 +4988,45 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 	try {
 		fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
 		const file = eaglerSnapshotFile(req.user.username);
+		const metaFile = snapshotMetaFile(file);
+		const version = snapshotVersion(snapshot);
+		const force = String(req.get("X-Eaglercraft-Force") || "") === "1";
+		const baseVersion = String(
+			req.get("X-Eaglercraft-Base-Version") || req.get("If-Match") || "",
+		)
+			.replace(/^"|"$/g, "")
+			.trim();
+
+		let currentVersion = "";
+		let currentMeta = null;
+		if (fs.existsSync(file)) {
+			try {
+				currentVersion = snapshotVersion(JSON.parse(fs.readFileSync(file, "utf8")));
+				currentMeta = readSnapshotMeta(file);
+			} catch {}
+		}
+
+		if (currentVersion && currentVersion === version) {
+			res.set("X-Eaglercraft-Version", version);
+			return res.json({
+				ok: true,
+				unchanged: true,
+				version,
+				updatedAt: snapshotUpdatedAt(file, currentMeta),
+			});
+		}
+
+		if (!force && baseVersion && baseVersion !== "*" && baseVersion !== currentVersion) {
+			res.set("X-Eaglercraft-Version", currentVersion);
+			return res.status(409).json({
+				error: "conflict",
+				version: currentVersion,
+				updatedAt: snapshotUpdatedAt(file, currentMeta),
+			});
+		}
+
+		res.set("X-Eaglercraft-Version", version);
+
 		const tmp = file + ".tmp";
 		console.log("[eaglercraft] snapshot POST", req.user.username, Buffer.byteLength(payload));
 		fs.writeFileSync(tmp, payload, { mode: 0o600 });
@@ -4926,10 +5036,22 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 			} catch {}
 		}
 		fs.renameSync(tmp, file);
+		const now = new Date().toISOString();
+		const meta = {
+			version,
+			updatedAt: now,
+			savedBy: String(req.get("X-Eaglercraft-Client") || "").slice(0, 80),
+			size: Buffer.byteLength(payload),
+		};
+		fs.writeFileSync(metaFile, JSON.stringify(meta), { mode: 0o600 });
+		res.set("ETag", `"${version}"`);
+		res.set("X-Eaglercraft-Updated-At", now);
 		res.json({
 			ok: true,
-			size: Buffer.byteLength(payload),
-			updatedAt: new Date().toISOString(),
+			unchanged: false,
+			version,
+			updatedAt: now,
+			savedBy: meta.savedBy,
 		});
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-write", message: err.message });

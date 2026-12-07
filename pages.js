@@ -2373,7 +2373,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <div class="game-controls">
       <button type="button" class="small" id="game-restart">Reiniciar</button>
       <button type="button" class="small" id="game-fullscreen">Pantalla completa</button>
-      ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
+      ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><button type="button" class="small" id="game-force-save" hidden>Sobrescribir</button><button type="button" class="small" id="game-reload-save" hidden>Recargar del servidor</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
       <span class="hint">${esc(game.controls)}</span>
     </div>
     <p class="hint">${esc(game.scoreHint || "La marca se guarda al terminar la partida.")} Si el juego no responde, reinícialo. Si el teclado no funciona, haz clic dentro del juego. Esc abre el menú del juego; Esc dos veces sale de pantalla completa.</p>
@@ -2403,6 +2403,12 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	const fullscreen = document.getElementById("game-fullscreen");
 	const saveButton = document.getElementById("game-save");
 	const saveStatus = document.getElementById("game-save-status");
+	const forceSaveButton = document.getElementById("game-force-save");
+	const reloadSaveButton = document.getElementById("game-reload-save");
+	const showSaveActions = (force, reload) => {
+		if (forceSaveButton) forceSaveButton.hidden = !force;
+		if (reloadSaveButton) reloadSaveButton.hidden = !reload;
+	};
 	if (!frame) return;
 
 	// Teclado táctil genérico: los juegos siguen siendo los originales, pero
@@ -2739,6 +2745,25 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 			if (saveStatus) saveStatus.textContent = "No se pudo guardar el mundo.";
 		}
 	});
+	forceSaveButton?.addEventListener("click", () => {
+		const cloud = frame.contentWindow?.__eaglercraftCloud;
+		if (!cloud || typeof cloud.upload !== "function") return;
+		if (
+			!window.confirm(
+				"Vas a sobrescribir la versión del servidor con la de este dispositivo. ¿Continuar?",
+			)
+		) {
+			return;
+		}
+		if (saveStatus) saveStatus.textContent = "Sobrescribiendo la versión del servidor...";
+		showSaveActions(false, false);
+		cloud.upload(true, { force: true });
+	});
+	reloadSaveButton?.addEventListener("click", () => {
+		if (saveStatus) saveStatus.textContent = "Recargando desde el servidor...";
+		showSaveActions(false, false);
+		frame.src = frame.src;
+	});
 	window.addEventListener("message", (event) => {
 		if (event.origin !== location.origin || !saveStatus) return;
 		if (!event.data || event.data.type !== "inici-eagler-save") return;
@@ -2746,14 +2771,39 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		const time = at
 			? new Date(at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })
 			: "";
-		saveStatus.textContent =
-			event.data.status === "saved"
-				? "Mundo guardado en el servidor" + (time ? " · " + time : "") + "."
-				: event.data.status === "empty"
-					? "No hay ningún mundo que guardar todavía."
-					: event.data.status === "error"
-						? "No se pudo guardar el mundo."
-						: "Guardando mundo...";
+		const status = event.data.status;
+		if (status === "conflict") {
+			saveStatus.textContent =
+				"Conflicto: otro dispositivo guardó cambios." +
+				(time ? " Última versión: " + time + "." : "") +
+				" Puedes recargar la versión del servidor o sobrescribirla con la de este dispositivo.";
+			showSaveActions(true, true);
+			return;
+		}
+		if (status === "remote") {
+			saveStatus.textContent =
+				"Hay una versión más nueva en el servidor" +
+				(time ? " (" + time + ")" : "") +
+				". Recarga el mundo para cargarla.";
+			showSaveActions(false, true);
+			return;
+		}
+		if (status === "saved") {
+			saveStatus.textContent =
+				"Mundo guardado en el servidor" + (time ? " · " + time : "") + ".";
+			showSaveActions(false, false);
+			return;
+		}
+		if (status === "empty") {
+			saveStatus.textContent = "No hay ningún mundo que guardar todavía.";
+			showSaveActions(false, false);
+			return;
+		}
+		if (status === "error") {
+			saveStatus.textContent = "No se pudo guardar el mundo.";
+			return;
+		}
+		saveStatus.textContent = "Guardando mundo...";
 	});
 	window.addEventListener("message", async (event) => {
 		if (event.source !== frame.contentWindow || event.origin !== location.origin) return;

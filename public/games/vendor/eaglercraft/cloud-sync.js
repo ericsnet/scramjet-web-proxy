@@ -14,7 +14,27 @@
 	let enabled = true;
 	let uploading = false;
 	let lastHash = "";
+	let lastSyncedHash = "";
+	let serverVersion = "";
+	let conflict = false;
 	let started = false;
+
+	const CLIENT_ID = (() => {
+		const key = "eaglercraft-cloud-client";
+		try {
+			let id = localStorage.getItem(key);
+			if (!id) {
+				id =
+					typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+						? crypto.randomUUID()
+						: Math.random().toString(36).slice(2) + Date.now().toString(36);
+				localStorage.setItem(key, id);
+			}
+			return id;
+		} catch {
+			return "unknown";
+		}
+	})();
 
 	function base64(buffer) {
 		const bytes = new Uint8Array(buffer);
@@ -336,9 +356,10 @@
 			}
 			if (!response.ok) return null;
 			const user = response.headers.get("X-Eaglercraft-User") || "";
+			const version = response.headers.get("X-Eaglercraft-Version") || "";
 			const data = await response.json();
-			if (!data || data.empty) return { data: null, user };
-			return { data, user };
+			if (!data || data.empty) return { data: null, user, version };
+			return { data, user, version };
 		} catch {
 			return null;
 		} finally {
@@ -401,6 +422,8 @@
 	async function load() {
 		const result = await fetchSnapshot();
 		if (!result) return false;
+		serverVersion = result.version || "";
+		conflict = false;
 		const ownerKey = "eaglercraft-cloud-owner";
 		let localOwner = null;
 		try {
@@ -420,14 +443,26 @@
 			// Solo migrar la base antigua si este navegador no pertenece a otra
 			// cuenta. Si es otro usuario, no queremos ensenarle mundos ajenos.
 			if (legacyMigrationAllowed) await migrateOldWorlds();
+			lastHash = "";
+			lastSyncedHash = "";
 			return false;
 		}
 		try {
 			const restored = await restore(result.data);
-			if (restored) console.info("[eaglercraft-cloud] mundo restaurado");
-			return restored;
+			if (!restored) {
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+			const local = await snapshot();
+			lastHash = local ? await versionOf(local) : "";
+			lastSyncedHash = lastHash;
+			console.info("[eaglercraft-cloud] mundo restaurado");
+			return true;
 		} catch (err) {
 			console.warn("[eaglercraft-cloud] no se pudo restaurar", err);
+			conflict = true;
+			notify("conflict");
 			return false;
 		}
 	}
@@ -446,6 +481,28 @@
 		return String(out);
 	}
 
+	function stableStringify(value) {
+		if (value === null || typeof value !== "object") return JSON.stringify(value);
+		if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+		const keys = Object.keys(value).sort();
+		return `{${keys
+			.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+			.join(",")}}`;
+	}
+
+	// La versión ignora savedAt: dos capturas del mismo mundo son iguales.
+	async function versionOf(data) {
+		if (!data) return "";
+		return hash(
+			stableStringify({
+				version: data.version,
+				db: data.db,
+				schemaVersion: data.schemaVersion,
+				stores: data.stores,
+			}),
+		);
+	}
+
 	function notify(status, extra = {}) {
 		try {
 			window.parent.postMessage(
@@ -455,8 +512,12 @@
 		} catch {}
 	}
 
-	async function upload(force) {
+	async function upload(force, options = {}) {
 		if (!enabled || uploading) return;
+		if (conflict && !options.force) {
+			notify("conflict");
+			return;
+		}
 		uploading = true;
 		try {
 			let data = await snapshot();
@@ -469,17 +530,37 @@
 				return;
 			}
 			const payload = JSON.stringify(data);
-			const digest = await hash(payload);
-			if (!force && digest === lastHash) return;
+			const digest = await versionOf(data);
+			if (!force && !options.force && digest === lastHash) return;
 			notify("saving");
+			const headers = {
+				"Content-Type": "application/json",
+				"X-Eaglercraft-Client": CLIENT_ID,
+			};
+			if (options.force) {
+				headers["X-Eaglercraft-Force"] = "1";
+			} else if (serverVersion) {
+				headers["X-Eaglercraft-Base-Version"] = serverVersion;
+			}
 			const response = await fetch(API, {
 				method: "POST",
 				credentials: "same-origin",
-				headers: { "Content-Type": "application/json" },
+				headers,
 				body: payload,
 			});
+			if (response.status === 409) {
+				conflict = true;
+				const info = await response.json().catch(() => ({}));
+				if (info.version) serverVersion = info.version;
+				notify("conflict", { at: Date.parse(info.updatedAt) || null });
+				return;
+			}
 			if (response.ok) {
+				const result = await response.json().catch(() => ({}));
+				if (result.version) serverVersion = result.version;
 				lastHash = digest;
+				lastSyncedHash = digest;
+				conflict = false;
 				notify("saved", { at: Date.now() });
 			} else {
 				if (response.status === 401 || response.status === 403) enabled = false;
@@ -493,6 +574,27 @@
 		}
 	}
 
+	async function checkRemote() {
+		if (!enabled || conflict || document.visibilityState === "hidden") return;
+		try {
+			const response = await fetch(API + "/meta", {
+				credentials: "same-origin",
+				cache: "no-store",
+			});
+			if (!response.ok) return;
+			const meta = await response.json().catch(() => null);
+			if (!meta || !meta.version || meta.version === serverVersion) return;
+			const local = await snapshot();
+			const localVersion = local ? await versionOf(local) : "";
+			if (localVersion && localVersion !== lastSyncedHash) {
+				conflict = true;
+				notify("conflict", { at: Date.parse(meta.updatedAt) || null });
+				return;
+			}
+			notify("remote", { at: Date.parse(meta.updatedAt) || null });
+		} catch {}
+	}
+
 	function startAutosave() {
 		if (started) return;
 		started = true;
@@ -500,9 +602,12 @@
 		setTimeout(() => upload(false), 2000);
 		setTimeout(() => upload(false), 5000);
 		setInterval(() => upload(false), 10000);
+		setInterval(() => checkRemote(), 20000);
 		document.addEventListener("visibilitychange", () => {
 			if (document.hidden) upload(true);
+			else checkRemote();
 		});
+		window.addEventListener("focus", () => checkRemote());
 		window.addEventListener("pagehide", () => upload(true));
 	}
 
@@ -512,8 +617,20 @@
 		load,
 		restore,
 		migrateOldWorlds,
+		checkRemote,
+		forceUpload: () => upload(true, { force: true }),
+		reloadFromServer: async () => {
+			await load();
+			location.reload();
+		},
 		get dbName() {
 			return DB_NAME;
+		},
+		get conflict() {
+			return conflict;
+		},
+		get version() {
+			return serverVersion;
 		},
 	};
 
