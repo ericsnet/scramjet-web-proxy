@@ -182,7 +182,7 @@ export const GAMES = Object.freeze({
 		subtitle: "Minecraft 1.8.8 con mundos persistentes",
 		description:
 			"Juega tus mundos de singleplayer desde cualquier dispositivo y entra al servidor comunitario en multijugador.",
-		path: "/games/vendor/eaglercraft/index.html?v=6",
+		path: "/games/vendor/eaglercraft/index.html?v=7",
 		aspect: "16 / 9",
 		metric: "none",
 		higherIsBetter: true,
