@@ -2374,6 +2374,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <button type="button" class="small" id="game-restart">Reiniciar</button>
       <button type="button" class="small" id="game-fullscreen">Pantalla completa</button>
       ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><button type="button" class="small" id="game-force-save" hidden>Sobrescribir</button><button type="button" class="small" id="game-reload-save" hidden>Recargar del servidor</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
+      ${game.id === "eaglercraft" && isAdminRole(user?.role) ? '<button type="button" class="small" id="game-private-list">Ver accesos</button><button type="button" class="small" id="game-private-share">Dar acceso</button><button type="button" class="small" id="game-private-unshare">Quitar acceso</button><span class="hint" id="game-private-status" role="status"></span>' : ""}
       <span class="hint">${esc(game.controls)}</span>
     </div>
     <p class="hint">${esc(game.scoreHint || "La marca se guarda al terminar la partida.")} Si el juego no responde, reinícialo. Si el teclado no funciona, haz clic dentro del juego. Esc abre el menú del juego; Esc dos veces sale de pantalla completa.</p>
@@ -2405,6 +2406,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	const saveStatus = document.getElementById("game-save-status");
 	const forceSaveButton = document.getElementById("game-force-save");
 	const reloadSaveButton = document.getElementById("game-reload-save");
+	const privateListButton = document.getElementById("game-private-list");
+	const privateShareButton = document.getElementById("game-private-share");
+	const privateUnshareButton = document.getElementById("game-private-unshare");
+	const privateStatus = document.getElementById("game-private-status");
 	const showSaveActions = (force, reload) => {
 		if (forceSaveButton) forceSaveButton.hidden = !force;
 		if (reloadSaveButton) reloadSaveButton.hidden = !reload;
@@ -2763,6 +2768,56 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		if (saveStatus) saveStatus.textContent = "Recargando desde el servidor...";
 		showSaveActions(false, false);
 		frame.src = frame.src;
+	});
+	const updatePrivateAccess = async (action) => {
+		const label = action === "share" ? "dar acceso" : "quitar acceso";
+		const username = window.prompt("Usuario del proxy al que " + label + ":");
+		if (!username || !username.trim()) return;
+		if (privateStatus) privateStatus.textContent = action === "share" ? "Dando acceso..." : "Quitando acceso...";
+		try {
+			const response = await fetch("/api/eaglercraft/private/" + action, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ username: username.trim() }),
+			});
+			const data = await response.json().catch(() => ({}));
+			if (!response.ok) {
+				if (privateStatus) {
+					privateStatus.textContent =
+						data.error === "unknown-user"
+							? "Ese usuario del proxy no existe."
+							: "No se pudo actualizar el acceso.";
+				}
+				return;
+			}
+			if (privateStatus) {
+				privateStatus.textContent =
+					(action === "share" ? "Acceso concedido a " : "Acceso retirado a ") +
+					username.trim() +
+					". Con acceso: " +
+					data.users.join(", ");
+			}
+		} catch {
+			if (privateStatus) privateStatus.textContent = "No se pudo conectar con el servidor.";
+		}
+	};
+	privateShareButton?.addEventListener("click", () => updatePrivateAccess("share"));
+	privateUnshareButton?.addEventListener("click", () => updatePrivateAccess("unshare"));
+	privateListButton?.addEventListener("click", async () => {
+		if (privateStatus) privateStatus.textContent = "Consultando accesos...";
+		try {
+			const response = await fetch("/api/eaglercraft/private", { cache: "no-store" });
+			const data = await response.json().catch(() => ({}));
+			if (!response.ok) {
+				if (privateStatus) privateStatus.textContent = "No se pudieron consultar los accesos.";
+				return;
+			}
+			if (privateStatus) {
+				privateStatus.textContent = "Con acceso: " + (data.users || []).join(", ");
+			}
+		} catch {
+			if (privateStatus) privateStatus.textContent = "No se pudo conectar con el servidor.";
+		}
 	});
 	window.addEventListener("message", (event) => {
 		if (event.origin !== location.origin || !saveStatus) return;

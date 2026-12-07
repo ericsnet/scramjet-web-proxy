@@ -5058,6 +5058,38 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 	}
 });
 
+app.get("/api/eaglercraft/private", (req, res) => {
+	const session = getSession(req);
+	if (!session || !isAdminRole(session.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	res.set("Cache-Control", "no-store");
+	res.json({ owner: EAGLER_PRIVATE_OWNER, users: [...privateUsers()] });
+});
+
+app.post("/api/eaglercraft/private/share", sameOrigin, (req, res) => {
+	const session = getSession(req);
+	if (!session || !isAdminRole(session.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const username = String(req.body?.username || "").trim().toLowerCase();
+	if (!username) return res.status(400).json({ error: "username" });
+	if (!getUser(username)) return res.status(404).json({ error: "unknown-user" });
+	const users = writePrivateUsers([...privateUsers(), username]);
+	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users });
+});
+
+app.post("/api/eaglercraft/private/unshare", sameOrigin, (req, res) => {
+	const session = getSession(req);
+	if (!session || !isAdminRole(session.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const username = String(req.body?.username || "").trim().toLowerCase();
+	if (!username) return res.status(400).json({ error: "username" });
+	const users = writePrivateUsers([...privateUsers()].filter((name) => name !== username));
+	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users });
+});
+
 app.get("/api/announcements/unseen", (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.json({ items: unseenAnnouncements(req.user.username) });
@@ -7910,6 +7942,55 @@ process.on("SIGINT", shutdown);
 
 const EAGLER_HOST = process.env.EAGLER_HOST || "127.0.0.1";
 const EAGLER_PORT = Number(process.env.EAGLER_PORT) || 25565;
+const EAGLER_PRIVATE_HOST = process.env.EAGLER_PRIVATE_HOST || "192.168.1.250";
+const EAGLER_PRIVATE_PORT = Number(process.env.EAGLER_PRIVATE_PORT) || 25566;
+const EAGLER_PRIVATE_OWNER = String(process.env.EAGLER_PRIVATE_OWNER || "eric").toLowerCase();
+const EAGLER_PRIVATE_USERS_FILE = path.join(
+	__dirname,
+	"data",
+	"eaglercraft",
+	"private-users.json",
+);
+let privateUsersCache = { at: 0, value: null };
+
+function privateUsers() {
+	const now = Date.now();
+	if (privateUsersCache.value && now - privateUsersCache.at < 5000) {
+		return privateUsersCache.value;
+	}
+	const users = new Set([EAGLER_PRIVATE_OWNER]);
+	try {
+		const list = JSON.parse(fs.readFileSync(EAGLER_PRIVATE_USERS_FILE, "utf8"));
+		if (Array.isArray(list)) {
+			for (const entry of list) {
+				const name = String(entry || "").trim().toLowerCase();
+				if (name) users.add(name);
+			}
+		}
+	} catch {}
+	privateUsersCache = { at: now, value: users };
+	return users;
+}
+
+function privateUserAllowed(username) {
+	return privateUsers().has(String(username || "").trim().toLowerCase());
+}
+
+function writePrivateUsers(names) {
+	const users = Array.from(
+		new Set(
+			[EAGLER_PRIVATE_OWNER, ...names]
+				.map((name) => String(name || "").trim().toLowerCase())
+				.filter(Boolean),
+		),
+	).sort();
+	fs.mkdirSync(path.dirname(EAGLER_PRIVATE_USERS_FILE), { recursive: true, mode: 0o700 });
+	fs.writeFileSync(EAGLER_PRIVATE_USERS_FILE, JSON.stringify(users, null, 2), {
+		mode: 0o600,
+	});
+	privateUsersCache = { at: 0, value: null };
+	return users;
+}
 
 function eaglerRole(user) {
 	const roles = Array.isArray(user?.roles) && user.roles.length
@@ -7931,7 +8012,7 @@ function rejectUpgrade(socket, status, message) {
 	socket.destroy();
 }
 
-function handleEaglerUpgrade(req, socket, head) {
+function handleEaglerUpgrade(req, socket, head, options = {}) {
 	const origin = req.headers.origin;
 	if (!origin) {
 		rejectUpgrade(socket, "403 Forbidden", "Origen no permitido");
@@ -7979,7 +8060,14 @@ function handleEaglerUpgrade(req, socket, head) {
 		return;
 	}
 
-	const upstream = net.connect(EAGLER_PORT, EAGLER_HOST, () => {
+	if (options.private && !privateUserAllowed(session.username)) {
+		rejectUpgrade(socket, "403 Forbidden", "No tienes acceso a este mundo privado");
+		return;
+	}
+
+	const targetHost = options.host || EAGLER_HOST;
+	const targetPort = options.port || EAGLER_PORT;
+	const upstream = net.connect(targetPort, targetHost, () => {
 		const headers = [];
 		for (let i = 0; i < req.rawHeaders.length; i += 2) {
 			const name = String(req.rawHeaders[i] || "");
@@ -7999,7 +8087,7 @@ function handleEaglerUpgrade(req, socket, head) {
 			}
 			headers.push(`${name}: ${value}`);
 		}
-		headers.push(`Host: ${EAGLER_HOST}:${EAGLER_PORT}`);
+		headers.push(`Host: ${targetHost}:${targetPort}`);
 		headers.push(`X-Real-IP: ${req.ip || ""}`);
 		const proxyUser = String(session.username || "")
 			.replace(/[^\x20-\x7e]/g, "")
@@ -8032,6 +8120,14 @@ function handleEaglerUpgrade(req, socket, head) {
 
 server.on("upgrade", (req, socket, head) => {
 	req.ip = clientIp(req);
+	if (req.url && req.url.startsWith("/eagler-private/")) {
+		handleEaglerUpgrade(req, socket, head, {
+			private: true,
+			host: EAGLER_PRIVATE_HOST,
+			port: EAGLER_PRIVATE_PORT,
+		});
+		return;
+	}
 	if (req.url && req.url.startsWith("/eagler/")) {
 		handleEaglerUpgrade(req, socket, head);
 		return;
