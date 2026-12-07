@@ -7915,7 +7915,9 @@ function eaglerRole(user) {
 	const roles = Array.isArray(user?.roles) && user.roles.length
 		? user.roles.map(String)
 		: [String(user?.role || "user")];
-	if (roles.includes("creator")) return "creator";
+	// ProxyRoles solo define user/mod/admin. El creador debe tener los mismos
+	// permisos que un administrador (gamemode, give, etc.).
+	if (roles.includes("creator")) return "admin";
 	if (roles.includes("admin")) return "admin";
 	if (roles.includes("moderator")) return "mod";
 	return "user";
