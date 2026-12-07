@@ -2374,7 +2374,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <button type="button" class="small" id="game-restart">Reiniciar</button>
       <button type="button" class="small" id="game-fullscreen">Pantalla completa</button>
       ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><button type="button" class="small" id="game-force-save" hidden>Sobrescribir</button><button type="button" class="small" id="game-reload-save" hidden>Recargar del servidor</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
-      ${game.id === "eaglercraft" && isAdminRole(user?.role) ? '<button type="button" class="small" id="game-private-list">Ver accesos</button><button type="button" class="small" id="game-private-share">Dar acceso</button><button type="button" class="small" id="game-private-unshare">Quitar acceso</button><span class="hint" id="game-private-status" role="status"></span>' : ""}
+      ${game.id === "eaglercraft" && isAdminRole(user?.role) ? '<select id="game-private-world" class="small" aria-label="Mundo a compartir"></select><button type="button" class="small" id="game-private-list">Ver accesos</button><button type="button" class="small" id="game-private-share">Dar acceso</button><button type="button" class="small" id="game-private-unshare">Quitar acceso</button><span class="hint" id="game-private-status" role="status"></span>' : ""}
       <span class="hint">${esc(game.controls)}</span>
     </div>
     <p class="hint">${esc(game.scoreHint || "La marca se guarda al terminar la partida.")} Si el juego no responde, reinícialo. Si el teclado no funciona, haz clic dentro del juego. Esc abre el menú del juego; Esc dos veces sale de pantalla completa.</p>
@@ -2409,6 +2409,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	const privateListButton = document.getElementById("game-private-list");
 	const privateShareButton = document.getElementById("game-private-share");
 	const privateUnshareButton = document.getElementById("game-private-unshare");
+	const privateWorldSelect = document.getElementById("game-private-world");
 	const privateStatus = document.getElementById("game-private-status");
 	const showSaveActions = (force, reload) => {
 		if (forceSaveButton) forceSaveButton.hidden = !force;
@@ -2773,12 +2774,19 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		const label = action === "share" ? "dar acceso" : "quitar acceso";
 		const username = window.prompt("Usuario del proxy al que " + label + ":");
 		if (!username || !username.trim()) return;
-		if (privateStatus) privateStatus.textContent = action === "share" ? "Dando acceso..." : "Quitando acceso...";
+		const world = privateWorldSelect ? privateWorldSelect.value : "";
+		if (action === "share" && !world) {
+			if (privateStatus) privateStatus.textContent = "No hay ningún mundo guardado para compartir. Pulsa Guardar mundo primero.";
+			return;
+		}
+		if (privateStatus) privateStatus.textContent = action === "share" ? "Dando acceso y sincronizando el mundo..." : "Quitando acceso...";
 		try {
+			const payload = { username: username.trim() };
+			if (action === "share") payload.world = world;
 			const response = await fetch("/api/eaglercraft/private/" + action, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ username: username.trim() }),
+				body: JSON.stringify(payload),
 			});
 			const data = await response.json().catch(() => ({}));
 			if (!response.ok) {
@@ -2786,7 +2794,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 					privateStatus.textContent =
 						data.error === "unknown-user"
 							? "Ese usuario del proxy no existe."
-							: "No se pudo actualizar el acceso.";
+							: data.error === "world-required"
+								? "Selecciona un mundo."
+								: data.error === "sync-failed"
+									? "No se pudo sincronizar el mundo: " + (data.message || "error")
+									: "No se pudo actualizar el acceso.";
 				}
 				return;
 			}
@@ -2795,13 +2807,38 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 					action === "share"
 						? "Acceso concedido a " +
 							username.trim() +
-							". Sincronizando tu mundo con el servidor; espera unos segundos antes de entrar."
+							" para el mundo " +
+							(data.world || world) +
+							". El servidor se está reiniciando con tu mundo; espera unos segundos."
 						: "Acceso retirado a " + username.trim() + ". Con acceso: " + data.users.join(", ");
 			}
 		} catch {
 			if (privateStatus) privateStatus.textContent = "No se pudo conectar con el servidor.";
 		}
 	};
+	const loadPrivateWorlds = async () => {
+		if (!privateWorldSelect) return;
+		try {
+			const response = await fetch("/api/eaglercraft/private/worlds", { cache: "no-store" });
+			const data = await response.json().catch(() => ({}));
+			privateWorldSelect.innerHTML = "";
+			const worlds = Array.isArray(data.worlds) ? data.worlds : [];
+			if (!worlds.length) {
+				const option = document.createElement("option");
+				option.value = "";
+				option.textContent = "Sin mundos guardados";
+				privateWorldSelect.appendChild(option);
+				return;
+			}
+			for (const world of worlds) {
+				const option = document.createElement("option");
+				option.value = world.name;
+				option.textContent = world.name + " (" + world.files + " archivos)";
+				privateWorldSelect.appendChild(option);
+			}
+		} catch {}
+	};
+	loadPrivateWorlds();
 	privateShareButton?.addEventListener("click", () => updatePrivateAccess("share"));
 	privateUnshareButton?.addEventListener("click", () => updatePrivateAccess("unshare"));
 	privateListButton?.addEventListener("click", async () => {

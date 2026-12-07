@@ -122,6 +122,7 @@ def main():
         return 2
     snapshot_path = sys.argv[1]
     output_dir = os.path.abspath(sys.argv[2])
+    requested_world = sys.argv[3].strip() if len(sys.argv) > 3 else ""
     with open(snapshot_path, "r", encoding="utf-8") as handle:
         snapshot = json.load(handle)
 
@@ -140,7 +141,13 @@ def main():
     if not prefixes:
         print("el snapshot no contiene mundos", file=sys.stderr)
         return 1
-    world_prefix = prefixes.most_common(1)[0][0]
+    if requested_world:
+        world_prefix = "worlds/" + requested_world
+        if world_prefix not in prefixes:
+            print("el mundo solicitado no existe en el snapshot: " + requested_world, file=sys.stderr)
+            return 1
+    else:
+        world_prefix = prefixes.most_common(1)[0][0]
     world_name = world_prefix.split("/", 1)[1]
     print("mundo:", world_name)
 

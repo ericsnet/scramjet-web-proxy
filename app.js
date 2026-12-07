@@ -5058,6 +5058,15 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 	}
 });
 
+app.get("/api/eaglercraft/private/worlds", (req, res) => {
+	const session = getSession(req);
+	if (!session || !isAdminRole(session.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	res.set("Cache-Control", "no-store");
+	res.json(ownerSnapshotInfo());
+});
+
 app.get("/api/eaglercraft/private", (req, res) => {
 	const session = getSession(req);
 	if (!session || !isAdminRole(session.role)) {
@@ -5075,14 +5084,20 @@ app.post("/api/eaglercraft/private/share", sameOrigin, (req, res) => {
 	const username = String(req.body?.username || "").trim().toLowerCase();
 	if (!username) return res.status(400).json({ error: "username" });
 	if (!getUser(username)) return res.status(404).json({ error: "unknown-user" });
+	const world = String(req.body?.world || "").trim();
+	const info = ownerSnapshotInfo();
+	if (!world && info.worlds.length !== 1) {
+		return res.status(400).json({ error: "world-required", worlds: info.worlds });
+	}
+	let syncedWorld;
 	try {
-		syncPrivateWorld();
+		syncedWorld = syncPrivateWorld(world);
 	} catch (err) {
 		console.error("No se pudo sincronizar el mundo privado:", err.message);
 		return res.status(500).json({ error: "sync-failed", message: err.message });
 	}
 	const users = writePrivateUsers([...privateUsers(), username]);
-	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users, syncing: true });
+	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users, syncing: true, world: syncedWorld });
 });
 
 app.post("/api/eaglercraft/private/unshare", sameOrigin, (req, res) => {
@@ -7989,6 +8004,33 @@ function privateUserAllowed(username) {
 	return privateUsers().has(String(username || "").trim().toLowerCase());
 }
 
+function ownerSnapshotInfo() {
+	const snapshot = eaglerSnapshotFile(EAGLER_PRIVATE_OWNER);
+	if (!fs.existsSync(snapshot)) return { worlds: [], savedAt: "" };
+	try {
+		const data = JSON.parse(fs.readFileSync(snapshot, "utf8"));
+		const counts = new Map();
+		for (const store of data.stores || []) {
+			for (const record of store.records || []) {
+				const key = record?.key;
+				if (!Array.isArray(key) || !key.length) continue;
+				const path = String(key[0] || "");
+				if (!path.startsWith("worlds/")) continue;
+				const parts = path.split("/");
+				if (parts.length < 3) continue;
+				const name = parts[1];
+				counts.set(name, (counts.get(name) || 0) + 1);
+			}
+		}
+		const worlds = Array.from(counts, ([name, files]) => ({ name, files })).sort(
+			(a, b) => b.files - a.files || a.name.localeCompare(b.name),
+		);
+		return { worlds, savedAt: String(data.savedAt || "") };
+	} catch {
+		return { worlds: [], savedAt: "" };
+	}
+}
+
 function writePrivateUsers(names) {
 	const users = Array.from(
 		new Set(
@@ -8005,21 +8047,30 @@ function writePrivateUsers(names) {
 	return users;
 }
 
-function syncPrivateWorld() {
+function syncPrivateWorld(worldName = "") {
 	const snapshot = eaglerSnapshotFile(EAGLER_PRIVATE_OWNER);
 	if (!fs.existsSync(snapshot)) {
 		throw new Error("No hay ningún mundo guardado para el propietario.");
 	}
+	const info = ownerSnapshotInfo();
+	const chosen =
+		String(worldName || "").trim() ||
+		(info.worlds.length === 1 ? info.worlds[0].name : "");
+	if (!chosen) throw new Error("Selecciona un mundo para compartir.");
+	if (!info.worlds.some((world) => world.name === chosen)) {
+		throw new Error("El mundo seleccionado no existe en el snapshot guardado.");
+	}
 	const worldDir = path.join(EAGLER_PRIVATE_STAGING, "world");
 	fs.rmSync(worldDir, { recursive: true, force: true });
 	fs.mkdirSync(worldDir, { recursive: true });
-	execFileSync("python3", [EAGLER_CONVERT_SCRIPT, snapshot, worldDir], {
+	execFileSync("python3", [EAGLER_CONVERT_SCRIPT, snapshot, worldDir, chosen], {
 		timeout: 30000,
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	fs.writeFileSync(path.join(EAGLER_PRIVATE_STAGING, "ready"), new Date().toISOString(), {
 		mode: 0o644,
 	});
+	return chosen;
 }
 
 function eaglerRole(user) {
