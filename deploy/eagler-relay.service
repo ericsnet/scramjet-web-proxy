@@ -1,0 +1,19 @@
+[Unit]
+Description=Eaglercraft Shared World Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=eric
+Group=eric
+WorkingDirectory=/home/eric/eaglerrelay
+ExecStart=/usr/bin/node /home/eric/eaglerrelay/dist/index.js --port 8788
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/eric/eaglerrelay
+
+[Install]
+WantedBy=multi-user.target
