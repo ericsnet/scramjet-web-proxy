@@ -2580,6 +2580,7 @@ function inviteAvatarPath(tokenHash) {
 }
 
 function cleanupInviteAvatars() {
+	if (sharedDataReadOnly()) return;
 	try {
 		if (!fs.existsSync(INVITE_AVATAR_DIR)) return;
 		const cutoff = Date.now() - 60 * 60 * 1000;
@@ -7709,6 +7710,7 @@ server.headersTimeout = 71_000;
 
 let lastBackupDay = "";
 function scheduledBackup() {
+	if (sharedDataReadOnly()) return;
 	const settings = getSettings();
 	if (!settings.backupEnabled) return;
 	const now = new Date();
@@ -7722,9 +7724,13 @@ function scheduledBackup() {
 		console.error("No se pudo crear la copia automática:", err.message);
 	}
 }
-pruneBackups();
-applySchedules();
-setInterval(applySchedules, 30_000).unref();
+if (!sharedDataReadOnly()) {
+	pruneBackups();
+	applySchedules();
+}
+setInterval(() => {
+	if (!sharedDataReadOnly()) applySchedules();
+}, 30_000).unref();
 setInterval(scheduledBackup, 60 * 60 * 1000).unref();
 
 setInterval(() => {
@@ -7973,11 +7979,12 @@ server.on("upgrade", (req, socket, head) => {
 	});
 });
 
-syncClassChats();
+if (!sharedDataReadOnly()) syncClassChats();
 
 const ADBLOCK_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function ensureAdblockFresh() {
+	if (sharedDataReadOnly()) return;
 	const stats = adblockStats();
 	if (
 		stats.count &&

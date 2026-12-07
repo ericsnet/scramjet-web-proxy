@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# Vigila el NAS y cambia la app entre datos compartidos (normal) y la copia
+# local (solo lectura). Pensado para ejecutarse como root desde systemd.
+set -euo pipefail
+
+NAS_HOST="${WEBPROXY_WATCH_NAS_HOST:-192.168.1.250}"
+NAS_PORT="${WEBPROXY_WATCH_NAS_PORT:-2049}"
+MOUNT="${WEBPROXY_WATCH_MOUNT:-/srv/webproxy-data}"
+SERVICE="${WEBPROXY_WATCH_SERVICE:-webproxy}"
+LOCAL_DATA="${WEBPROXY_WATCH_LOCAL_DATA:-/home/eric/webproxy-offline/data}"
+LINK="${WEBPROXY_WATCH_LINK:-/home/eric/web-proxy/data}"
+RUN_USER="${WEBPROXY_WATCH_USER:-eric}"
+RUN_GROUP="${WEBPROXY_WATCH_GROUP:-eric}"
+INTERVAL="${WEBPROXY_WATCH_INTERVAL:-10}"
+SYNC_INTERVAL="${WEBPROXY_WATCH_SYNC_INTERVAL:-300}"
+WOL_MAC="${WEBPROXY_WOL_MAC:-}"
+WOL_BROADCAST="${WEBPROXY_WOL_BROADCAST:-192.168.1.255}"
+DRY_RUN="${WEBPROXY_WATCH_DRY_RUN:-0}"
+STATE_FILE="${WEBPROXY_WATCH_STATE:-/run/webproxy-storage-watch.state}"
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
+run() {
+	if [ "$DRY_RUN" = "1" ]; then
+		log "[dry-run] $*"
+		return 0
+	fi
+	"$@"
+}
+
+nas_online() {
+	timeout 3 bash -c "exec 3<>/dev/tcp/${NAS_HOST}/${NAS_PORT}" 2>/dev/null
+}
+
+is_mounted() { mountpoint -q "$MOUNT"; }
+current_link() { readlink "$LINK" 2>/dev/null || true; }
+service_active() { systemctl is-active --quiet "$SERVICE"; }
+
+set_link() {
+	local target="$1"
+	if [ "$(current_link)" = "$target" ]; then return 0; fi
+	log "Cambiando $LINK -> $target"
+	run ln -sfn "$target" "$LINK"
+	run chown -h "$RUN_USER:$RUN_GROUP" "$LINK"
+}
+
+stop_service() {
+	if ! service_active; then return 0; fi
+	log "Parando $SERVICE"
+	if [ "$DRY_RUN" = "1" ]; then
+		log "[dry-run] systemctl stop $SERVICE"
+		return 0
+	fi
+	if ! timeout 20 systemctl stop "$SERVICE"; then
+		log "La parada se ha bloqueado; terminando $SERVICE"
+		systemctl kill -s KILL "$SERVICE" 2>/dev/null || true
+		sleep 2
+		systemctl stop "$SERVICE" 2>/dev/null || true
+	fi
+}
+
+start_service() {
+	log "Arrancando $SERVICE"
+	run systemctl reset-failed "$SERVICE" 2>/dev/null || true
+	run systemctl start "$SERVICE"
+}
+
+ensure_local() {
+	if [ ! -d "$LOCAL_DATA" ]; then
+		log "Aviso: no existe la copia local $LOCAL_DATA"
+		return 0
+	fi
+	if [ ! -e "$LOCAL_DATA/.webproxy-data" ]; then
+		run touch "$LOCAL_DATA/.webproxy-data"
+		run chown "$RUN_USER:$RUN_GROUP" "$LOCAL_DATA/.webproxy-data"
+	fi
+}
+
+sync_mirror() {
+	[ -d "$MOUNT/data" ] || return 0
+	[ -d "$LOCAL_DATA" ] || return 0
+	local now last
+	now="$(date +%s)"
+	last="$(cat "$STATE_FILE" 2>/dev/null || echo 0)"
+	if [ $((now - last)) -lt "$SYNC_INTERVAL" ]; then return 0; fi
+	log "Sincronizando la copia local de datos"
+	if [ "$DRY_RUN" = "1" ]; then
+		log "[dry-run] rsync $MOUNT/data/ $LOCAL_DATA/"
+		return 0
+	fi
+	if command -v rsync >/dev/null 2>&1; then
+		nice -n 19 rsync -a --delete --chown="$RUN_USER:$RUN_GROUP" \
+			--exclude='*.pid' --exclude='*.log' \
+			"$MOUNT/data/" "$LOCAL_DATA/" || true
+	else
+		cp -a "$MOUNT/data/." "$LOCAL_DATA/" || true
+		chown -R "$RUN_USER:$RUN_GROUP" "$LOCAL_DATA" 2>/dev/null || true
+	fi
+	echo "$now" > "$STATE_FILE"
+}
+
+send_wol() {
+	[ -n "$WOL_MAC" ] || return 0
+	command -v wakeonlan >/dev/null 2>&1 || return 0
+	local now last
+	now="$(date +%s)"
+	last="$(cat "${STATE_FILE}.wol" 2>/dev/null || echo 0)"
+	if [ $((now - last)) -lt 60 ]; then return 0; fi
+	log "Enviando WoL a $WOL_MAC"
+	run wakeonlan -p 9 -i "$WOL_BROADCAST" "$WOL_MAC"
+	run wakeonlan -p 7 -i "$WOL_BROADCAST" "$WOL_MAC"
+	echo "$now" > "${STATE_FILE}.wol"
+}
+
+check_once() {
+	local online=0 mounted=0
+	nas_online && online=1
+	is_mounted && mounted=1
+
+	if [ "$online" = "1" ] && [ "$mounted" = "0" ]; then
+		log "NAS accesible; montando $MOUNT"
+		if [ "$DRY_RUN" = "1" ]; then
+			log "[dry-run] mount $MOUNT"
+			mounted=1
+		elif mount "$MOUNT"; then
+			mounted=1
+		else
+			log "No se pudo montar; se mantiene el modo local"
+			online=0
+		fi
+	fi
+
+	if [ "$online" = "1" ] && [ "$mounted" = "1" ]; then
+		ensure_local
+		sync_mirror
+		if [ "$(current_link)" != "$MOUNT/data" ]; then
+			stop_service
+			set_link "$MOUNT/data"
+			start_service
+		elif ! service_active; then
+			start_service
+		fi
+		return 0
+	fi
+
+	# NAS apagado o inaccesible.
+	send_wol
+	if [ "$mounted" = "1" ]; then
+		log "NAS no accesible; desmontando $MOUNT"
+		stop_service
+		if [ "$DRY_RUN" = "1" ]; then
+			log "[dry-run] umount -l $MOUNT"
+		else
+			umount -l "$MOUNT" 2>/dev/null || true
+		fi
+	fi
+	ensure_local
+	if [ "$(current_link)" != "$LOCAL_DATA" ]; then
+		stop_service
+		set_link "$LOCAL_DATA"
+		start_service
+	elif ! service_active; then
+		start_service
+	fi
+}
+
+if [ "${1:-}" = "--check" ]; then
+	online=0
+	nas_online && online=1
+	mounted=0
+	is_mounted && mounted=1
+	echo "nas=${NAS_HOST}:${NAS_PORT} online=${online} mounted=${mounted} link=$(current_link) service=$(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+	exit 0
+fi
+
+log "Vigilando almacenamiento: NAS ${NAS_HOST}:${NAS_PORT}, montaje ${MOUNT}"
+while :; do
+	check_once || log "Error en la comprobación"
+	sleep "$INTERVAL"
+done

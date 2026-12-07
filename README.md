@@ -209,7 +209,7 @@ montado**, la app arranca en modo solo lectura en vez de mantenimiento:
 
 - se puede navegar, leer el chat, ver favoritos, etc.;
 - se muestra un aviso fijo en la parte superior;
-- `POST`, `PUT`, `PATCH` y `DELETE` se rechazan con un 403 y un mensaje claro
+- `POST`, `PUT`, `PATCH` y `DELETE` se rechazan con un 503 y un mensaje claro
   (escribir mensajes, guardar favoritos, editar ajustes, borrar historial...);
 - solo se permiten `GET`, `HEAD`, `OPTIONS`, el login y el logout, porque la
   sesión necesita guardarse para poder entrar.
@@ -226,6 +226,62 @@ Para volver a escritura normal, monta el NFS (o define
 `WEBPROXY_ALLOW_LOCAL_DATA=1` si de verdad quieres escribir en los datos
 locales). El modo solo lectura queda fijado hasta reiniciar el servicio, así
 que después de montar hay que ejecutar `sudo systemctl restart webproxy`.
+
+### Detección automática del NAS
+
+`deploy/webproxy-storage-watch` es un vigilante para el servidor del proxy:
+
+- comprueba cada 10 s si el NAS responde en `192.168.1.250:2049`;
+- si está encendido, monta el NFS, apunta `data` a `/srv/webproxy-data/data`
+  y arranca `webproxy` en modo normal;
+- si está apagado, para la app, desmonta el NFS, apunta `data` a la copia
+  local `/home/eric/webproxy-offline/data` y la arranca en modo solo lectura;
+- mantiene actualizada esa copia local cada 5 minutos mientras el NAS está
+  encendido;
+- opcionalmente envía Wake-on-LAN al NAS cuando lo detecta apagado.
+
+Instalación:
+
+```bash
+sudo install -m 755 deploy/webproxy-storage-watch /usr/local/sbin/webproxy-storage-watch
+sudo install -m 644 deploy/webproxy-storage-watch.service /etc/systemd/system/
+sudo install -m 644 deploy/webproxy-storage-watch.default /etc/default/webproxy-storage-watch
+sudo systemctl daemon-reload
+sudo systemctl enable --now webproxy-storage-watch.service
+```
+
+Configuración en `/etc/default/webproxy-storage-watch`:
+
+```bash
+WEBPROXY_WOL_MAC=ce:ff:f4:f7:e2:63
+WEBPROXY_WOL_BROADCAST=192.168.1.255
+```
+
+Comprobar el estado sin cambiar nada:
+
+```bash
+sudo /usr/local/sbin/webproxy-storage-watch --check
+```
+
+### Wake-on-LAN del NAS
+
+En el NAS (Debian/Raspberry Pi OS), con `eth0`:
+
+```bash
+sudo ethtool -s eth0 wol g
+sudo ethtool eth0 | grep -i Wake-on
+```
+
+Para que se mantenga tras reiniciar, usa `deploy/nas-wol.service`. Si la MAC
+de la tarjeta es aleatoria (`Invalid MAC address, defaulting to random`), fija
+una MAC estable en NetworkManager:
+
+```bash
+sudo nmcli connection modify "Conexión cableada 1" \
+  802-3-ethernet.cloned-mac-address ce:ff:f4:f7:e2:63
+```
+
+El vigilante enviará el magic packet a esa MAC cuando el NAS no responda.
 
 ### Tailscale Funnel (ejemplo)
 
