@@ -54,6 +54,21 @@ if (new URLSearchParams(location.search).get("private") === "1") {
 		name: "Mundo privado"
 	});
 }
+// Elimina una vez la lista de servidores antigua que traía ArchMC/Hypixel.
+try {
+	if (!localStorage.getItem("_eaglercraftX.proxyServersCleaned")) {
+		const remove = [];
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (!key) continue;
+			if (/server/i.test(key) && (key.indexOf("_eaglercraftX") === 0 || key === "servers" || key === "serverList")) {
+				remove.push(key);
+			}
+		}
+		for (const key of remove) localStorage.removeItem(key);
+		localStorage.setItem("_eaglercraftX.proxyServersCleaned", "1");
+	}
+} catch {}
 
 // %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
