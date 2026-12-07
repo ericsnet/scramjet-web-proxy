@@ -4845,6 +4845,7 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 			best: bestScore(game.id, req.user.username),
 			ranking: gameGroupRanking(game.id, groupId).slice(0, 10),
 			group,
+			privateAccess: privateUserAllowed(req.user.username),
 		}),
 	);
 });

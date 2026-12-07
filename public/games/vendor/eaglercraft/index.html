@@ -44,11 +44,16 @@ window.eaglercraftXOpts = {
 	container: "game_frame",
 	worldsDB: "eaglercraft_proxy_worlds",
 	servers: [
-		{ addr: "wss://raspi-eric.tail41ccf3.ts.net:8443/eagler/", name: "Servidor comunitario" },
-		{ addr: "wss://raspi-eric.tail41ccf3.ts.net:8443/eagler-private/", name: "Mundo privado" }
+		{ addr: "wss://raspi-eric.tail41ccf3.ts.net:8443/eagler/", name: "Servidor comunitario" }
 	],
 	relays: ["wss://raspi-eric.tail41ccf3.ts.net:8443/relay/", "wss://relay.deev.is/", "wss://relay.eaglercraft.net/", "wss://relay.lax1dude.net/"]
 };
+if (new URLSearchParams(location.search).get("private") === "1") {
+	window.eaglercraftXOpts.servers.push({
+		addr: "wss://raspi-eric.tail41ccf3.ts.net:8443/eagler-private/",
+		name: "Mundo privado"
+	});
+}
 
 // %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 

@@ -2306,8 +2306,13 @@ export function gamePage({
 	group = null,
 	notice = "",
 	error = "",
+	privateAccess = false,
 } = {}) {
 	if (!game) return "";
+	const gamePath =
+		game.id === "eaglercraft" && privateAccess
+			? game.path + (game.path.includes("?") ? "&" : "?") + "private=1"
+			: game.path;
 	const rankingHtml = gameRankingList(ranking, game, 10);
 	const bestText = best ? gameValueLabel(game, best.value) : "Sin marca";
 	const scoreless = game.metric === "none";
@@ -2345,7 +2350,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <div class="game-frame-wrap" id="game-frame-wrap" style="aspect-ratio:${esc(game.aspect)}">
         <iframe
           id="game-frame"
-          src="${esc(game.path)}"
+          src="${esc(gamePath)}"
           title="${esc(game.title)}"
           tabindex="0"
           allow="autoplay; fullscreen; gamepad; clipboard-write"
