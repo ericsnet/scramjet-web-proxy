@@ -1333,6 +1333,17 @@ h2 small {
 	z-index: 46;
 }
 
+/* En el chat ocupa lo mínimo para no tapar el compositor. */
+.layout-chat .panic-button {
+	width: 44px;
+	padding: 0;
+	gap: 0;
+}
+
+.layout-chat .panic-button span {
+	display: none;
+}
+
 /* Deja hueco para que el pánico no tape el último canal. */
 .layout-chat .chat-channel-list {
 	padding-bottom: 56px;
