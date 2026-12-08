@@ -106,11 +106,34 @@ if (!window.__proxyIslandBooted) {
 	let glisseGlassPromise = null;
 	function attachGlisseGlass() {
 		const island = document.querySelector(".dynaura-island");
-		if (!island || island.classList.contains("inici-glass-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
-		glisseGlassPromise
-			.then((mod) => mod?.attach?.(island))
-			.catch(() => {});
+		if (island) {
+			const host = island.querySelector(".inici-glisse-glass-host");
+			if (!island.classList.contains("inici-glass-ready") || !host) {
+				// Si el contenido se rehízo y la capa desapareció, se vuelve a montar.
+				if (!host) {
+					island.classList.remove("inici-glass-ready");
+					island.__iniciGlisseGlass = false;
+				}
+				glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+				glisseGlassPromise
+					.then((mod) => mod?.attach?.(island))
+					.catch(() => {});
+			}
+		}
+		const topbar = document.querySelector(".topbar");
+		if (topbar) {
+			const host = topbar.querySelector(".inici-glisse-topbar-host");
+			if (!topbar.classList.contains("inici-glass-topbar-ready") || !host) {
+				if (!host) {
+					topbar.classList.remove("inici-glass-topbar-ready");
+					topbar.__iniciGlisseTopbar = false;
+				}
+				glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+				glisseGlassPromise
+					.then((mod) => mod?.attachTopbar?.(topbar))
+					.catch(() => {});
+			}
+		}
 	}
 
 	function placeIsland() {
