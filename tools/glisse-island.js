@@ -28,15 +28,11 @@ export async function attach(island) {
 		island.__iniciGlisseGlass = false;
 		return;
 	}
-	const liquid = document.createElement("div");
-	liquid.className = "inici-glisse-backdrop";
-	liquid.setAttribute("aria-hidden", "true");
-	island.prepend(liquid);
 	const host = document.createElement("div");
 	host.className = "inici-glisse-glass-host";
 	host.setAttribute("aria-hidden", "true");
 	island.prepend(host);
 	const root = createRoot(host);
-	root.render(createElement(Glass, { className: "inici-glisse-glass" }));
+	root.render(createElement(Glass, { variant: "clear", className: "inici-glisse-glass" }));
 	island.classList.add("inici-glass-ready");
 }

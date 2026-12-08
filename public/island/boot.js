@@ -57,7 +57,7 @@ if (!window.__proxyIslandBooted) {
 	function attachGlisseGlass() {
 		const island = document.querySelector(".dynaura-island");
 		if (!island || island.classList.contains("inici-glass-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208h").catch(() => null);
+		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208l").catch(() => null);
 		glisseGlassPromise
 			.then((mod) => mod?.attach?.(island))
 			.catch(() => {});
