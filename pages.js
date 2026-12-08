@@ -2534,6 +2534,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	}, true);
 
 	let lastRealEscape = 0;
+	let lastInputAt = 0;
 	let escapeAt = 0;
 	let escapeCount = 0;
 	const exitFullscreen = () => {
@@ -2672,11 +2673,13 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		if (loading) loading.hidden = true;
 		try {
 			frame.contentDocument?.addEventListener("pointerdown", () => {
+				lastInputAt = Date.now();
 				try { frame.focus(); } catch {}
 			});
 			const doc = frame.contentDocument;
 			const win = frame.contentWindow;
 			doc?.addEventListener("keydown", (event) => {
+				lastInputAt = Date.now();
 				if (event.key !== "Escape" || event.__iniciForwarded) return;
 				lastRealEscape = Date.now();
 				try {
@@ -2689,7 +2692,12 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 					const locked = !!doc.pointerLockElement;
 					// Chrome/Firefox suelen consumir Esc para salir del pointer
 					// lock. Si no llego el keydown, se lo mandamos al juego.
-					if (wasLocked && !locked && Date.now() - lastRealEscape > 500) {
+					if (
+						wasLocked &&
+						!locked &&
+						Date.now() - lastRealEscape > 500 &&
+						Date.now() - lastInputAt > 800
+					) {
 						try {
 							const down = new win.KeyboardEvent("keydown", {
 								key: "Escape",
