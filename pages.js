@@ -2476,6 +2476,88 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	};
 	if (!frame) return;
 
+	// Si el juego pide pantalla completa desde dentro del iframe (Eaglercraft,
+	// por ejemplo), se redirige al contenedor para que el pánico y la isla
+	// sigan visibles. Solo funciona en iframes del mismo origen.
+	const patchFrameFullscreen = () => {
+		const win = frame.contentWindow;
+		if (!win) return;
+		try {
+			const proto = win.Element.prototype;
+			if (proto.__iniciFullscreenPatched) return;
+			proto.__iniciFullscreenPatched = true;
+			const request = () => {
+				if (document.fullscreenElement) return Promise.resolve();
+				return wrap.requestFullscreen
+					? wrap.requestFullscreen().catch(() => {})
+					: Promise.resolve();
+			};
+			for (const name of [
+				"requestFullscreen",
+				"webkitRequestFullscreen",
+				"mozRequestFullScreen",
+				"msRequestFullscreen",
+			]) {
+				if (typeof proto[name] === "function") proto[name] = request;
+			}
+			const docProto = win.Document.prototype;
+			const exit = () => {
+				if (!document.fullscreenElement) return Promise.resolve();
+				return document.exitFullscreen
+					? document.exitFullscreen().catch(() => {})
+					: Promise.resolve();
+			};
+			for (const name of [
+				"exitFullscreen",
+				"webkitExitFullscreen",
+				"mozCancelFullScreen",
+				"msExitFullscreen",
+			]) {
+				if (typeof docProto[name] === "function") docProto[name] = exit;
+			}
+			for (const name of [
+				"fullscreenElement",
+				"webkitFullscreenElement",
+				"mozFullScreenElement",
+				"msFullscreenElement",
+			]) {
+				try {
+					Object.defineProperty(docProto, name, {
+						configurable: true,
+						get() {
+							return document.fullscreenElement ? win.document.documentElement : null;
+						},
+					});
+				} catch {}
+			}
+			for (const name of [
+				"fullscreenEnabled",
+				"webkitFullscreenEnabled",
+				"mozFullScreenEnabled",
+				"msFullscreenEnabled",
+			]) {
+				try {
+					Object.defineProperty(docProto, name, {
+						configurable: true,
+						get() {
+							return true;
+						},
+					});
+				} catch {}
+			}
+		} catch {}
+	};
+	frame.addEventListener("load", patchFrameFullscreen);
+	patchFrameFullscreen();
+	document.addEventListener("fullscreenchange", () => {
+		try {
+			const win = frame.contentWindow;
+			const doc = frame.contentDocument;
+			if (!win || !doc) return;
+			doc.dispatchEvent(new win.Event("fullscreenchange", { bubbles: true }));
+		} catch {}
+	});
+
 	// Teclado táctil genérico: los juegos siguen siendo los originales, pero
 	// reciben eventos de teclado como si se pulsara un teclado físico.
 	const touchPad = document.getElementById("touch-pad");

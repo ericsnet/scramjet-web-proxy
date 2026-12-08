@@ -1327,7 +1327,21 @@ h2 small {
 }
 
 .layout-chat .panic-button-form {
-	display: none;
+	display: block;
+	left: 12px;
+	bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+	z-index: 46;
+}
+
+/* Deja hueco para que el pánico no tape el último canal. */
+.layout-chat .chat-channel-list {
+	padding-bottom: 56px;
+}
+
+@media (max-width: 980px) {
+	.layout-chat .panic-button-form {
+		bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+	}
 }
 
 .layout-chat .app-content .wrap.full {

@@ -303,6 +303,82 @@ exitFullscreenButton?.addEventListener("click", exitFullscreen);
 document.addEventListener("fullscreenchange", () => {
 	if (!document.fullscreenElement) setImmersive(false);
 });
+
+// Las webs proxificadas pueden pedir pantalla completa desde dentro del
+// iframe. Se redirige al contenedor para que el pánico y las notificaciones
+// sigan visibles. Solo se puede hacer en iframes del mismo origen.
+function patchFrameFullscreen(win) {
+	if (!win) return;
+	try {
+		const proto = win.Element.prototype;
+		if (proto.__iniciFullscreenPatched) return;
+		proto.__iniciFullscreenPatched = true;
+		const request = () => {
+			if (document.fullscreenElement) return Promise.resolve();
+			return enterFullscreen();
+		};
+		for (const name of [
+			"requestFullscreen",
+			"webkitRequestFullscreen",
+			"mozRequestFullScreen",
+			"msRequestFullscreen",
+		]) {
+			if (typeof proto[name] === "function") proto[name] = request;
+		}
+		const docProto = win.Document.prototype;
+		const exit = () => {
+			if (!document.fullscreenElement) return Promise.resolve();
+			return exitFullscreen();
+		};
+		for (const name of [
+			"exitFullscreen",
+			"webkitExitFullscreen",
+			"mozCancelFullScreen",
+			"msExitFullscreen",
+		]) {
+			if (typeof docProto[name] === "function") docProto[name] = exit;
+		}
+		for (const name of [
+			"fullscreenElement",
+			"webkitFullscreenElement",
+			"mozFullScreenElement",
+			"msFullscreenElement",
+		]) {
+			try {
+				Object.defineProperty(docProto, name, {
+					configurable: true,
+					get() {
+						return document.fullscreenElement ? win.document.documentElement : null;
+					},
+				});
+			} catch {}
+		}
+		for (const name of [
+			"fullscreenEnabled",
+			"webkitFullscreenEnabled",
+			"mozFullScreenEnabled",
+			"msFullscreenEnabled",
+		]) {
+			try {
+				Object.defineProperty(docProto, name, {
+					configurable: true,
+					get() {
+						return true;
+					},
+				});
+			} catch {}
+		}
+	} catch {}
+}
+frameElement?.addEventListener("load", () => patchFrameFullscreen(frameElement.contentWindow));
+patchFrameFullscreen(frameElement?.contentWindow);
+document.addEventListener("fullscreenchange", () => {
+	try {
+		const win = frameElement?.contentWindow;
+		if (!win) return;
+		win.document.dispatchEvent(new win.Event("fullscreenchange", { bubbles: true }));
+	} catch {}
+});
 window.addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && frameWrapper.classList.contains("immersive")) {
 		exitFullscreen();

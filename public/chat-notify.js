@@ -3,6 +3,16 @@
 	window.__chatNotifyLoaded = true;
 	if (location.pathname === "/chat") return;
 
+	const NON_CONTAINER_TAGS = new Set([
+		"IFRAME",
+		"VIDEO",
+		"IMG",
+		"CANVAS",
+		"OBJECT",
+		"EMBED",
+		"AUDIO",
+	]);
+
 	const fab = document.querySelector(".chat-fab");
 	let currentUser = "";
 	let lastSeq = 0;
@@ -13,10 +23,17 @@
 	let stack = null;
 
 	function stackTarget() {
+		const fullscreen = document.fullscreenElement;
+		if (fullscreen && !NON_CONTAINER_TAGS.has(fullscreen.tagName)) {
+			const wrapper = document.getElementById("sj-frame-wrapper");
+			if (wrapper && wrapper.contains(fullscreen)) return wrapper;
+			// Cualquier otro contenedor a pantalla completa (juegos, etc.).
+			if (fullscreen !== document.documentElement && fullscreen !== document.body) {
+				return fullscreen;
+			}
+		}
 		const wrapper = document.getElementById("sj-frame-wrapper");
 		if (!wrapper) return document.body;
-		const fullscreen = document.fullscreenElement;
-		if (fullscreen && wrapper.contains(fullscreen)) return wrapper;
 		if (wrapper.classList.contains("immersive")) return wrapper;
 		return document.body;
 	}

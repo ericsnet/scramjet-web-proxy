@@ -13,11 +13,41 @@ if (!window.__proxyIslandBooted) {
 		swipe: "edge",
 	});
 
+	const NON_CONTAINER_TAGS = new Set([
+		"IFRAME",
+		"VIDEO",
+		"IMG",
+		"CANVAS",
+		"OBJECT",
+		"EMBED",
+		"AUDIO",
+	]);
+
+	function fullscreenHost() {
+		const target = document.fullscreenElement;
+		if (!target || target === document.documentElement || target === document.body) {
+			return document.body;
+		}
+		// Un iframe (o un elemento reemplazado) no puede contener hijos. La
+		// pantalla completa de los iframes se redirige al contenedor.
+		if (NON_CONTAINER_TAGS.has(target.tagName)) return null;
+		return target;
+	}
+
 	function parentIsland() {
 		const root = document.querySelector(".dynaura-root");
 		if (!root) return;
-		const target = document.fullscreenElement || document.body;
-		if (root.parentElement !== target) target.appendChild(root);
+		const target = fullscreenHost();
+		if (target && root.parentElement !== target) target.appendChild(root);
+	}
+
+	// El pánico también tiene que sobrevivir a la pantalla completa: se mueve
+	// dentro del elemento fullscreen, igual que la isla.
+	function parentPanic() {
+		const form = document.querySelector('.panic-button-form[data-zone="panic"]');
+		if (!form) return;
+		const target = fullscreenHost();
+		if (target && form.parentElement !== target) target.appendChild(form);
 	}
 
 	function placeIsland() {
@@ -51,6 +81,7 @@ if (!window.__proxyIslandBooted) {
 
 	function watchPlacement() {
 		parentIsland();
+		parentPanic();
 		placeIsland();
 		window.addEventListener("resize", schedulePlace, { passive: true });
 		document.addEventListener("scroll", schedulePlace, {
@@ -59,6 +90,7 @@ if (!window.__proxyIslandBooted) {
 		});
 		document.addEventListener("fullscreenchange", () => {
 			parentIsland();
+			parentPanic();
 			schedulePlace();
 		});
 		if (typeof ResizeObserver === "function") {
@@ -67,6 +99,17 @@ if (!window.__proxyIslandBooted) {
 			const banner = document.querySelector(".readonly-banner");
 			if (topbar) observer.observe(topbar);
 			if (banner) observer.observe(banner);
+		}
+		// La isla se crea al llegar el primer aviso. Si ya estamos en pantalla
+		// completa, hay que moverla en cuanto aparezca.
+		if (typeof MutationObserver === "function") {
+			const observer = new MutationObserver(() => {
+				if (!document.querySelector(".dynaura-root")) return;
+				parentIsland();
+				parentPanic();
+				schedulePlace();
+			});
+			observer.observe(document.body, { childList: true });
 		}
 		setTimeout(placeIsland, 250);
 		setTimeout(placeIsland, 1000);

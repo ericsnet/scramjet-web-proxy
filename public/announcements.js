@@ -6,6 +6,34 @@
 
 	let modal = null;
 
+	const NON_CONTAINER_TAGS = new Set([
+		"IFRAME",
+		"VIDEO",
+		"IMG",
+		"CANVAS",
+		"OBJECT",
+		"EMBED",
+		"AUDIO",
+	]);
+
+	function overlayHost() {
+		const target = document.fullscreenElement;
+		if (!target || target === document.documentElement || target === document.body) {
+			return document.body;
+		}
+		// Un iframe (o un elemento reemplazado) no puede contener el modal.
+		if (NON_CONTAINER_TAGS.has(target.tagName)) return document.body;
+		return target;
+	}
+
+	function placeModal() {
+		if (!modal) return;
+		const host = overlayHost();
+		if (modal.parentElement !== host) host.appendChild(modal);
+	}
+
+	document.addEventListener("fullscreenchange", placeModal);
+
 	function closeModal() {
 		if (!modal) return;
 		const ids = modal.__ids || [];
@@ -80,7 +108,7 @@
 
 		card.append(head, body, foot);
 		modal.append(card);
-		document.body.append(modal);
+		placeModal();
 		document.body.classList.add("ann-open");
 
 		close.addEventListener("click", closeModal);
