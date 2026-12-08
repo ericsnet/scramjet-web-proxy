@@ -12,7 +12,7 @@ function ensureCss() {
 		const link = document.createElement("link");
 		link.id = "inici-glisse-css";
 		link.rel = "stylesheet";
-		link.href = "/island/glisse-glass.css";
+		link.href = "/island/glisse-glass.css?v=20261208c";
 		link.onload = () => resolve(true);
 		link.onerror = () => resolve(false);
 		document.head.appendChild(link);

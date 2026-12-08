@@ -1,4 +1,4 @@
-import { createToaster, dynaura } from "./vanilla.js";
+import { createToaster, dynaura } from "./vanilla.js?v=20261208c";
 
 if (!window.__proxyIslandBooted) {
 	window.__proxyIslandBooted = true;
@@ -57,7 +57,7 @@ if (!window.__proxyIslandBooted) {
 	function attachGlisseGlass() {
 		const island = document.querySelector(".dynaura-island");
 		if (!island || island.classList.contains("inici-glass-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208c").catch(() => null);
 		glisseGlassPromise
 			.then((mod) => mod?.attach?.(island))
 			.catch(() => {});
@@ -66,7 +66,7 @@ if (!window.__proxyIslandBooted) {
 	function attachGlisseTopbar() {
 		const topbar = document.querySelector(".topbar");
 		if (!topbar || topbar.classList.contains("inici-glass-topbar-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208c").catch(() => null);
 		glisseGlassPromise
 			.then((mod) => mod?.attachTopbar?.(topbar))
 			.catch(() => {});
