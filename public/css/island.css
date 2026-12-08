@@ -144,3 +144,108 @@
 		animation: none;
 	}
 }
+
+/* ------------------------- topbar liquid glass -------------------------- */
+
+.topbar.inici-glass-topbar-ready {
+	background: transparent;
+}
+
+.topbar > .inici-glisse-topbar-host,
+.topbar > .inici-glisse-topbar-liquid {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.topbar > .inici-glisse-topbar-liquid {
+	z-index: 0;
+	overflow: hidden;
+	background:
+		radial-gradient(55% 150% at 12% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 66%),
+		radial-gradient(45% 120% at 88% 100%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 66%),
+		linear-gradient(120deg, transparent 20%, rgba(255, 255, 255, 0.06) 45%, transparent 70%);
+	background-size: 160% 160%, 160% 160%, 100% 100%;
+	background-position: 10% 10%, 90% 90%, 0 0;
+	animation: topbar-liquid 22s ease-in-out infinite alternate;
+}
+
+@keyframes topbar-liquid {
+	0% { background-position: 10% 10%, 90% 90%, 0 0; }
+	100% { background-position: 24% 22%, 76% 78%, 0 0; }
+}
+
+.topbar > .inici-glisse-topbar-host {
+	z-index: 1;
+	overflow: hidden;
+}
+
+.topbar > .inici-glisse-topbar-host .inici-glisse-topbar-glass[data-variant="regular"] {
+	position: absolute;
+	inset: 0;
+	--lg-blur: 12px;
+	--lg-saturate: 1.4;
+	--lg-glass-bend: 3;
+	--lg-glass-dispersion: 0.8;
+	--lg-rim-shine: 0.3;
+}
+
+.topbar > :not(.inici-glisse-topbar-host):not(.inici-glisse-topbar-liquid) {
+	position: relative;
+	z-index: 2;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	.topbar > .inici-glisse-topbar-host,
+	.topbar > .inici-glisse-topbar-liquid {
+		display: none;
+	}
+	.topbar.inici-glass-topbar-ready {
+		background: var(--surface);
+	}
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+	.topbar > .inici-glisse-topbar-host,
+	.topbar > .inici-glisse-topbar-liquid {
+		display: none;
+	}
+	.topbar.inici-glass-topbar-ready {
+		background: var(--surface);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.topbar > .inici-glisse-topbar-liquid {
+		animation: none;
+	}
+}
+
+/* "Ahora suena": ancho y altura estables para que el cristal no se reajuste
+   con cada línea de la letra. */
+.dynaura-island[data-type="live"] {
+	width: min(360px, 92vw) !important;
+}
+
+.dynaura-island[data-type="live"] .dynaura-inner {
+	width: 100% !important;
+	max-width: none;
+}
+
+.dynaura-island[data-type="live"] .dynaura-title {
+	max-width: min(235px, 58vw);
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.dynaura-island[data-type="live"] .dynaura-desc {
+	display: -webkit-box;
+	-webkit-line-clamp: 1;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.dynaura-island[data-type="live"] .dynaura-body {
+	max-height: 102px;
+	overflow: hidden;
+}

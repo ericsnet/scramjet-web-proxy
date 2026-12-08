@@ -63,6 +63,15 @@ if (!window.__proxyIslandBooted) {
 			.catch(() => {});
 	}
 
+	function attachGlisseTopbar() {
+		const topbar = document.querySelector(".topbar");
+		if (!topbar || topbar.classList.contains("inici-glass-topbar-ready")) return;
+		glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+		glisseGlassPromise
+			.then((mod) => mod?.attachTopbar?.(topbar))
+			.catch(() => {});
+	}
+
 	function placeIsland() {
 		if (!document.documentElement) return;
 		document.documentElement.style.setProperty("--island-top", "4px");
@@ -82,6 +91,7 @@ if (!window.__proxyIslandBooted) {
 		parentPanic();
 		placeIsland();
 		attachGlisseGlass();
+		attachGlisseTopbar();
 		document.addEventListener("fullscreenchange", () => {
 			parentIsland();
 			parentPanic();
@@ -108,7 +118,7 @@ if (!window.__proxyIslandBooted) {
 		try {
 			const url = new URL(location.href);
 			let changed = false;
-			for (const key of ["ok", "error", "notice"]) {
+			for (const key of ["ok", "error", "notice", "detail"]) {
 				if (url.searchParams.has(key)) {
 					url.searchParams.delete(key);
 					changed = true;
@@ -125,9 +135,30 @@ if (!window.__proxyIslandBooted) {
 	function splitMessage(text) {
 		const clean = String(text || "").replace(/\s+/g, " ").trim();
 		if (!clean) return { title: "" };
+		// "Ajustes guardados: chat, mantenimiento" -> título y detalle.
+		const colon = clean.indexOf(": ");
+		if (colon > 0 && colon < clean.length - 2) {
+			const title = clean.slice(0, colon).trim();
+			const description = clean.slice(colon + 2).trim();
+			if (title && description) return { title, description };
+		}
+		// "Acción completada. Detalle..." -> primera frase y resto.
+		const sentence = clean.match(/^(.{1,80}?[.!?])\s+(.+)$/);
+		if (sentence) {
+			return { title: sentence[1].trim(), description: sentence[2].trim() };
+		}
 		if (clean.length <= 72) return { title: clean };
 		const cut = clean.slice(0, 68).replace(/\s+\S*$/, "");
 		return { title: `${cut}…`, description: clean };
+	}
+
+	function urlDetail() {
+		try {
+			const value = new URL(location.href).searchParams.get("detail");
+			return value ? value.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+		} catch {
+			return "";
+		}
 	}
 
 	function showFlash(element, index) {
@@ -142,6 +173,7 @@ if (!window.__proxyIslandBooted) {
 		const options = {
 			id: `flash:${location.pathname}:${index}`,
 			...splitMessage(text),
+			...(urlDetail() ? { description: urlDetail() } : {}),
 			duration: tone === "error" ? 6500 : 4000,
 		};
 		try {

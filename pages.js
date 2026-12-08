@@ -3691,6 +3691,10 @@ export function chatPage({
     </div>
     <form method="post" action="/api/chat/messages" class="chat-composer" id="chat-form" autocomplete="off">
       <input type="hidden" name="channel" id="chat-channel-hidden" value="${esc(currentChannel)}">
+      <label class="chat-lyrics-choice" id="chat-lyrics-toggle" hidden>
+        <input type="checkbox" id="chat-include-lyrics" checked>
+        <span>Incluir letras</span>
+      </label>
       <label class="chat-attach" for="chat-file" title="Adjuntar archivo" aria-label="Adjuntar archivo">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
       </label>
@@ -5392,6 +5396,7 @@ export function settingsPage({
 ${adminTabs("settings")}
 <form method="post" action="/api/admin/settings" autocomplete="off">
 <input type="hidden" name="revision" value="${esc(settings.revision || "")}">
+<input type="hidden" name="_changed" id="settings-changed" value="">
 <div class="card">
   <h1>Ajustes</h1>
   <p class="muted">Los cambios se aplican sin reiniciar la aplicación.</p>
@@ -5700,6 +5705,53 @@ function addLink() {
 const settingsForm = document.querySelector('form[action="/api/admin/settings"]');
 if (settingsForm) settingsForm.reset();
 if (settingsForm) {
+  const changedField = document.getElementById("settings-changed");
+  const nameLabels = {
+    linkLabel: "Enlaces rápidos",
+    linkUrl: "Enlaces rápidos",
+    linkIcon: "Enlaces rápidos",
+    blockedSites: "Sitios bloqueados",
+    allowedSites: "Sitios permitidos",
+    categories: "Categorías",
+    categoryMessageAdult: "Mensaje de categoría",
+    categoryMessageGambling: "Mensaje de categoría",
+    categoryMessageSocial: "Mensaje de categoría",
+  };
+  const fieldLabel = (el) => {
+    if (nameLabels[el.name]) return nameLabels[el.name];
+    const text = el.labels?.[0]?.textContent || "";
+    if (text.trim()) return text.replace(/\\s+/g, " ").trim().slice(0, 80);
+    if (el.id) {
+      const label = settingsForm.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (label?.textContent?.trim()) {
+        return label.textContent.replace(/\\s+/g, " ").trim().slice(0, 80);
+      }
+    }
+    return el.getAttribute("aria-label") || el.name || "";
+  };
+  const collectChanged = () => {
+    const changed = [];
+    for (const el of settingsForm.elements) {
+      if (!el.name || el.type === "hidden" || el.disabled) continue;
+      if (["submit", "button", "reset", "file"].includes(el.type)) continue;
+      let isChanged = false;
+      if (el.type === "checkbox" || el.type === "radio") {
+        isChanged = el.checked !== el.defaultChecked;
+      } else if (el.tagName === "SELECT") {
+        const now = [...el.selectedOptions].map((option) => option.value).join("\\u0000");
+        const initial = [...el.options]
+          .filter((option) => option.defaultSelected)
+          .map((option) => option.value)
+          .join("\\u0000");
+        isChanged = now !== initial;
+      } else {
+        isChanged = el.value !== el.defaultValue;
+      }
+      if (isChanged) changed.push(fieldLabel(el));
+    }
+    const unique = [...new Set(changed)].filter(Boolean);
+    return unique.slice(0, 12).join(", ") + (unique.length > 12 ? " (+" + (unique.length - 12) + ")" : "");
+  };
   const search = document.getElementById("settings-search");
   const blocks = [...document.querySelectorAll(".settings-block")];
   const empty = document.getElementById("settings-empty");
@@ -5721,7 +5773,10 @@ if (settingsForm) {
   settingsForm.addEventListener("change", (event) => {
     if (event.target.id !== "settings-search") updateDirty(true);
   });
-  settingsForm.addEventListener("submit", () => updateDirty(false));
+  settingsForm.addEventListener("submit", () => {
+    updateDirty(false);
+    if (changedField) changedField.value = collectChanged();
+  });
   if (search) {
     search.addEventListener("keydown", (event) => {
       if (event.key === "Enter") event.preventDefault();

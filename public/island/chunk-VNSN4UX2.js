@@ -582,9 +582,11 @@ function createToaster(initial = {}) {
     remaining = (_b = n.duration) != null ? _b : 0;
     restart(bar);
     bar.style.animationDuration = ((_c = n.duration) != null ? _c : 0) + "ms";
-    if (!pinned) setExpanded(false);
-    clearTimeout(expandT);
-    if (hasBody()) expandT = setTimeout(() => setExpanded(true), 450);
+    if (!same) {
+      if (!pinned) setExpanded(false);
+      clearTimeout(expandT);
+      if (hasBody()) expandT = setTimeout(() => setExpanded(true), 450);
+    }
     sync();
   }
   function leave() {

@@ -293,10 +293,10 @@
 			const rawText = String(message.text || "").trim();
 			const text = song
 				? mentioned
-					? `Canción: ${songTitle}`
+					? songTitle
 					: /^https?:\/\//i.test(rawText)
-						? "Canción compartida"
-						: rawText.slice(0, 180) || "Canción compartida"
+						? songTitle || "Enlace compartido"
+						: rawText.slice(0, 180) || songTitle || "Enlace compartido"
 				: String(
 						rawText || (audio ? "Audio" : message.attachment ? "Archivo adjunto" : ""),
 					).slice(0, 180);

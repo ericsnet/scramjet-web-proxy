@@ -99,7 +99,7 @@ export async function readSongFromBuffer(buffer, { mime = "", name = "", duratio
 	return { title, artist, album, duration: seconds, embedded };
 }
 
-export async function enrichSongMetadata(song = {}) {
+export async function enrichSongMetadata(song = {}, { lyrics: wantLyrics = true } = {}) {
 	const { embedded: _embedded, ...rest } = song;
 	const title = cleanSongText(song.title);
 	const artist = cleanSongText(song.artist);
@@ -119,8 +119,8 @@ export async function enrichSongMetadata(song = {}) {
 		};
 	}
 	const key = songKey({ title, artist, album, duration });
-	let lyrics = getCachedLyrics(key);
-	if (!lyrics) {
+	let lyrics = wantLyrics ? getCachedLyrics(key) : null;
+	if (wantLyrics && !lyrics) {
 		lyrics = await lookupLyrics({
 			title,
 			artist,
@@ -131,7 +131,7 @@ export async function enrichSongMetadata(song = {}) {
 		});
 	}
 	const hasLyrics = Boolean(
-		lyrics && !lyrics.none && ((lyrics.synced?.length || 0) > 0 || lyrics.plain),
+		wantLyrics && lyrics && !lyrics.none && ((lyrics.synced?.length || 0) > 0 || lyrics.plain),
 	);
 	return {
 		...rest,
@@ -139,11 +139,11 @@ export async function enrichSongMetadata(song = {}) {
 		artist,
 		album,
 		duration,
-		lyricsKey: key,
+		lyricsKey: hasLyrics ? key : "",
 		hasLyrics,
-		source: lyrics?.source || "",
-		sourceUrl: lyrics?.url || "",
-		url: song.url || lyrics?.url || "",
+		source: hasLyrics ? lyrics?.source || "" : "",
+		sourceUrl: hasLyrics ? lyrics?.url || "" : "",
+		url: song.url || (hasLyrics ? lyrics?.url : "") || "",
 	};
 }
 
@@ -215,12 +215,12 @@ export async function resolveSongLink(url) {
 	return null;
 }
 
-export async function enrichMessageSong(message) {
+export async function enrichMessageSong(message, options = {}) {
 	if (!message || message.attachment?.song) return message;
 	const link = findSongLink(message.text);
 	if (!link) return message;
 	const info = await resolveSongLink(link);
 	if (!info) return message;
-	message.song = await enrichSongMetadata(info);
+	message.song = await enrichSongMetadata(info, options);
 	return message;
 }

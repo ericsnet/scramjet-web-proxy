@@ -46,3 +46,29 @@ export async function attach(island) {
 	);
 	island.classList.add("inici-glass-ready");
 }
+
+export async function attachTopbar(topbar) {
+	if (!topbar || topbar.__iniciGlisseTopbar) return;
+	topbar.__iniciGlisseTopbar = true;
+	const cssReady = await ensureCss();
+	if (!cssReady || !topbar.isConnected) {
+		topbar.__iniciGlisseTopbar = false;
+		return;
+	}
+	const liquid = document.createElement("div");
+	liquid.className = "inici-glisse-topbar-liquid";
+	liquid.setAttribute("data-glisse-backdrop", "");
+	liquid.setAttribute("aria-hidden", "true");
+	const host = document.createElement("div");
+	host.className = "inici-glisse-topbar-host";
+	host.setAttribute("aria-hidden", "true");
+	topbar.prepend(liquid, host);
+	const root = createRoot(host);
+	root.render(
+		createElement(Glass, {
+			variant: "regular",
+			className: "inici-glisse-topbar-glass",
+		}),
+	);
+	topbar.classList.add("inici-glass-topbar-ready");
+}

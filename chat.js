@@ -746,7 +746,7 @@ function parseWaveform(value) {
 export async function saveChatUpload(
 	username,
 	buffer,
-	{ name = "archivo", type = "", duration = 0, waveform = "" } = {},
+	{ name = "archivo", type = "", duration = 0, waveform = "", includeLyrics = true } = {},
 ) {
 	if (!Buffer.isBuffer(buffer) || !buffer.length) return { error: "empty" };
 	if (buffer.length > MAX_FILE) return { error: "too_large" };
@@ -809,7 +809,9 @@ export async function saveChatUpload(
 				name: upload.name,
 				duration: seconds,
 			});
-			if (meta.title || meta.artist) upload.song = await enrichSongMetadata(meta);
+			if (meta.title || meta.artist) {
+				upload.song = await enrichSongMetadata(meta, { lyrics: includeLyrics });
+			}
 		} catch (err) {
 			console.error("[chat] no se pudo analizar la canción:", err.message);
 		}

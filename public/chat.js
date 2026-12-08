@@ -14,6 +14,8 @@
 	const errorEl = document.getElementById("chat-error");
 	const fileInput = document.getElementById("chat-file");
 	const fileName = document.getElementById("chat-file-name");
+	const lyricsChoice = document.getElementById("chat-lyrics-toggle");
+	const includeLyrics = document.getElementById("chat-include-lyrics");
 	const micButton = document.getElementById("chat-mic");
 	const recorderBar = document.getElementById("chat-recorder");
 	const recTimeEl = document.getElementById("chat-rec-time");
@@ -55,6 +57,18 @@
 	let inFlight = false;
 	let stopped = false;
 	let selectedFile = null;
+	const SONG_LINK_RE =
+		/https?:\/\/(?:open\.spotify\.com\/(?:intl-[a-z]{2}\/)?track\/|(?:www\.|music\.)?youtube\.com\/watch\?|youtu\.be\/)/i;
+	const isSongLink = (value) => SONG_LINK_RE.test(String(value || ""));
+	function updateLyricsChoice() {
+		const audio = Boolean(
+			selectedFile && String(selectedFile.type || "").startsWith("audio/"),
+		);
+		const link = !selectedFile && isSongLink(input?.value || "");
+		const show = audio || link;
+		if (lyricsChoice) lyricsChoice.hidden = !show;
+		if (!show && includeLyrics) includeLyrics.checked = true;
+	}
 	let activeAudio = null;
 	const lyricsClientCache = new Map();
 	let cooldownUntil = 0;
@@ -1788,7 +1802,7 @@
 		forceScroll = true;
 		refresh();
 	}
-	function uploadFile(file, onProgress, duration = 0, waveform = "") {
+	function uploadFile(file, onProgress, duration = 0, waveform = "", includeLyrics = true) {
 		return new Promise((resolve, reject) => {
 			const xhr = new XMLHttpRequest();
 			xhr.open("POST", "/api/chat/upload");
@@ -1797,6 +1811,7 @@
 			xhr.setRequestHeader("X-File-Type", file.type || "application/octet-stream");
 			if (duration) xhr.setRequestHeader("X-Duration", String(Math.round(duration)));
 			if (waveform) xhr.setRequestHeader("X-Waveform", waveform);
+			xhr.setRequestHeader("X-Include-Lyrics", includeLyrics ? "1" : "0");
 			xhr.setRequestHeader("Accept", "application/json");
 			xhr.upload.onprogress = (event) => {
 				if (event.lengthComputable && onProgress) {
@@ -1843,14 +1858,14 @@
 		const uploadId = `chat-upload:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 		let islandUpload = false;
 		let lookupShown = false;
-		const songLink =
-			!selectedFile &&
-			/https?:\/\/(?:open\.spotify\.com\/(?:intl-[a-z]{2}\/)?track\/|(?:www\.|music\.)?youtube\.com\/watch\?|youtu\.be\/)/i.test(
-				String(text || ""),
-			);
+		const wantLyrics = !includeLyrics || includeLyrics.checked;
+		const songLink = !selectedFile && isSongLink(text);
 		const linkIslandId = `chat-link:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 		if (songLink && island?.loading) {
-			island.loading({ id: linkIslandId, title: "Buscando letras…" });
+			island.loading({
+				id: linkIslandId,
+				title: wantLyrics ? "Buscando letras…" : "Buscando canción…",
+			});
 		}
 		if (selectedFile) {
 			if (selectedFile.size > 5 * 1024 * 1024) throw new Error("El archivo supera 5 MB.");
@@ -1886,7 +1901,7 @@
 							) {
 								lookupShown = true;
 								island.update(uploadId, {
-									title: "Buscando letras…",
+									title: wantLyrics ? "Buscando letras…" : "Analizando audio…",
 									trailing: "100%",
 								});
 							}
@@ -1896,17 +1911,18 @@
 					},
 					analysis?.duration || 0,
 					analysis?.waveform?.length ? analysis.waveform.join(",") : "",
+					wantLyrics,
 				);
 				attachment = data.upload.id;
 				const song = data.upload?.song;
 				if (islandUpload) {
 					island.update(uploadId, {
 						title: song?.hasLyrics ? "Letras encontradas" : "Archivo subido",
-						description: song?.hasLyrics
+						description: song?.title
 							? song.artist
 								? `${song.artist} - ${song.title}`
 								: song.title
-							: "Enviando mensaje…",
+							: selectedFile.name,
 						progress: undefined,
 						trailing: undefined,
 					});
@@ -1941,6 +1957,7 @@
 					channel: channelId,
 					attachment,
 					reply: replyTarget?.id || "",
+					includeLyrics: wantLyrics ? "1" : "0",
 				}),
 			});
 		} catch (error) {
@@ -1989,7 +2006,7 @@
 					? song.artist
 						? `${song.artist} - ${song.title}`
 						: song.title
-					: "Canción compartida",
+					: String(text || "").slice(0, 180) || "Enlace compartido",
 				duration: 4000,
 			});
 		}
@@ -2034,6 +2051,7 @@
 		}
 		selectedFile = file;
 		if (fileName) fileName.textContent = `${file.name} · ${Math.ceil(file.size / 1024)} KB`;
+		updateLyricsChoice();
 	}
 	const MAX_AUDIO_SECONDS = 120;
 	let recorder = null;
@@ -2468,6 +2486,7 @@
 	recSend?.addEventListener("click", sendRecording);
 	recCancel?.addEventListener("click", cancelRecording);
 	initAudioPlayers();
+	input?.addEventListener("input", updateLyricsChoice);
 	if (fileInput) {
 		fileInput.addEventListener("change", () => {
 			selectFile(fileInput.files?.[0] || null);
@@ -2531,6 +2550,7 @@
 				selectedFile = null;
 				if (fileInput) fileInput.value = "";
 				if (fileName) fileName.textContent = "";
+				updateLyricsChoice();
 				if (counter) counter.textContent = "0";
 				if (data.message) appendMessages([data.message]);
 				await refresh();

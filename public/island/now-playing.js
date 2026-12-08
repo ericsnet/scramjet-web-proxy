@@ -82,11 +82,8 @@
 		const title = info.artist ? `${info.artist} - ${info.title}` : info.title;
 		const description =
 			line ||
-			(info.generic
-				? media.tagName === "VIDEO"
-					? "Reproduciendo vídeo"
-					: "Reproduciendo audio"
-				: "Canción");
+			info.title ||
+			(media.tagName === "VIDEO" ? "Reproduciendo vídeo" : "Reproduciendo audio");
 		const hasSynced = Boolean(info.lyrics?.synced?.length);
 		const payload = {
 			id: "now-playing",

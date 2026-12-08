@@ -4079,6 +4079,7 @@ app.get("/api/chat/messages", (req, res) => {
 
 app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 	const json = wantsChatJson(req);
+	const includeLyrics = String(req.body.includeLyrics ?? "1") !== "0";
 	const requestedChannel = String(req.body.channel || "").trim();
 	if (!requestedChannel) {
 		if (!json) return res.redirect(303, "/chat?error=channel_required");
@@ -4105,7 +4106,7 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 		const candidate = { ...result.message };
 		try {
 			await Promise.race([
-				enrichMessageSong(candidate),
+				enrichMessageSong(candidate, { lyrics: includeLyrics }),
 				new Promise((_, reject) => setTimeout(() => reject(new Error("lyrics timeout")), 7000)),
 			]);
 			if (candidate.song) {
@@ -4304,6 +4305,7 @@ app.post(
 		type: req.headers["x-file-type"],
 		duration: req.headers["x-duration"],
 		waveform: req.headers["x-waveform"],
+		includeLyrics: String(req.headers["x-include-lyrics"] ?? "1") !== "0",
 	});
 	if (result.error) {
 		const status =
@@ -7145,7 +7147,16 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 	}
 	trimActivity();
 	audit(req, "settings.save");
-	res.redirect(303, "/admin/settings?ok=saved");
+	const changed = String(req.body._changed || "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 500);
+	res.redirect(
+		303,
+		changed
+			? `/admin/settings?ok=saved&detail=${encodeURIComponent(changed)}`
+			: "/admin/settings?ok=saved",
+	);
 });
 
 app.post("/api/admin/settings/reset", requireAdmin, sameOrigin, (req, res) => {
