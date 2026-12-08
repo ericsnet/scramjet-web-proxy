@@ -172,6 +172,18 @@ if (!window.__proxyIslandBooted) {
 
 	window.ProxyIsland = api;
 
+	document.addEventListener("submit", (event) => {
+		if (event.defaultPrevented) return;
+		const form = event.target;
+		if (!(form instanceof HTMLFormElement)) return;
+		const label = form.dataset.islandBusy;
+		if (!label) return;
+		api.loading({
+			id: form.dataset.islandBusyId || `form:${label}`,
+			title: label,
+		});
+	});
+
 	function boot() {
 		watchPlacement();
 		handleFlashes();

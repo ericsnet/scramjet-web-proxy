@@ -5313,7 +5313,7 @@ ${adminTabs("settings")}
     <p class="hint">El límite de ancho de banda es por usuario y suma subida y bajada; ${esc(settings.proxyBandwidthPerUserKbps ?? 25000)} Kbps ≈ ${esc(Math.round((settings.proxyBandwidthPerUserKbps ?? 25000) / 1000))} Mbps (0 = sin límite). El vídeo de los CDN conocidos usa un cupo aparte para que las miniaturas no le quiten velocidad al reproductor. Un stream es una conexión de red de la web (imágenes, vídeo, juegos…). Si hay muchos usuarios, baja el ancho de banda o los streams antes que el búfer.</p>
     <p class="hint">La cuenta del creador queda fuera de estos límites: sin tope de ancho de banda, streams ni conexiones, aunque el grupo tenga reglas más bajas.</p>
     <p class="hint">Lista real de bloqueo: <b>${esc(adblock.count || 0)}</b> dominios${adblock.updatedAt ? ` · actualizada ${esc(fmtDate(adblock.updatedAt))}` : " · pendiente de descargar"}.</p>
-    <form method="post" action="/api/admin/adblock/update" style="margin-top:8px">
+    <form method="post" action="/api/admin/adblock/update" style="margin-top:8px" data-island-busy="Actualizando lista…">
       <button class="small" type="submit">Actualizar lista de anuncios</button>
     </form>
   </div>
@@ -5842,7 +5842,7 @@ ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
   <h2>Copias de seguridad</h2>
   <p class="muted">Cifradas con AES-256-GCM. No incluyen hashes de contraseña, notas, IPs, mensajes de bloqueo ni historial/chat. Al restaurar se conservan las contraseñas actuales de las cuentas existentes.</p>
   <div class="actions" style="margin-bottom:14px">
-    <form method="post" action="/api/admin/backup/create">
+    <form method="post" action="/api/admin/backup/create" data-island-busy="Creando copia…">
       <button class="small" type="submit">Crear copia ahora</button>
     </form>
   </div>
@@ -5869,7 +5869,7 @@ ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
     <input name="password" type="password" placeholder="Tu contraseña" required aria-label="Contraseña para descargar">
     <button class="small" type="submit">Descargar cifrada</button>
   </form>
-  <form method="post" action="/api/admin/backup/restore" style="margin-top:16px"
+  <form method="post" action="/api/admin/backup/restore" style="margin-top:16px" data-island-busy="Restaurando copia…"
     onsubmit="return confirm('¿Restaurar esta copia? Se sobrescribirán los datos actuales.')">
     <label for="restore-name">Restaurar copia</label>
     <select id="restore-name" name="name" required>
