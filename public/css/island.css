@@ -183,6 +183,4 @@
 	overflow: hidden;
 }
 
-.dynaura-island[data-type="live"] .inici-glisse-glass[data-variant="clear"] {
-	--lg-glass-dispersion: 0;
-}
+
