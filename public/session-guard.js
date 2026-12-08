@@ -39,6 +39,27 @@
 			} catch {}
 			leave(reason);
 		});
+		source.addEventListener("security-alert", (event) => {
+			let detail = {};
+			try {
+				detail = JSON.parse(event.data) || {};
+			} catch {}
+			const island = window.ProxyIsland;
+			if (island?.warning) {
+				const where = [detail.browser, detail.ip].filter(Boolean).join(" · ");
+				island.warning("Nuevo inicio de sesión", {
+					description: where || "Desde otro dispositivo.",
+					duration: null,
+					button: {
+						title: "Ver sesiones",
+						onClick: () => {
+							location.href = "/account";
+						},
+					},
+				});
+			}
+			window.dispatchEvent(new CustomEvent("inici:security-alert", { detail }));
+		});
 		source.addEventListener("chat-update", (event) => {
 			let detail = {};
 			try {

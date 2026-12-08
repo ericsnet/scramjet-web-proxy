@@ -179,6 +179,11 @@ function groupAvatar(name, className = "group-avatar") {
 }
 
 function shell(title, body, { topbar = "", chatFab = true, wide = false, full = false, head = "", user = null } = {}) {
+	// Los avisos de ?ok= / ?error= se muestran en la isla y se ocultan del HTML.
+	body = body.replace(
+		/class="msg (ok|error)"/g,
+		'class="msg $1" data-island-flash="$1"',
+	);
 	const bodyClass = `app-body${topbar ? "" : " auth-shell"}${full ? " layout-chat chat-body" : ""}`;
 	const usageOn = !!topbar && !!user && getSettings().usageAnalytics !== false && !user.usageOptOut;
 	const readOnly = sharedDataReadOnly();
@@ -212,6 +217,9 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/tokens.css")}">
 <link rel="stylesheet" href="${asset("css/base.css")}">
 <link rel="stylesheet" href="${asset("css/app.css")}">
+<link rel="stylesheet" href="${asset("island/styles.css")}">
+<link rel="stylesheet" href="${asset("css/island.css")}">
+<script type="module" src="${asset("island/boot.js")}"></script>
 ${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="/announcements.js" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
@@ -1380,7 +1388,7 @@ export function accountPage({
 	const body = `
 ${
 	forced
-		? '<p class="msg error" style="margin-top:0">Debes cambiar tu contraseña antes de seguir usando el proxy.</p>'
+		? '<p class="msg error force-password" style="margin-top:0">Debes cambiar tu contraseña antes de seguir usando el proxy.</p>'
 		: ""
 }
 <div class="card" style="max-width:620px;margin:0 auto">
@@ -1422,7 +1430,7 @@ ${
   <h2>Verificación en dos pasos (MFA)</h2>
   ${
 		mfa.enabled
-			? `<p class="msg ok">MFA activada. Códigos de recuperación disponibles: ${esc(mfa.recoveryRemaining ?? 0)}.</p>
+			? `<p class="msg ok mfa-ok">MFA activada. Códigos de recuperación disponibles: ${esc(mfa.recoveryRemaining ?? 0)}.</p>
   <div class="grid">
     <form method="post" action="/api/account/mfa/recovery">
       <label for="mfa-recovery-current">Contraseña actual</label>
@@ -2124,7 +2132,7 @@ export function agendaAdminPage({
 		)
 		.join("");
 	const importBox = importResult
-		? `<div class="msg ${importResult.errors?.length ? "warn" : "ok"}">
+		? `<div class="msg ${importResult.errors?.length ? "warn" : "ok"} import-result">
   <p>Importadas ${esc(importResult.created)} · saltadas ${esc(importResult.skipped)} · errores ${esc(importResult.errors?.length || 0)}.</p>
   ${importResult.errors?.length ? `<ul>${importResult.errors.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>` : ""}
 </div>`
@@ -2421,6 +2429,23 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	const showSaveActions = (force, reload) => {
 		if (forceSaveButton) forceSaveButton.hidden = !force;
 		if (reloadSaveButton) reloadSaveButton.hidden = !reload;
+	};
+	let saveIslandActive = false;
+	const saveIsland = (tone, title, description = "", extra = {}) => {
+		const app = window.ProxyIsland;
+		if (!app) return;
+		const payload = { id: "eagler-save", title, description, ...extra };
+		if (!saveIslandActive) {
+			app.loading({
+				...payload,
+				onDismiss: () => {
+					saveIslandActive = false;
+				},
+			});
+			saveIslandActive = true;
+			if (tone === "loading") return;
+		}
+		app.update("eagler-save", { type: tone, ...payload });
 	};
 	if (!frame) return;
 
@@ -2755,6 +2780,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 	});
 	saveButton?.addEventListener("click", () => {
 		if (saveStatus) saveStatus.textContent = "Guardando mundo...";
+		saveIsland("loading", "Guardando mundo…");
 		try {
 			const cloud = frame.contentWindow?.__eaglercraftCloud;
 			if (cloud && typeof cloud.upload === "function") {
@@ -2777,11 +2803,13 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 			return;
 		}
 		if (saveStatus) saveStatus.textContent = "Sobrescribiendo la versión del servidor...";
+		saveIsland("loading", "Sobrescribiendo el servidor…");
 		showSaveActions(false, false);
 		cloud.upload(true, { force: true });
 	});
 	reloadSaveButton?.addEventListener("click", () => {
 		if (saveStatus) saveStatus.textContent = "Recargando desde el servidor...";
+		saveIsland("info", "Recargando desde el servidor…", "", { duration: 4000 });
 		showSaveActions(false, false);
 		frame.src = frame.src;
 	});
@@ -2881,37 +2909,67 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 			: "";
 		const status = event.data.status;
 		if (status === "conflict") {
-			saveStatus.textContent =
+			const text =
 				"Conflicto: otro dispositivo guardó cambios." +
 				(time ? " Última versión: " + time + "." : "") +
 				" Puedes recargar la versión del servidor o sobrescribirla con la de este dispositivo.";
+			saveStatus.textContent = text;
+			saveIsland("warning", "Conflicto al guardar", text, {
+				duration: null,
+				button: {
+					title: "Ver opciones",
+					onClick: () =>
+						saveStatus?.scrollIntoView({ behavior: "smooth", block: "center" }),
+				},
+			});
 			showSaveActions(true, true);
 			return;
 		}
 		if (status === "remote") {
-			saveStatus.textContent =
+			const text =
 				"Hay una versión más nueva en el servidor" +
 				(time ? " (" + time + ")" : "") +
 				". Recarga el mundo para cargarla.";
+			saveStatus.textContent = text;
+			saveIsland("info", "Versión más nueva", text, {
+				duration: null,
+				button: {
+					title: "Ver opciones",
+					onClick: () =>
+						saveStatus?.scrollIntoView({ behavior: "smooth", block: "center" }),
+				},
+			});
 			showSaveActions(false, true);
 			return;
 		}
 		if (status === "saved") {
-			saveStatus.textContent =
-				"Mundo guardado en el servidor" + (time ? " · " + time : "") + ".";
+			const text = "Mundo guardado en el servidor" + (time ? " · " + time : "") + ".";
+			saveStatus.textContent = text;
+			saveIsland("success", "Mundo guardado", time ? "Última versión: " + time : "", {
+				duration: 3500,
+			});
 			showSaveActions(false, false);
 			return;
 		}
 		if (status === "empty") {
 			saveStatus.textContent = "No hay ningún mundo que guardar todavía.";
+			saveIsland("info", "No hay mundo que guardar", "", { duration: 5000 });
 			showSaveActions(false, false);
 			return;
 		}
 		if (status === "error") {
 			saveStatus.textContent = "No se pudo guardar el mundo.";
+			saveIsland("error", "No se pudo guardar el mundo", "", {
+				duration: 6500,
+				button: {
+					title: "Reintentar",
+					onClick: () => saveButton?.click(),
+				},
+			});
 			return;
 		}
 		saveStatus.textContent = "Guardando mundo...";
+		saveIsland("loading", "Guardando mundo…");
 	});
 	window.addEventListener("message", async (event) => {
 		if (event.source !== frame.contentWindow || event.origin !== location.origin) return;
@@ -3894,6 +3952,11 @@ export function announcementsPage({
     const file = fileInput.files && fileInput.files[0];
     if (!file) return;
     if (uploadStatus) uploadStatus.textContent = "Subiendo imagen...";
+    window.ProxyIsland?.loading({
+      id: "announcement-upload",
+      title: "Subiendo imagen",
+      description: file.name,
+    });
     try {
       const data = new FormData();
       data.append("image", file);
@@ -3909,8 +3972,16 @@ export function announcementsPage({
       editor.focus();
       document.execCommand("insertImage", false, result.url);
       if (uploadStatus) uploadStatus.textContent = "Imagen insertada.";
+      window.ProxyIsland?.success("Imagen insertada", {
+        id: "announcement-upload",
+        duration: 3000,
+      });
     } catch (err) {
       if (uploadStatus) uploadStatus.textContent = err.message || "Error al subir la imagen.";
+      window.ProxyIsland?.error(err.message || "Error al subir la imagen.", {
+        id: "announcement-upload",
+        duration: 6500,
+      });
     } finally {
       fileInput.value = "";
     }
@@ -5534,7 +5605,7 @@ ${adminTabs("audit", user.role)}
 <div class="card">
   <h1>Auditoría</h1>
   <p class="muted">Registro de accesos y acciones de administración. Últimos 300 eventos filtrados.</p>
-  ${integrity.ok ? `<p class="msg ok">Cadena de integridad verificada (${esc(integrity.count)} eventos).</p>` : `<p class="msg error">La cadena de auditoría está rota en el evento ${esc(integrity.index)}. Revisa si alguien ha modificado <code>data/audit.json</code>. Si hiciste una limpieza manual, ejecuta <code>npm run audit:rebuild</code>.</p>`}
+  ${integrity.ok ? `<p class="msg ok integrity-ok">Cadena de integridad verificada (${esc(integrity.count)} eventos).</p>` : `<p class="msg error integrity-error">La cadena de auditoría está rota en el evento ${esc(integrity.index)}. Revisa si alguien ha modificado <code>data/audit.json</code>. Si hiciste una limpieza manual, ejecuta <code>npm run audit:rebuild</code>.</p>`}
   <form method="get" action="/admin/audit" class="filter">
     <select name="actor" aria-label="Filtrar por usuario">
       <option value="">Todos los usuarios</option>
@@ -5667,6 +5738,7 @@ export function systemPage({
 	url = "",
 	backups = [],
 	nodes = {},
+	notice = "",
 } = {}) {
 	const serviceRow = (name, state) =>
 		`<tr><td><strong>${esc(name)}</strong></td><td><span class="badge${state === "active" ? " current" : " blocked"}">${esc(state)}</span></td></tr>`;
@@ -5687,6 +5759,7 @@ export function systemPage({
 
 	const body = `
 ${adminTabs("system")}
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 <div class="card">
   <h1>Sistema</h1>
   <p class="muted">Estado del servidor y del proxy.</p>

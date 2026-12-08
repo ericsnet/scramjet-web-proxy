@@ -120,7 +120,12 @@
 		element.textContent = channelIcon(channel);
 	}
 
-	function showError(text) {
+	function showError(text, { islandShown = false } = {}) {
+		if (islandShown) return;
+		if (window.ProxyIsland?.error) {
+			window.ProxyIsland.error(text);
+			return;
+		}
 		if (!errorEl) return;
 		errorEl.textContent = text;
 		errorEl.hidden = false;
@@ -1473,39 +1478,108 @@
 			return data;
 		}
 		let attachment = "";
+		const island = window.ProxyIsland;
+		const uploadId = `chat-upload:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+		let islandUpload = false;
 		if (selectedFile) {
 			if (selectedFile.size > 5 * 1024 * 1024) throw new Error("El archivo supera 5 MB.");
 			let analysis = null;
 			if (String(selectedFile.type || "").startsWith("audio/")) {
 				analysis = await analyzeAudio(selectedFile);
 			}
-			if (uploadProgress) uploadProgress.hidden = false;
-			if (uploadBar) uploadBar.style.width = "0%";
+			if (island?.progress) {
+				island.progress({
+					id: uploadId,
+					title: "Subiendo archivo",
+					description: selectedFile.name,
+					value: 0,
+				});
+				islandUpload = true;
+			} else {
+				if (uploadProgress) uploadProgress.hidden = false;
+				if (uploadBar) uploadBar.style.width = "0%";
+			}
 			try {
 				const data = await uploadFile(
 					selectedFile,
 					(percent) => {
-						if (uploadBar) uploadBar.style.width = `${percent}%`;
+						if (islandUpload) {
+							island.update(uploadId, {
+								progress: percent / 100,
+								trailing: `${percent}%`,
+							});
+						} else if (uploadBar) {
+							uploadBar.style.width = `${percent}%`;
+						}
 					},
 					analysis?.duration || 0,
 					analysis?.waveform?.length ? analysis.waveform.join(",") : "",
 				);
 				attachment = data.upload.id;
+				if (islandUpload) {
+					island.update(uploadId, {
+						title: "Archivo subido",
+						description: "Enviando mensaje…",
+						progress: undefined,
+						trailing: undefined,
+					});
+				}
+			} catch (error) {
+				if (islandUpload) {
+					island.update(uploadId, {
+						type: "error",
+						title: "No se pudo subir",
+						description: error.message,
+						progress: undefined,
+						trailing: undefined,
+						duration: 6500,
+					});
+					error.islandShown = true;
+				}
+				throw error;
 			} finally {
-				if (uploadProgress) uploadProgress.hidden = true;
-				if (uploadBar) uploadBar.style.width = "0%";
+				if (!islandUpload) {
+					if (uploadProgress) uploadProgress.hidden = true;
+					if (uploadBar) uploadBar.style.width = "0%";
+				}
 			}
 		}
-		const data = await request("/api/chat/messages", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				text,
-				channel: channelId,
-				attachment,
-				reply: replyTarget?.id || "",
-			}),
-		});
+		let data;
+		try {
+			data = await request("/api/chat/messages", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					text,
+					channel: channelId,
+					attachment,
+					reply: replyTarget?.id || "",
+				}),
+			});
+		} catch (error) {
+			if (islandUpload) {
+				island.update(uploadId, {
+					type: "error",
+					title: "No se pudo enviar",
+					description: error.message,
+					progress: undefined,
+					trailing: undefined,
+					duration: 6500,
+				});
+				error.islandShown = true;
+			}
+			throw error;
+		}
+		if (islandUpload) {
+			island.update(uploadId, {
+				type: "success",
+				title: "Mensaje enviado",
+				description: selectedFile.name,
+				progress: undefined,
+				trailing: undefined,
+				duration: 3000,
+			});
+		}
 		clearContext();
 		return data;
 	}
@@ -1856,8 +1930,21 @@
 			recSend.textContent = "Enviando…";
 		}
 		clearError();
-		if (uploadProgress) uploadProgress.hidden = false;
-		if (uploadBar) uploadBar.style.width = "0%";
+		const island = window.ProxyIsland;
+		const uploadId = `chat-recording:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+		let islandUpload = false;
+		if (island?.progress) {
+			island.progress({
+				id: uploadId,
+				title: "Subiendo audio",
+				description: "Preparando el mensaje…",
+				value: 0,
+			});
+			islandUpload = true;
+		} else {
+			if (uploadProgress) uploadProgress.hidden = false;
+			if (uploadBar) uploadBar.style.width = "0%";
+		}
 		try {
 			const type = recBlob.type || "audio/webm";
 			const ext = type.includes("ogg")
@@ -1880,11 +1967,26 @@
 			const uploaded = await uploadFile(
 				file,
 				(percent) => {
-					if (uploadBar) uploadBar.style.width = `${percent}%`;
+					if (islandUpload) {
+						island.update(uploadId, {
+							progress: percent / 100,
+							trailing: `${percent}%`,
+						});
+					} else if (uploadBar) {
+						uploadBar.style.width = `${percent}%`;
+					}
 				},
 				recDuration,
 				recWaveform.length ? recWaveform.join(",") : "",
 			);
+			if (islandUpload) {
+				island.update(uploadId, {
+					title: "Audio subido",
+					description: "Enviando mensaje…",
+					progress: undefined,
+					trailing: undefined,
+				});
+			}
 			const caption = (input?.value || "").trim();
 			const data = await request("/api/chat/messages", {
 				method: "POST",
@@ -1896,6 +1998,15 @@
 					reply: replyTarget?.id || "",
 				}),
 			});
+			if (islandUpload) {
+				island.update(uploadId, {
+					type: "success",
+					title: "Audio enviado",
+					progress: undefined,
+					trailing: undefined,
+					duration: 3000,
+				});
+			}
 			resetRecorder();
 			clearContext();
 			if (input) input.value = "";
@@ -1905,15 +2016,28 @@
 			await refreshChannels();
 			scrollBottom(true);
 		} catch (error) {
-			showError(error.message);
+			if (islandUpload) {
+				island.update(uploadId, {
+					type: "error",
+					title: "No se pudo enviar el audio",
+					description: error.message,
+					progress: undefined,
+					trailing: undefined,
+					duration: 6500,
+				});
+				error.islandShown = true;
+			}
+			showError(error.message, { islandShown: error.islandShown });
 			if (recSend) {
 				recSend.disabled = false;
 				recSend.textContent = "Reintentar";
 			}
 		} finally {
 			recBusy = false;
-			if (uploadProgress) uploadProgress.hidden = true;
-			if (uploadBar) uploadBar.style.width = "0%";
+			if (!islandUpload) {
+				if (uploadProgress) uploadProgress.hidden = true;
+				if (uploadBar) uploadBar.style.width = "0%";
+			}
 		}
 	}
 	micButton?.addEventListener("click", () => {
@@ -2000,7 +2124,7 @@
 				await refreshChannels();
 				scrollBottom(true);
 			} catch (error) {
-				showError(error.message);
+				showError(error.message, { islandShown: error.islandShown });
 				if (error.data?.retryAfter) {
 					const wait = Math.max(1, Number(error.data.retryAfter) || 1);
 					cooldownUntil = Date.now() + wait * 1000;

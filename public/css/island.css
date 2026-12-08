@@ -1,0 +1,10 @@
+/* Dynamic Island (dynaura) dentro del proxy. */
+.dynaura-root {
+	--dynaura-font: var(--font-ui);
+}
+
+/* La posición real la calcula boot.js: debajo del topbar o del banner de
+   solo lectura, y se actualiza al hacer scroll. */
+.dynaura-root[data-y="top"] {
+	top: var(--island-top, 16px);
+}

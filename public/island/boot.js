@@ -1,0 +1,185 @@
+import { createToaster, dynaura } from "./vanilla.js";
+
+if (!window.__proxyIslandBooted) {
+	window.__proxyIslandBooted = true;
+
+	const toaster = createToaster({
+		position: "top",
+		theme: "dark",
+		queue: true,
+		maxQueue: 4,
+		dedupe: "id",
+		timer: true,
+		swipe: "edge",
+	});
+
+	function parentIsland() {
+		const root = document.querySelector(".dynaura-root");
+		if (!root) return;
+		const target = document.fullscreenElement || document.body;
+		if (root.parentElement !== target) target.appendChild(root);
+	}
+
+	function placeIsland() {
+		if (!document.documentElement) return;
+		if (document.fullscreenElement) {
+			document.documentElement.style.setProperty("--island-top", "8px");
+			return;
+		}
+		const topbar = document.querySelector(".topbar");
+		const banner = document.querySelector(".readonly-banner");
+		let top = 16;
+		if (topbar) {
+			const rect = topbar.getBoundingClientRect();
+			if (rect.height > 0) top = rect.bottom + 8;
+		} else if (banner) {
+			const rect = banner.getBoundingClientRect();
+			if (rect.bottom > 0) top = rect.bottom + 8;
+		}
+		top = Math.max(8, Math.round(top));
+		document.documentElement.style.setProperty("--island-top", `${top}px`);
+	}
+
+	let placeFrame = 0;
+	function schedulePlace() {
+		if (placeFrame) return;
+		placeFrame = requestAnimationFrame(() => {
+			placeFrame = 0;
+			placeIsland();
+		});
+	}
+
+	function watchPlacement() {
+		parentIsland();
+		placeIsland();
+		window.addEventListener("resize", schedulePlace, { passive: true });
+		document.addEventListener("scroll", schedulePlace, {
+			capture: true,
+			passive: true,
+		});
+		document.addEventListener("fullscreenchange", () => {
+			parentIsland();
+			schedulePlace();
+		});
+		if (typeof ResizeObserver === "function") {
+			const observer = new ResizeObserver(schedulePlace);
+			const topbar = document.querySelector(".topbar");
+			const banner = document.querySelector(".readonly-banner");
+			if (topbar) observer.observe(topbar);
+			if (banner) observer.observe(banner);
+		}
+		setTimeout(placeIsland, 250);
+		setTimeout(placeIsland, 1000);
+	}
+
+	function cleanUrl() {
+		try {
+			const url = new URL(location.href);
+			let changed = false;
+			for (const key of ["ok", "error", "notice"]) {
+				if (url.searchParams.has(key)) {
+					url.searchParams.delete(key);
+					changed = true;
+				}
+			}
+			if (changed) {
+				history.replaceState(history.state, "", url.pathname + url.search + url.hash);
+			}
+		} catch {}
+	}
+
+	// La isla compacta no puede con un párrafo entero: usamos una cabecera corta
+	// y dejamos el texto completo en la descripción, que se abre al pasar o tocar.
+	function splitMessage(text) {
+		const clean = String(text || "").replace(/\s+/g, " ").trim();
+		if (!clean) return { title: "" };
+		if (clean.length <= 72) return { title: clean };
+		const cut = clean.slice(0, 68).replace(/\s+\S*$/, "");
+		return { title: `${cut}…`, description: clean };
+	}
+
+	function showFlash(element, index) {
+		if (!element || element.hidden || element.dataset.islandShown === "1") return;
+		const text = String(element.textContent || "").replace(/\s+/g, " ").trim();
+		if (!text) return;
+		const tone = element.classList.contains("ok")
+			? "success"
+			: element.classList.contains("error")
+				? "error"
+				: "info";
+		const options = {
+			id: `flash:${location.pathname}:${index}`,
+			...splitMessage(text),
+			duration: tone === "error" ? 6500 : 4000,
+		};
+		try {
+			if (tone === "success") dynaura.success(options);
+			else if (tone === "error") dynaura.error(options);
+			else dynaura.info(options);
+			element.dataset.islandShown = "1";
+			element.hidden = true;
+			element.setAttribute("aria-hidden", "true");
+		} catch {}
+	}
+
+	function handleFlashes() {
+		const elements = [...document.querySelectorAll("[data-island-flash]")];
+		elements.forEach(showFlash);
+		cleanUrl();
+	}
+
+	const api = {
+		toaster,
+		dynaura,
+		flash(tone, message, options = {}) {
+			const payload = { ...splitMessage(message), ...options };
+			if (tone === "success") return dynaura.success(payload);
+			if (tone === "error") return dynaura.error(payload);
+			if (tone === "warning") return dynaura.warning(payload);
+			return dynaura.info(payload);
+		},
+		success(message, options = {}) {
+			return dynaura.success({ ...splitMessage(message), ...options });
+		},
+		error(message, options = {}) {
+			return dynaura.error({ ...splitMessage(message), ...options });
+		},
+		warning(message, options = {}) {
+			return dynaura.warning({ ...splitMessage(message), ...options });
+		},
+		info(message, options = {}) {
+			return dynaura.info({ ...splitMessage(message), ...options });
+		},
+		loading(options = {}) {
+			return dynaura.loading({ duration: null, ...options });
+		},
+		progress({ id, title, description, value = 0 }) {
+			return dynaura.loading({ id, title, description, progress: value });
+		},
+		update(id, patch) {
+			return dynaura.update(id, patch);
+		},
+		dismiss(id, reason) {
+			return dynaura.dismiss(id, reason);
+		},
+		promise(value, options) {
+			return dynaura.promise(value, options);
+		},
+		live(options) {
+			return dynaura.live(options);
+		},
+	};
+
+	window.ProxyIsland = api;
+
+	function boot() {
+		watchPlacement();
+		handleFlashes();
+	}
+
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", boot, { once: true });
+	} else {
+		boot();
+	}
+}

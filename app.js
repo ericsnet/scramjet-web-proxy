@@ -977,6 +977,26 @@ function clientUa(req) {
 	return String(req.headers["user-agent"] || "").slice(0, 200);
 }
 
+function browserLabel(userAgent) {
+	const ua = String(userAgent || "");
+	if (/Edg\//.test(ua)) return "Edge";
+	if (/OPR\//.test(ua)) return "Opera";
+	if (/SamsungBrowser/.test(ua)) return "Samsung Internet";
+	if (/Firefox\//.test(ua)) return "Firefox";
+	if (/Chrome\//.test(ua)) return "Chrome";
+	if (/Safari\//.test(ua)) return "Safari";
+	return "un navegador";
+}
+
+function notifyNewDevice(username, req, ip) {
+	sendUserEvent(username, "security-alert", {
+		kind: "new-device",
+		browser: browserLabel(clientUa(req)),
+		ip,
+		at: Date.now(),
+	});
+}
+
 function audit(req, action, target = "", detail = "") {
 	addAudit({
 		actor: req.user?.username || "sistema",
@@ -2191,6 +2211,7 @@ const ADMIN_OK = {
 	reset_settings: "Ajustes restablecidos.",
 	chat_cleared: "Chat vaciado.",
 	adblock: "Lista de anuncios actualizada.",
+	backup: "Copia de seguridad creada.",
 };
 
 /* --------------------------- rutas públicas --------------------------- */
@@ -2587,6 +2608,7 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 			ip,
 			userAgent: clientUa(req),
 		});
+		notifyNewDevice(user.username, req, ip);
 	}
 
 	recordSuccessfulLogin(user.username, ip, {
@@ -2722,6 +2744,7 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 			ip,
 			userAgent: clientUa(req),
 		});
+		notifyNewDevice(user.username, req, ip);
 	}
 	recordSuccessfulLogin(user.username, ip, {
 		exempt: user.role === "creator",
@@ -3032,6 +3055,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 
 app.use("/css", express.static(path.join(__dirname, "public/css"), { maxAge: "1h" }));
 app.use("/fonts", express.static(path.join(__dirname, "public/fonts"), { maxAge: "30d", immutable: true }));
+app.use("/island", express.static(path.join(__dirname, "public/island"), { maxAge: "1h" }));
 app.get("/theme.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/theme.js"));
@@ -7440,6 +7464,7 @@ app.get("/admin/system", requireCreator, async (req, res) => {
 			counts,
 			url,
 			backups: listBackups(),
+			notice: ADMIN_OK[String(req.query.ok || "")] || "",
 		}),
 	);
 });

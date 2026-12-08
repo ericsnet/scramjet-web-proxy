@@ -790,6 +790,7 @@ export function touchUserSeen(username) {
 let sessionsDirty = false;
 let sessionsTimer = null;
 let sessionsWriting = false;
+let sessionsGeneration = 0;
 
 function sessionsPayload() {
 	const entries = [...sessions.entries()].map(([tokenHash, session]) => ({
@@ -803,6 +804,7 @@ function saveSessionsNow() {
 	if (!sessionsDirty || sessionsWriting) return;
 	sessionsWriting = true;
 	sessionsDirty = false;
+	const generation = sessionsGeneration;
 	const tmp = `${SESSIONS_FILE}.tmp`;
 	let payload;
 	try {
@@ -816,7 +818,13 @@ function saveSessionsNow() {
 	fs.promises
 		.mkdir(DATA_DIR, { recursive: true, mode: 0o700 })
 		.then(() => fs.promises.writeFile(tmp, payload, { mode: 0o600 }))
-		.then(() => fs.promises.rename(tmp, SESSIONS_FILE))
+		.then(() => {
+			// Un flush posterior con una foto más nueva tiene prioridad.
+			if (generation !== sessionsGeneration) {
+				return fs.promises.unlink(tmp).catch(() => {});
+			}
+			return fs.promises.rename(tmp, SESSIONS_FILE);
+		})
 		.catch((err) => {
 			sessionsDirty = true;
 			console.error("No se pudo guardar sessions.json:", err.message);
@@ -865,8 +873,9 @@ function loadSessions() {
 			sessions.set(entry.tokenHash, session);
 			indexSession(entry.tokenHash, session);
 		}
-		sessionsDirty = true;
-		saveSessionsNow();
+		// No escribir de inmediato con la foto recién cargada: podría pisar
+		// una sesión creada mientras tanto. El guardado normal espera 3 s.
+		scheduleSessionsSave();
 	} catch (err) {
 		console.error("No se pudo cargar sessions.json:", err.message);
 	}
@@ -1132,6 +1141,7 @@ export function flushSessions() {
 		clearTimeout(sessionsTimer);
 		sessionsTimer = null;
 	}
+	sessionsGeneration += 1;
 	sessionsDirty = true;
 	try {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
