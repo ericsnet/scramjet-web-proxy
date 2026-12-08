@@ -428,7 +428,7 @@ function topbar(user) {
 	const roleNames = roles.map(roleLabel);
 	const roleText = `${roleNames.slice(0, 2).join(" + ")}${roleNames.length > 2 ? ` +${roleNames.length - 2}` : ""}`;
 	const avatar = user ? userAvatar(user.username, user.icon, "topbar-avatar", user.role) : "";
-	return `<header class="topbar" data-zone="topbar" data-glisse-backdrop>
+	return `<header class="topbar" data-zone="topbar">
   <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="app-sidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>

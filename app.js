@@ -572,6 +572,15 @@ app.disable("x-powered-by");
 // petición (incluidas escrituras) y se muestra la pantalla de mantenimiento.
 // /healthz sigue respondiendo 200 para que Apache/HAProxy no oculten la página.
 app.use((req, res, next) => {
+	// Solo las páginas HTML: los assets conservan su caché y los módulos de la
+	// isla se revalidan con ETag (maxAge 0) para no quedarse viejos una hora.
+	if (req.method === "GET" && !path.extname(req.path)) {
+		res.set("Cache-Control", "no-store");
+	}
+	next();
+});
+
+app.use((req, res, next) => {
 	if (sharedDataReady()) return next();
 	if (req.path === "/healthz") {
 		return res
@@ -3093,7 +3102,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 
 app.use("/css", express.static(path.join(__dirname, "public/css"), { maxAge: "1h" }));
 app.use("/fonts", express.static(path.join(__dirname, "public/fonts"), { maxAge: "30d", immutable: true }));
-app.use("/island", express.static(path.join(__dirname, "public/island"), { maxAge: "1h" }));
+app.use("/island", express.static(path.join(__dirname, "public/island"), { maxAge: 0, etag: true, lastModified: true }));
 app.get("/theme.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/theme.js"));

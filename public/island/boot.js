@@ -57,18 +57,9 @@ if (!window.__proxyIslandBooted) {
 	function attachGlisseGlass() {
 		const island = document.querySelector(".dynaura-island");
 		if (!island || island.classList.contains("inici-glass-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208c").catch(() => null);
+		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208d").catch(() => null);
 		glisseGlassPromise
 			.then((mod) => mod?.attach?.(island))
-			.catch(() => {});
-	}
-
-	function attachGlisseTopbar() {
-		const topbar = document.querySelector(".topbar");
-		if (!topbar || topbar.classList.contains("inici-glass-topbar-ready")) return;
-		glisseGlassPromise ||= import("/island/glisse-glass.js?v=20261208c").catch(() => null);
-		glisseGlassPromise
-			.then((mod) => mod?.attachTopbar?.(topbar))
 			.catch(() => {});
 	}
 
@@ -91,7 +82,6 @@ if (!window.__proxyIslandBooted) {
 		parentPanic();
 		placeIsland();
 		attachGlisseGlass();
-		attachGlisseTopbar();
 		document.addEventListener("fullscreenchange", () => {
 			parentIsland();
 			parentPanic();

@@ -147,7 +147,7 @@
 		const app = api();
 		if (!app) return;
 		app.dynaura.update("now-playing", {
-			type: "info",
+			type: "live",
 			title: "Pausado",
 			description: info.artist ? `${info.artist} - ${info.title}` : info.title,
 			duration: 2500,
