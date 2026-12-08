@@ -68,10 +68,20 @@
 	inset: 0;
 	border-radius: inherit;
 	--lg-blur: 3px;
-	--lg-saturate: 1.8;
+	--lg-saturate: 1;
 	--lg-glass-bend: 9;
-	--lg-glass-dispersion: 1.6;
+	--lg-glass-dispersion: 0;
 	--lg-rim-shine: 0.9;
+	/* Sin velo blanco: el cristal solo refracta lo que hay detrás. */
+	--lg-glass-clear: transparent;
+	--lg-glass-clear-active: transparent;
+}
+
+/* La capa interna era la que teñía de blanco; el lente ya refracta la
+   página real que hay detrás. */
+.dynaura-island .inici-glisse-backdrop {
+	background: none;
+	animation: none;
 }
 
 /* Scrim oscuro solo detrás del texto: el cristal sigue claro y refractando. */
