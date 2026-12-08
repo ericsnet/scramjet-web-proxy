@@ -11,8 +11,7 @@
 
 /* Fallback mientras Glisse carga, o si no está disponible. */
 .dynaura-island {
-	isolation: isolate;
-	--dynaura-muted: rgba(255, 255, 255, 0.88);
+		--dynaura-muted: rgba(255, 255, 255, 0.88);
 	background: var(--dynaura-bg);
 	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 }
@@ -49,8 +48,8 @@
 }
 
 @keyframes island-liquid {
-	0% { background-position: 0 0, 10% 10%, 0 0, 0 0; }
-	100% { background-position: 0 0, 24% 22%, 0 0, 18px 12px; }
+	0% { opacity: 0.85; }
+	100% { opacity: 1; }
 }
 
 /* Capa Glisse: el cristal real va detrás del contenido de dynaura. */
@@ -63,30 +62,27 @@
 	pointer-events: none;
 }
 
-.dynaura-island .inici-glisse-glass[data-variant="clear"] {
+/* Receta del lente de Glisse (su demo): vidrio casi transparente, sin blur,
+   con profundidad de cúpula, refracción, dispersión y aumento. */
+.dynaura-island .inici-glisse-glass {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-	--lg-blur: 4px;
-	--lg-saturate: 1.6;
-	--lg-glass-bend: 12;
-	--lg-glass-dispersion: 1.6;
-	--lg-rim-shine: 1;
-	/* Velo propio de Glisse (clear): sin él, sobre fondos oscuros parece negro. */
-	--lg-glass-clear: rgb(255 255 255 / 0.14);
-	--lg-glass-clear-active: rgb(255 255 255 / 0.28);
+	--lg-glass: rgb(255 255 255 / 0.03);
+	--lg-blur: 0px;
+	--lg-filter: saturate(1);
+	--lg-glass-depth: 0.55;
+	--lg-glass-bend: 1.7;
+	--lg-glass-dispersion: 1.4;
+	--lg-glass-zoom: 1.29;
+	--lg-rim-shine: 0.8;
 }
 
-/* Malla neutra para que el lente tenga detalle que deformar también sobre
-   fondos lisos. Sin blancos fuertes: solo gris frío y transparencias. */
+/* Capa interna solo para dar profundidad; el lente refracta la página real
+   que hay detrás (la barra, su buscador y el contenido), no una trama falsa. */
 .dynaura-island .inici-glisse-backdrop {
 	background:
-		radial-gradient(ellipse 95% 135% at 50% 50%, transparent 48%, rgba(210, 222, 238, 0.14) 66%, transparent 82%),
-		radial-gradient(90% 140% at 18% 18%, rgba(255, 255, 255, 0.08), transparent 62%),
-		conic-gradient(from 220deg at 50% 50%, transparent 0 18%, rgba(255, 255, 255, 0.1) 28%, transparent 38% 58%, rgba(210, 222, 238, 0.08) 68%, transparent 78%),
-		repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 9px);
-	background-size: 100% 100%, 160% 160%, 100% 100%, 100% 100%;
-	background-position: 0 0, 10% 10%, 0 0, 0 0;
+		radial-gradient(ellipse 95% 135% at 50% 50%, transparent 55%, rgba(210, 222, 238, 0.08) 70%, transparent 84%);
 	animation: island-liquid 18s ease-in-out infinite alternate;
 }
 
