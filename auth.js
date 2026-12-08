@@ -913,7 +913,7 @@ export function createSession(username, { ip = "", userAgent = "" } = {}) {
 	indexSession(tokenHash, session);
 	scheduleSessionsSave();
 	lastSeenWrite.set(user ? user.username : username, now);
-	return { token, id, expires, revoked };
+	return { token, id, username: session.username, expires, revoked };
 }
 
 export function destroySession(token, reason = "logout") {

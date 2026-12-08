@@ -1183,19 +1183,26 @@ function accessTokenFailure(req, res, session, reason = "invalid") {
 	return res.redirect(303, "/login?error=token");
 }
 
+function accessTokenMatches(record, session) {
+	if (!record || record.status !== "active") return false;
+	if (record.sessionId !== session.id) return false;
+	if (Number(record.expiresAt || 0) <= Date.now()) return false;
+	const recordUser = String(record.username || "").toLowerCase();
+	const sessionUser = String(session.username || "").toLowerCase();
+	if (recordUser && recordUser !== sessionUser) return false;
+	// Tokens creados antes del arreglo del login no guardaban el usuario.
+	if (!recordUser) record.username = session.username;
+	return true;
+}
+
 function ensureAccessToken(req, res, session) {
 	const { raw, source } = accessTokenFromRequest(req);
 	const queryToken = accessTokenFromQuery(req);
 	if (raw) {
 		const record = lookupAccessToken(raw);
-		const valid =
-			record &&
-			record.status === "active" &&
-			record.sessionId === session.id &&
-			String(record.username || "").toLowerCase() ===
-				String(session.username || "").toLowerCase() &&
-			Number(record.expiresAt || 0) > Date.now();
-		if (!valid) return { ok: false, reason: record?.status || "invalid" };
+		if (!accessTokenMatches(record, session)) {
+			return { ok: false, reason: record?.status || "invalid" };
+		}
 		touchAccessToken(record, {
 			path: req.originalUrl || req.path,
 			method: req.method,
@@ -8317,14 +8324,7 @@ function verifyUpgradeAccessToken(req, session) {
 	const raw = accessTokenFromUpgrade(req);
 	if (!raw) return null;
 	const record = lookupAccessToken(raw);
-	const valid =
-		record &&
-		record.status === "active" &&
-		record.sessionId === session.id &&
-		String(record.username || "").toLowerCase() ===
-			String(session.username || "").toLowerCase() &&
-		Number(record.expiresAt || 0) > Date.now();
-	if (!valid) return null;
+	if (!accessTokenMatches(record, session)) return null;
 	touchAccessToken(record, {
 		path: req.url || "/",
 		method: "WS",
