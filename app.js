@@ -584,9 +584,14 @@ app.use((req, res, next) => {
 
 // Modo solo lectura: el almacenamiento compartido no está montado y se está
 // usando una copia local. Se permite navegar, pero no guardar contenido.
-// Solo se dejan pasar el login/logout (bookkeeping de sesión) salvo que se
-// active WEBPROXY_READ_ONLY_STRICT=1.
-const READ_ONLY_AUTH_PATHS = new Set(["/api/login", "/api/login/mfa", "/logout"]);
+// Se dejan pasar el login/logout (bookkeeping de sesión) y el pánico, que es
+// una acción de seguridad, salvo que se active WEBPROXY_READ_ONLY_STRICT=1.
+const READ_ONLY_AUTH_PATHS = new Set([
+	"/api/login",
+	"/api/login/mfa",
+	"/logout",
+	"/api/panic",
+]);
 app.use((req, res, next) => {
 	if (!sharedDataReadOnly()) return next();
 	if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
