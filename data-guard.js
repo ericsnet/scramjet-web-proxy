@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,6 +10,54 @@ const GUARD = path.join(DATA_DIR, ".webproxy-data");
 const sharedDataRequired = () => process.env.WEBPROXY_REQUIRE_SHARED_DATA === "1";
 const localDataAllowed = () => process.env.WEBPROXY_ALLOW_LOCAL_DATA === "1";
 
+const NAS_HOST = process.env.WEBPROXY_NAS_HOST || "192.168.1.250";
+const NAS_PORT = Number(process.env.WEBPROXY_NAS_PORT) || 2049;
+const SHARED_MOUNT = process.env.WEBPROXY_SHARED_MOUNT || "/srv/webproxy-data";
+
+// Sonda TCP rápida al NAS. Sirve para no hacer `stat` sobre un NFS muerto:
+// con un montaje `hard` esa llamada puede bloquear la petición minutos.
+let nasUp = null;
+let nasProbeRunning = false;
+
+function probeNas() {
+	if (nasProbeRunning) return;
+	nasProbeRunning = true;
+	let settled = false;
+	const socket = net.connect({ host: NAS_HOST, port: NAS_PORT });
+	const finish = (up) => {
+		if (settled) return;
+		settled = true;
+		nasUp = up;
+		nasProbeRunning = false;
+		socket.destroy();
+	};
+	socket.setTimeout(1000);
+	socket.once("connect", () => finish(true));
+	socket.once("timeout", () => finish(false));
+	socket.once("error", () => finish(false));
+}
+
+probeNas();
+const probeTimer = setInterval(probeNas, 3000);
+if (probeTimer.unref) probeTimer.unref();
+
+function dataTarget() {
+	try {
+		return path.resolve(path.dirname(DATA_DIR), fs.readlinkSync(DATA_DIR));
+	} catch {
+		return DATA_DIR;
+	}
+}
+
+function usesSharedMount() {
+	const target = dataTarget();
+	return target === SHARED_MOUNT || target.startsWith(`${SHARED_MOUNT}${path.sep}`);
+}
+
+function nasKnownDown() {
+	return usesSharedMount() && nasUp === false;
+}
+
 let readyCache = { at: 0, value: null };
 
 /**
@@ -17,6 +66,9 @@ let readyCache = { at: 0, value: null };
  */
 export function sharedDataReady() {
 	if (!sharedDataRequired() || localDataAllowed()) return true;
+	// Si el enlace apunta al NAS y la sonda TCP dice que no responde, no se
+	// toca el sistema de archivos: se responde mantenimiento al instante.
+	if (nasKnownDown()) return false;
 	const now = Date.now();
 	if (readyCache.value !== null && now - readyCache.at < 1000) {
 		return readyCache.value;
@@ -36,6 +88,9 @@ export function sharedDataReady() {
 
 export function sharedDataReason() {
 	if (!sharedDataRequired() || localDataAllowed()) return "";
+	if (nasKnownDown()) {
+		return `El NAS (${NAS_HOST}:${NAS_PORT}) no responde.`;
+	}
 	try {
 		if (!fs.statSync(DATA_DIR).isDirectory()) {
 			return "El directorio de datos no existe.";
@@ -54,11 +109,10 @@ export function sharedDataReason() {
 
 function isMountPoint(target) {
 	try {
-		const real = fs.realpathSync(target);
 		const info = fs.readFileSync("/proc/self/mountinfo", "utf8");
 		return info
 			.split("\n")
-			.some((line) => line.split(" ")[4] === real);
+			.some((line) => line.split(" ")[4] === target);
 	} catch {
 		return false;
 	}
@@ -83,7 +137,7 @@ export function sharedDataReadOnly() {
 	if (readOnlyCache.value !== null && now - readOnlyCache.at < 2000) {
 		return readOnlyCache.value;
 	}
-	const mount = process.env.WEBPROXY_SHARED_MOUNT || "/srv/webproxy-data";
+	const mount = SHARED_MOUNT;
 	const value = sharedDataReady() && !isMountPoint(mount);
 	readOnlyCache = { at: now, value };
 	if (value) readOnlyLatched = true;

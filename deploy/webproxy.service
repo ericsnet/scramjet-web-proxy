@@ -16,6 +16,8 @@ Environment=NODE_ENV=production
 # Dominio(s) públicos permitidos, separados por comas.
 Environment=ALLOWED_HOSTS=proxy.example.com
 Restart=always
+# Si el almacenamiento compartido se atasca, no esperar 90 s a que Node salga.
+TimeoutStopSec=8
 RestartSec=5
 Nice=-5
 CPUWeight=500

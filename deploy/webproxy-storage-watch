@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Vigila el NAS y cambia la app entre datos compartidos (normal) y la copia
 # local (solo lectura). Pensado para ejecutarse como root desde systemd.
+#
+# Regla de oro: ninguna comprobación puede bloquearse para siempre. Si el NFS
+# se cuelga, el desmontaje se lanza en segundo plano y se sigue con la copia
+# local. El bucle exterior tiene además un timeout por si algún comando se
+# queda atascado en el kernel.
 set -euo pipefail
 
 NAS_HOST="${WEBPROXY_WATCH_NAS_HOST:-192.168.1.250}"
@@ -17,6 +22,9 @@ WOL_MAC="${WEBPROXY_WOL_MAC:-}"
 WOL_BROADCAST="${WEBPROXY_WOL_BROADCAST:-192.168.1.255}"
 DRY_RUN="${WEBPROXY_WATCH_DRY_RUN:-0}"
 STATE_FILE="${WEBPROXY_WATCH_STATE:-/run/webproxy-storage-watch.state}"
+STOP_TIMEOUT="${WEBPROXY_WATCH_STOP_TIMEOUT:-8}"
+MOUNT_TIMEOUT="${WEBPROXY_WATCH_MOUNT_TIMEOUT:-15}"
+CHECK_TIMEOUT="${WEBPROXY_WATCH_CHECK_TIMEOUT:-45}"
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 run() {
@@ -31,7 +39,13 @@ nas_online() {
 	timeout 3 bash -c "exec 3<>/dev/tcp/${NAS_HOST}/${NAS_PORT}" 2>/dev/null
 }
 
-is_mounted() { mountpoint -q "$MOUNT"; }
+# No usar mountpoint ni stat aquí: si el NFS está colgado, esas llamadas se
+# quedan en estado D y bloquean el vigilante. /proc/self/mountinfo se lee
+# siempre al instante.
+is_mounted() {
+	awk -v m="$MOUNT" '$5 == m { found = 1 } END { exit !found }' /proc/self/mountinfo
+}
+
 current_link() { readlink "$LINK" 2>/dev/null || true; }
 service_active() { systemctl is-active --quiet "$SERVICE"; }
 
@@ -50,18 +64,35 @@ stop_service() {
 		log "[dry-run] systemctl stop $SERVICE"
 		return 0
 	fi
-	if ! timeout 20 systemctl stop "$SERVICE"; then
+	if ! timeout "$STOP_TIMEOUT" systemctl stop "$SERVICE"; then
 		log "La parada se ha bloqueado; terminando $SERVICE"
-		systemctl kill -s KILL "$SERVICE" 2>/dev/null || true
-		sleep 2
-		systemctl stop "$SERVICE" 2>/dev/null || true
+		timeout 3 systemctl kill -s KILL "$SERVICE" 2>/dev/null || true
+		timeout 5 systemctl stop "$SERVICE" 2>/dev/null || true
 	fi
 }
 
 start_service() {
 	log "Arrancando $SERVICE"
 	run systemctl reset-failed "$SERVICE" 2>/dev/null || true
-	run systemctl start "$SERVICE"
+	run systemctl start "$SERVICE" || log "No se pudo arrancar $SERVICE"
+}
+
+# Lanza el desmontaje sin esperar. Un `umount` contra un NFS muerto puede
+# quedarse en D para siempre; si esperásemos, el vigilante no volvería a
+# comprobar nada y la web se quedaría caída.
+umount_mount() {
+	is_mounted || return 0
+	if [ "$DRY_RUN" = "1" ]; then
+		log "[dry-run] umount -l $MOUNT"
+		return 0
+	fi
+	if pgrep -f "umount.*${MOUNT}" >/dev/null 2>&1; then
+		log "Ya hay un umount pendiente de $MOUNT; sigo sin esperar"
+		return 0
+	fi
+	log "Desmontando $MOUNT en segundo plano"
+	( umount -l "$MOUNT" >/dev/null 2>&1 || true ) &
+	disown 2>/dev/null || true
 }
 
 ensure_local() {
@@ -88,11 +119,11 @@ sync_mirror() {
 		return 0
 	fi
 	if command -v rsync >/dev/null 2>&1; then
-		nice -n 19 rsync -a --delete --chown="$RUN_USER:$RUN_GROUP" \
+		timeout 90 nice -n 19 rsync -a --delete --chown="$RUN_USER:$RUN_GROUP" \
 			--exclude='*.pid' --exclude='*.log' \
 			"$MOUNT/data/" "$LOCAL_DATA/" || true
 	else
-		cp -a "$MOUNT/data/." "$LOCAL_DATA/" || true
+		timeout 90 cp -a "$MOUNT/data/." "$LOCAL_DATA/" || true
 		chown -R "$RUN_USER:$RUN_GROUP" "$LOCAL_DATA" 2>/dev/null || true
 	fi
 	echo "$now" > "$STATE_FILE"
@@ -106,8 +137,8 @@ send_wol() {
 	last="$(cat "${STATE_FILE}.wol" 2>/dev/null || echo 0)"
 	if [ $((now - last)) -lt 60 ]; then return 0; fi
 	log "Enviando WoL a $WOL_MAC"
-	run wakeonlan -p 9 -i "$WOL_BROADCAST" "$WOL_MAC"
-	run wakeonlan -p 7 -i "$WOL_BROADCAST" "$WOL_MAC"
+	run wakeonlan -p 9 -i "$WOL_BROADCAST" "$WOL_MAC" || true
+	run wakeonlan -p 7 -i "$WOL_BROADCAST" "$WOL_MAC" || true
 	echo "$now" > "${STATE_FILE}.wol"
 }
 
@@ -121,7 +152,7 @@ check_once() {
 		if [ "$DRY_RUN" = "1" ]; then
 			log "[dry-run] mount $MOUNT"
 			mounted=1
-		elif mount "$MOUNT"; then
+		elif timeout "$MOUNT_TIMEOUT" mount "$MOUNT"; then
 			mounted=1
 		else
 			log "No se pudo montar; se mantiene el modo local"
@@ -144,15 +175,7 @@ check_once() {
 
 	# NAS apagado o inaccesible.
 	send_wol
-	if [ "$mounted" = "1" ]; then
-		log "NAS no accesible; desmontando $MOUNT"
-		stop_service
-		if [ "$DRY_RUN" = "1" ]; then
-			log "[dry-run] umount -l $MOUNT"
-		else
-			umount -l "$MOUNT" 2>/dev/null || true
-		fi
-	fi
+	umount_mount
 	ensure_local
 	if [ "$(current_link)" != "$LOCAL_DATA" ]; then
 		stop_service
@@ -172,8 +195,15 @@ if [ "${1:-}" = "--check" ]; then
 	exit 0
 fi
 
+if [ "${1:-}" = "--once" ]; then
+	check_once
+	exit 0
+fi
+
 log "Vigilando almacenamiento: NAS ${NAS_HOST}:${NAS_PORT}, montaje ${MOUNT}"
 while :; do
-	check_once || log "Error en la comprobación"
+	if ! timeout -k 5 "$CHECK_TIMEOUT" "$0" --once; then
+		log "La comprobación se ha bloqueado o ha fallado; reintentando"
+	fi
 	sleep "$INTERVAL"
 done

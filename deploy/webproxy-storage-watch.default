@@ -1,8 +1,14 @@
 # Configuración del vigilante de almacenamiento de webproxy.
-# MAC fijada en el NAS (eth0) para enviar Wake-on-LAN cuando esté apagado.
-WEBPROXY_WOL_MAC=ce:ff:f4:f7:e2:63
+# MAC del NAS (interfaz eth3) para enviar Wake-on-LAN cuando esté apagado.
+WEBPROXY_WOL_MAC=00:22:15:f5:f3:17
 # WEBPROXY_WOL_BROADCAST=192.168.1.255
 # WEBPROXY_WATCH_NAS_HOST=192.168.1.250
 # WEBPROXY_WATCH_NAS_PORT=2049
 # WEBPROXY_WATCH_INTERVAL=10
 # WEBPROXY_WATCH_SYNC_INTERVAL=300
+# Segundos máximos que se espera al parar el servicio antes de matarlo.
+# WEBPROXY_WATCH_STOP_TIMEOUT=8
+# Segundos máximos para montar el NFS.
+# WEBPROXY_WATCH_MOUNT_TIMEOUT=15
+# Segundos máximos para una comprobación completa (evita bloqueos eternos).
+# WEBPROXY_WATCH_CHECK_TIMEOUT=45
