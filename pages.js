@@ -235,11 +235,11 @@ ${readOnly ? '<div class="readonly-banner" role="status"><strong>Modo solo lectu
 <div id="page-progress" class="page-progress" hidden><i></i></div>
 ${topbar}
 ${full
-  ? `<main class="wrap full">${body}</main>`
+  ? `<main class="wrap full" data-glisse-backdrop>${body}</main>`
   : `<div class="app-frame">
 ${topbar ? appSidebar(user) : ""}
 <div class="app-content">
-<main class="wrap${wide ? " wide" : ""}" data-zone="content">${body}</main>
+<main class="wrap${wide ? " wide" : ""}" data-zone="content" data-glisse-backdrop>${body}</main>
 <footer class="app-footer" data-zone="footer">Proxy Web</footer>
 </div>
 </div>`}
@@ -428,7 +428,7 @@ function topbar(user) {
 	const roleNames = roles.map(roleLabel);
 	const roleText = `${roleNames.slice(0, 2).join(" + ")}${roleNames.length > 2 ? ` +${roleNames.length - 2}` : ""}`;
 	const avatar = user ? userAvatar(user.username, user.icon, "topbar-avatar", user.role) : "";
-	return `<header class="topbar" data-zone="topbar">
+	return `<header class="topbar" data-zone="topbar" data-glisse-backdrop>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="app-sidebar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
@@ -2387,6 +2387,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <div class="game-frame-wrap" id="game-frame-wrap" style="aspect-ratio:${esc(game.aspect)}">
         <iframe
           id="game-frame"
+          data-glisse-backdrop
           src="${esc(gamePath)}"
           title="${esc(game.title)}"
           tabindex="0"

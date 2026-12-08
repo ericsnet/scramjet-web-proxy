@@ -139,3 +139,16 @@ Pasos:
 5. Ajustar `AUTOSCALE_HIGH` y `AUTOSCALE_LOW` según el uso real.
 
 El Wisp del PC comparte el secreto de tokens desde `data/wisp-secret`. Los tokens viajan en una cookie HttpOnly con alcance `/wisp/`.
+
+## Isla con Glisse
+
+La isla usa [Glisse](https://glisse.kelvinzhang.com/) como capa de cristal. React y Glisse se cargan en el navegador solo cuando aparece la primera isla; el servidor no necesita React.
+
+El bundle ya está incluido en `public/island/glisse-glass.js` y `public/island/glisse-glass.css`. Si cambias `tools/glisse-island.js` o actualizas Glisse, regénéralo:
+
+```bash
+npm install
+npm run build:island
+```
+
+Los elementos que deben refractarse se marcan con `data-glisse-backdrop`: el topbar, el `main` de la página y el iframe del juego. La isla se monta encima como una capa Glisse y el contenido de dynaura queda por encima.

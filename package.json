@@ -11,7 +11,8 @@
 		"postinstall": "node scripts/patch-wisp.mjs",
 		"mfa:reset": "node scripts/mfa-reset.mjs",
 		"audit:rebuild": "node scripts/audit-rebuild.mjs",
-		"adblock:update": "node scripts/update-adblock.mjs --force"
+		"adblock:update": "node scripts/update-adblock.mjs --force",
+		"build:island": "esbuild tools/glisse-island.js --bundle --format=esm --minify --target=es2020 --outdir=public/island --entry-names=glisse-glass --log-level=warning"
 	},
 	"keywords": [],
 	"author": "",
@@ -35,5 +36,11 @@
 	"homepage": "https://github.com/ericsnet/scramjet-web-proxy",
 	"engines": {
 		"node": ">=22"
+	},
+	"devDependencies": {
+		"esbuild": "^0.28.2",
+		"glisse": "^1.0.2",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
 	}
 }
