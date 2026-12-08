@@ -53,20 +53,22 @@ if (!window.__proxyIslandBooted) {
 	function placeIsland() {
 		if (!document.documentElement) return;
 		if (document.fullscreenElement) {
-			document.documentElement.style.setProperty("--island-top", "8px");
+			document.documentElement.classList.add("island-fullscreen");
+			document.documentElement.style.setProperty("--island-top", "4px");
 			return;
 		}
+		document.documentElement.classList.remove("island-fullscreen");
 		const topbar = document.querySelector(".topbar");
 		const banner = document.querySelector(".readonly-banner");
-		let top = 16;
+		let top = 4;
 		if (topbar) {
 			const rect = topbar.getBoundingClientRect();
-			if (rect.height > 0) top = rect.bottom + 8;
+			if (rect.height > 0) top = rect.bottom + 4;
 		} else if (banner) {
 			const rect = banner.getBoundingClientRect();
-			if (rect.bottom > 0) top = rect.bottom + 8;
+			if (rect.bottom > 0) top = rect.bottom + 4;
 		}
-		top = Math.max(8, Math.round(top));
+		top = Math.max(4, Math.round(top));
 		document.documentElement.style.setProperty("--island-top", `${top}px`);
 	}
 
