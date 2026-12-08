@@ -120,20 +120,6 @@ if (!window.__proxyIslandBooted) {
 					.catch(() => {});
 			}
 		}
-		const topbar = document.querySelector(".topbar");
-		if (topbar) {
-			const host = topbar.querySelector(".inici-glisse-topbar-host");
-			if (!topbar.classList.contains("inici-glass-topbar-ready") || !host) {
-				if (!host) {
-					topbar.classList.remove("inici-glass-topbar-ready");
-					topbar.__iniciGlisseTopbar = false;
-				}
-				glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
-				glisseGlassPromise
-					.then((mod) => mod?.attachTopbar?.(topbar))
-					.catch(() => {});
-			}
-		}
 	}
 
 	function placeIsland() {

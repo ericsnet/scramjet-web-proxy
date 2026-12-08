@@ -41,27 +41,3 @@ export async function attach(island) {
 	);
 	island.classList.add("inici-glass-ready");
 }
-
-// La topbar usa el mismo cristal claro que la isla; el fondo se vuelve
-// translúcido para que se vea lo que pasa por debajo.
-export async function attachTopbar(topbar) {
-	if (!topbar || topbar.__iniciGlisseTopbar) return;
-	topbar.__iniciGlisseTopbar = true;
-	const cssReady = await ensureCss();
-	if (!cssReady || !topbar.isConnected) {
-		topbar.__iniciGlisseTopbar = false;
-		return;
-	}
-	const host = document.createElement("div");
-	host.className = "inici-glisse-topbar-host";
-	host.setAttribute("aria-hidden", "true");
-	topbar.prepend(host);
-	const root = createRoot(host);
-	root.render(
-		createElement(Glass, {
-			variant: "clear",
-			className: "inici-glisse-topbar-glass",
-		}),
-	);
-	topbar.classList.add("inici-glass-topbar-ready");
-}
