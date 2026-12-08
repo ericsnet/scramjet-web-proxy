@@ -1,58 +1,6 @@
 /* Dynamic Island (dynaura) dentro del proxy. */
 .dynaura-root {
 	--dynaura-font: var(--font-ui);
-
-	/* Liquid glass: relleno, borde y sombras de la isla. */
-	--island-glass-top: rgba(12, 14, 18, 0.44);
-	--island-glass-bottom: rgba(8, 10, 14, 0.34);
-	--island-glass-edge: rgba(255, 255, 255, 0.34);
-	--island-glass-edge-bright: rgba(255, 255, 255, 0.82);
-	--island-glass-sheen: rgba(255, 255, 255, 0.34);
-	--island-glass-scrim-left: rgba(5, 7, 10, 0.36);
-	--island-glass-scrim-right: rgba(5, 7, 10, 0.1);
-	--island-glass-scrim-bottom: rgba(5, 7, 10, 0.24);
-	--island-glass-inset-top: rgba(255, 255, 255, 0.55);
-	--island-glass-inset-bottom: rgba(0, 0, 0, 0.3);
-	--island-glass-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.62),
-		0 8px 18px -12px rgba(0, 0, 0, 0.5);
-	--island-glass-shadow-expanded: 0 24px 56px -16px rgba(0, 0, 0, 0.68),
-		0 10px 24px -14px rgba(0, 0, 0, 0.5);
-}
-
-.dynaura-root[data-theme="light"] {
-	--island-glass-top: rgba(255, 255, 255, 0.56);
-	--island-glass-bottom: rgba(244, 246, 250, 0.44);
-	--island-glass-edge: rgba(255, 255, 255, 0.9);
-	--island-glass-edge-bright: rgba(255, 255, 255, 1);
-	--island-glass-sheen: rgba(255, 255, 255, 0.55);
-	--island-glass-scrim-left: rgba(255, 255, 255, 0.4);
-	--island-glass-scrim-right: rgba(255, 255, 255, 0.1);
-	--island-glass-scrim-bottom: rgba(255, 255, 255, 0.24);
-	--island-glass-inset-top: rgba(255, 255, 255, 0.8);
-	--island-glass-inset-bottom: rgba(0, 0, 0, 0.14);
-	--island-glass-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.22),
-		0 8px 18px -12px rgba(0, 0, 0, 0.16);
-	--island-glass-shadow-expanded: 0 24px 56px -16px rgba(0, 0, 0, 0.26),
-		0 10px 24px -14px rgba(0, 0, 0, 0.18);
-}
-
-@media (prefers-color-scheme: light) {
-	.dynaura-root[data-theme="system"] {
-		--island-glass-top: rgba(255, 255, 255, 0.56);
-		--island-glass-bottom: rgba(244, 246, 250, 0.44);
-		--island-glass-edge: rgba(255, 255, 255, 0.9);
-		--island-glass-edge-bright: rgba(255, 255, 255, 1);
-		--island-glass-sheen: rgba(255, 255, 255, 0.55);
-		--island-glass-scrim-left: rgba(255, 255, 255, 0.4);
-		--island-glass-scrim-right: rgba(255, 255, 255, 0.1);
-		--island-glass-scrim-bottom: rgba(255, 255, 255, 0.24);
-		--island-glass-inset-top: rgba(255, 255, 255, 0.8);
-		--island-glass-inset-bottom: rgba(0, 0, 0, 0.14);
-		--island-glass-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.22),
-			0 8px 18px -12px rgba(0, 0, 0, 0.16);
-		--island-glass-shadow-expanded: 0 24px 56px -16px rgba(0, 0, 0, 0.26),
-			0 10px 24px -14px rgba(0, 0, 0, 0.18);
-	}
 }
 
 /* La posición real la calcula boot.js: 4 px desde el borde real de la
@@ -61,19 +9,63 @@
 	top: calc(var(--island-top, 4px) + env(safe-area-inset-top, 0px));
 }
 
-/* ---------------------------- liquid glass ------------------------------ */
-
+/* Fallback mientras Glisse carga, o si no está disponible. */
 .dynaura-island {
-	--dynaura-muted: rgba(255, 255, 255, 0.88);
 	isolation: isolate;
-	background: transparent;
-	-webkit-backdrop-filter: blur(18px) saturate(180%);
-	backdrop-filter: blur(18px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--island-glass-edge),
-		var(--island-glass-shadow),
-		0 14px 30px -18px var(--state);
+	--dynaura-muted: rgba(255, 255, 255, 0.88);
+	background: var(--dynaura-bg);
 	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.dynaura-island.inici-glass-ready {
+	background: transparent;
+	box-shadow: none;
+}
+
+.dynaura-island.inici-glass-ready[data-expanded="true"] {
+	box-shadow: none;
+}
+
+/* Capa Glisse: el cristal real va detrás del contenido de dynaura. */
+.dynaura-island .inici-glisse-glass-host {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	border-radius: inherit;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.dynaura-island .inici-glisse-glass[data-variant="clear"] {
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	--lg-blur: 2px;
+	--lg-saturate: 1.8;
+	--lg-glass-bend: 2.5;
+	--lg-glass-dispersion: 1.6;
+	--lg-rim-shine: 0.8;
+}
+
+/* Scrim oscuro solo detrás del texto: el cristal sigue claro y refractando. */
+.dynaura-island.inici-glass-ready::before {
+	content: "";
+	position: absolute;
+	inset: 1px;
+	z-index: 1;
+	border-radius: inherit;
+	background:
+		linear-gradient(90deg, rgba(5, 7, 10, 0.58) 0%, rgba(5, 7, 10, 0.32) 45%, rgba(5, 7, 10, 0.12) 100%),
+		linear-gradient(180deg, transparent 35%, rgba(5, 7, 10, 0.28));
+	pointer-events: none;
+}
+
+.dynaura-island > .dynaura-inner {
+	z-index: 2;
+}
+
+.dynaura-island > .dynaura-bar {
+	z-index: 3;
 }
 
 .dynaura-root[data-theme="light"] .dynaura-island {
@@ -88,116 +80,41 @@
 	}
 }
 
-/* Relleno translúcido y brillo que recorre la superficie. */
-.dynaura-island::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: 0;
-	border-radius: inherit;
-	background:
-		linear-gradient(115deg, transparent 18%, var(--island-glass-sheen) 42%, transparent 58%)
-			120% 0 / 220% 100% no-repeat,
-		linear-gradient(90deg, var(--island-glass-scrim-left), var(--island-glass-scrim-right)),
-		linear-gradient(180deg, transparent 35%, var(--island-glass-scrim-bottom)),
-		linear-gradient(180deg, var(--island-glass-top), var(--island-glass-bottom));
-	box-shadow:
-		inset 0 1px 0 var(--island-glass-inset-top),
-		inset 0 -10px 18px -16px rgba(0, 0, 0, 0.65),
-		inset 0 -1px 0 var(--island-glass-inset-bottom);
-	filter: url(#inici-liquid-glass-filter);
-	animation: island-glass-sweep 9s ease-in-out infinite;
-	pointer-events: none;
-}
-
-/* Borde especular enmascarado y refractado con el filtro SVG. */
-.dynaura-island::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: 0;
-	box-sizing: border-box;
-	padding: 6px;
-	border-radius: inherit;
-	background: linear-gradient(
-		135deg,
-		rgba(255, 255, 255, 0.95),
-		rgba(120, 220, 255, 0.35) 16%,
-		rgba(255, 255, 255, 0.06) 30%,
-		rgba(255, 255, 255, 0.55) 48%,
-		rgba(255, 140, 220, 0.3) 66%,
-		rgba(255, 255, 255, 0.05) 82%,
-		rgba(255, 255, 255, 0.9)
-	);
-	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-	-webkit-mask-composite: xor;
-	mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-	mask-composite: exclude;
-	filter: url(#inici-liquid-glass-filter);
-	opacity: 0.95;
-	pointer-events: none;
-}
-
-.dynaura-island > .dynaura-inner {
-	z-index: 1;
-}
-
-.dynaura-island > .dynaura-bar {
-	z-index: 2;
-}
-
-.dynaura-island[data-expanded="true"] {
-	box-shadow:
-		0 0 0 1px var(--island-glass-edge),
-		var(--island-glass-shadow-expanded),
-		0 18px 36px -20px var(--state);
-}
-
-@keyframes island-glass-sweep {
-	0%,
-	100% {
-		background-position: 120% 0, 0 0, 0 0, 0 0;
-	}
-	50% {
-		background-position: -20% 0, 0 0, 0 0, 0 0;
-	}
-}
-
-/* Sin blur, sin transparencia o sin movimiento: la isla sigue legible. */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-	.dynaura-island {
-		background: var(--dynaura-bg);
-	}
-	.dynaura-island::before,
-	.dynaura-island::after {
-		display: none;
-	}
-}
-
+/* Sin transparencia, sin blur o sin soporte: isla opaca y legible. */
 @media (prefers-reduced-transparency: reduce) {
-	.dynaura-island {
-		background: var(--dynaura-bg);
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
-	.dynaura-island::before,
-	.dynaura-island::after {
+	.dynaura-island .inici-glisse-glass-host {
 		display: none;
+	}
+	.dynaura-island,
+	.dynaura-island.inici-glass-ready {
+		background: var(--dynaura-bg);
+		box-shadow:
+			0 0 0 1px var(--dynaura-ring),
+			0 12px 32px -10px rgba(0, 0, 0, 0.45);
+	}
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+	.dynaura-island .inici-glisse-glass-host {
+		display: none;
+	}
+	.dynaura-island,
+	.dynaura-island.inici-glass-ready {
+		background: var(--dynaura-bg);
+		box-shadow:
+			0 0 0 1px var(--dynaura-ring),
+			0 12px 32px -10px rgba(0, 0, 0, 0.45);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.dynaura-island::before {
-		animation: none;
-		filter: none;
-	}
-	.dynaura-island::after {
-		filter: none;
+	.dynaura-island .inici-glisse-glass {
+		transition: none !important;
 	}
 }
 
-/* La isla no tiene color propio: solo el cristal, sus reflejos y la
-   refracción líquida. */
+/* Ajustes posteriores que no cambian el cristal: ancho estable del aviso y
+   estado neutro (sin naranja/azul en la música). */
 .dynaura-island[data-type],
 .dynaura-island[data-type="live"] {
 	--state: #e6edf7 !important;

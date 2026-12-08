@@ -12,7 +12,7 @@ function ensureCss() {
 		const link = document.createElement("link");
 		link.id = "inici-glisse-css";
 		link.rel = "stylesheet";
-		link.href = "/island/glisse-glass.css?v=20261208e";
+		link.href = "/island/glisse-glass.css";
 		link.onload = () => resolve(true);
 		link.onerror = () => resolve(false);
 		document.head.appendChild(link);
@@ -33,6 +33,11 @@ export async function attach(island) {
 	host.setAttribute("aria-hidden", "true");
 	island.prepend(host);
 	const root = createRoot(host);
-	root.render(createElement(Glass, { variant: "clear", className: "inici-glisse-glass" }));
+	root.render(
+		createElement(Glass, {
+			variant: "clear",
+			className: "inici-glisse-glass",
+		}),
+	);
 	island.classList.add("inici-glass-ready");
 }

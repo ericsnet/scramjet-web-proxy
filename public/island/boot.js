@@ -101,6 +101,18 @@ if (!window.__proxyIslandBooted) {
 		if (target && form.parentElement !== target) target.appendChild(form);
 	}
 
+	// Capa de cristal Glisse montada solo dentro de la isla. Se carga en
+	// diferido para no arrastrar React y Glisse a todas las páginas.
+	let glisseGlassPromise = null;
+	function attachGlisseGlass() {
+		const island = document.querySelector(".dynaura-island");
+		if (!island || island.classList.contains("inici-glass-ready")) return;
+		glisseGlassPromise ||= import("/island/glisse-glass.js").catch(() => null);
+		glisseGlassPromise
+			.then((mod) => mod?.attach?.(island))
+			.catch(() => {});
+	}
+
 	function placeIsland() {
 		if (!document.documentElement) return;
 		document.documentElement.style.setProperty("--island-top", "4px");
@@ -119,10 +131,12 @@ if (!window.__proxyIslandBooted) {
 		parentIsland();
 		parentPanic();
 		placeIsland();
+		attachGlisseGlass();
 		document.addEventListener("fullscreenchange", () => {
 			parentIsland();
 			parentPanic();
 			schedulePlace();
+			attachGlisseGlass();
 		});
 		// La isla se crea al llegar el primer aviso. Si ya estamos en pantalla
 		// completa, hay que moverla en cuanto aparezca.
@@ -132,6 +146,7 @@ if (!window.__proxyIslandBooted) {
 				parentIsland();
 				parentPanic();
 				schedulePlace();
+				attachGlisseGlass();
 			});
 			observer.observe(document.body, { childList: true });
 		}
