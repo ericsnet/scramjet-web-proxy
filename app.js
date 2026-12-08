@@ -1185,6 +1185,7 @@ function accessTokenFailure(req, res, session, reason = "invalid") {
 
 function ensureAccessToken(req, res, session) {
 	const { raw, source } = accessTokenFromRequest(req);
+	const queryToken = accessTokenFromQuery(req);
 	if (raw) {
 		const record = lookupAccessToken(raw);
 		const valid =
@@ -1205,7 +1206,14 @@ function ensureAccessToken(req, res, session) {
 		if (source === "query") {
 			req._accessCookie = accessCookie(req, raw, session.expires);
 		}
-		if (req.query?.t && req.method === "GET" && !req.path.startsWith("/api/")) {
+		// Solo limpiamos ?t= cuando es nuestro token de acceso. Así no se
+		// rompen URLs de webs proxeadas que usen su propio parámetro t.
+		if (
+			queryToken &&
+			queryToken === raw &&
+			req.method === "GET" &&
+			!req.path.startsWith("/api/")
+		) {
 			req._cleanTokenUrl = stripAccessToken(req.originalUrl || req.path);
 		}
 		return { ok: true, record, raw, source };
@@ -2052,7 +2060,8 @@ function accessTokenFromQuery(req) {
 function withAccessToken(url, token) {
 	try {
 		const parsed = new URL(String(url || "/"), "http://internal");
-		parsed.searchParams.set("t", token);
+		// No pisamos un ?t= que ya forme parte de la URL de destino.
+		if (!parsed.searchParams.has("t")) parsed.searchParams.set("t", token);
 		return parsed.pathname + parsed.search + parsed.hash;
 	} catch {
 		return url;
