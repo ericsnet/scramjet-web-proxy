@@ -3,55 +3,6 @@ import { createToaster, dynaura } from "./vanilla.js";
 if (!window.__proxyIslandBooted) {
 	window.__proxyIslandBooted = true;
 
-	// Filtro SVG para la refracción líquida del borde de la isla. Se inyecta
-	// una sola vez; el CSS lo referencia con filter: url(#inici-liquid-glass-filter).
-	function ensureLiquidGlassFilter() {
-		if (document.getElementById("inici-liquid-glass-filter-svg")) return;
-		const ns = "http://www.w3.org/2000/svg";
-		const svg = document.createElementNS(ns, "svg");
-		svg.id = "inici-liquid-glass-filter-svg";
-		svg.setAttribute("aria-hidden", "true");
-		svg.setAttribute("focusable", "false");
-		svg.setAttribute("width", "0");
-		svg.setAttribute("height", "0");
-		svg.style.cssText =
-			"position:absolute;width:0;height:0;overflow:hidden;pointer-events:none";
-		const defs = document.createElementNS(ns, "defs");
-		const filter = document.createElementNS(ns, "filter");
-		filter.setAttribute("id", "inici-liquid-glass-filter");
-		filter.setAttribute("x", "-20%");
-		filter.setAttribute("y", "-20%");
-		filter.setAttribute("width", "140%");
-		filter.setAttribute("height", "140%");
-		filter.setAttribute("color-interpolation-filters", "sRGB");
-		const turbulence = document.createElementNS(ns, "feTurbulence");
-		turbulence.setAttribute("type", "fractalNoise");
-		turbulence.setAttribute("baseFrequency", "0.008 0.014");
-		turbulence.setAttribute("numOctaves", "2");
-		turbulence.setAttribute("seed", "3");
-		turbulence.setAttribute("result", "noise");
-		const reduceMotion =
-			window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false;
-		if (!reduceMotion) {
-			const animate = document.createElementNS(ns, "animate");
-			animate.setAttribute("attributeName", "baseFrequency");
-			animate.setAttribute("dur", "18s");
-			animate.setAttribute("values", "0.008 0.014;0.014 0.008;0.008 0.014");
-			animate.setAttribute("repeatCount", "indefinite");
-			turbulence.appendChild(animate);
-		}
-		const displacement = document.createElementNS(ns, "feDisplacementMap");
-		displacement.setAttribute("in", "SourceGraphic");
-		displacement.setAttribute("in2", "noise");
-		displacement.setAttribute("scale", "12");
-		displacement.setAttribute("xChannelSelector", "R");
-		displacement.setAttribute("yChannelSelector", "G");
-		filter.append(turbulence, displacement);
-		defs.appendChild(filter);
-		svg.appendChild(defs);
-		(document.body || document.documentElement).appendChild(svg);
-	}
-	ensureLiquidGlassFilter();
 
 	const toaster = createToaster({
 		position: "top",

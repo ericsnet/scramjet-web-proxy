@@ -28,6 +28,11 @@ export async function attach(island) {
 		island.__iniciGlisseGlass = false;
 		return;
 	}
+	const liquid = document.createElement("div");
+	liquid.className = "inici-glisse-backdrop";
+	liquid.setAttribute("data-glisse-backdrop", "");
+	liquid.setAttribute("aria-hidden", "true");
+	island.prepend(liquid);
 	const host = document.createElement("div");
 	host.className = "inici-glisse-glass-host";
 	host.setAttribute("aria-hidden", "true");
