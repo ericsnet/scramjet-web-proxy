@@ -221,7 +221,7 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script src="${asset("island/now-playing.js")}" defer></script>
-${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="/announcements.js" defer></script>` : ""}
+${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="${asset("announcements.js")}" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
 ${topbar ? '<script src="/session-guard.js" defer></script>' : ""}
