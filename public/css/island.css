@@ -14,7 +14,7 @@
 	isolation: isolate;
 	--dynaura-muted: rgba(255, 255, 255, 0.88);
 	background: var(--dynaura-bg);
-	text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 12px rgba(0, 0, 0, 0.45);
+	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
 }
 
 .dynaura-island.inici-glass-ready {
@@ -49,8 +49,8 @@
 }
 
 @keyframes island-liquid {
-	0% { background-position: 0 0, 10% 10%, 90% 90%, 0 0, 0 0; }
-	100% { background-position: 0 0, 24% 22%, 76% 78%, 0 0, 0 0; }
+	0% { background-position: 0 0, 10% 10%, 0 0, 0 0; }
+	100% { background-position: 0 0, 24% 22%, 0 0, 18px 12px; }
 }
 
 /* Capa Glisse: el cristal real va detrás del contenido de dynaura. */
@@ -67,34 +67,27 @@
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-	--lg-blur: 3px;
-	--lg-saturate: 1;
-	--lg-glass-bend: 9;
-	--lg-glass-dispersion: 0;
-	--lg-rim-shine: 0.9;
-	/* Sin velo blanco: el cristal solo refracta lo que hay detrás. */
-	--lg-glass-clear: transparent;
-	--lg-glass-clear-active: transparent;
+	--lg-blur: 4px;
+	--lg-saturate: 1.6;
+	--lg-glass-bend: 12;
+	--lg-glass-dispersion: 1.6;
+	--lg-rim-shine: 1;
+	/* Velo propio de Glisse (clear): sin él, sobre fondos oscuros parece negro. */
+	--lg-glass-clear: rgb(255 255 255 / 0.14);
+	--lg-glass-clear-active: rgb(255 255 255 / 0.28);
 }
 
-/* La capa interna era la que teñía de blanco; el lente ya refracta la
-   página real que hay detrás. */
+/* Malla neutra para que el lente tenga detalle que deformar también sobre
+   fondos lisos. Sin blancos fuertes: solo gris frío y transparencias. */
 .dynaura-island .inici-glisse-backdrop {
-	background: none;
-	animation: none;
-}
-
-/* Scrim oscuro solo detrás del texto: el cristal sigue claro y refractando. */
-.dynaura-island.inici-glass-ready::before {
-	content: "";
-	position: absolute;
-	inset: 1px;
-	z-index: 2;
-	border-radius: inherit;
 	background:
-		linear-gradient(90deg, rgba(5, 7, 10, 0.5) 0%, rgba(5, 7, 10, 0.22) 45%, rgba(5, 7, 10, 0.06) 100%),
-		linear-gradient(180deg, transparent 40%, rgba(5, 7, 10, 0.2));
-	pointer-events: none;
+		radial-gradient(ellipse 95% 135% at 50% 50%, transparent 48%, rgba(210, 222, 238, 0.14) 66%, transparent 82%),
+		radial-gradient(90% 140% at 18% 18%, rgba(255, 255, 255, 0.08), transparent 62%),
+		conic-gradient(from 220deg at 50% 50%, transparent 0 18%, rgba(255, 255, 255, 0.1) 28%, transparent 38% 58%, rgba(210, 222, 238, 0.08) 68%, transparent 78%),
+		repeating-linear-gradient(115deg, rgba(255, 255, 255, 0.045) 0 1px, transparent 1px 9px);
+	background-size: 100% 100%, 160% 160%, 100% 100%, 100% 100%;
+	background-position: 0 0, 10% 10%, 0 0, 0 0;
+	animation: island-liquid 18s ease-in-out infinite alternate;
 }
 
 .dynaura-island > .dynaura-inner {
