@@ -56,6 +56,7 @@
 	let stopped = false;
 	let selectedFile = null;
 	let activeAudio = null;
+	const lyricsClientCache = new Map();
 	let cooldownUntil = 0;
 	let channelsCache = [];
 	let channelsRequest = 0;
@@ -406,7 +407,7 @@
 		link.removeAttribute("rel");
 	}
 
-	function makeAttachment(attachment) {
+	function makeAttachment(attachment, message = null) {
 		if (!attachment) return null;
 		const url = `/api/chat/files/${encodeURIComponent(attachment.id)}`;
 		if (String(attachment.type || "").startsWith("image/")) {
@@ -421,7 +422,13 @@
 			return link;
 		}
 		if (String(attachment.type || "").startsWith("audio/")) {
-			return buildAudioPlayer(attachment);
+			const wrap = document.createElement("div");
+			wrap.className = "chat-song-attachment";
+			const player = buildAudioPlayer(attachment, "", message);
+			wrap.appendChild(player);
+			const song = attachment.song;
+			if (song) wrap.appendChild(makeSongPanel(song, message, player));
+			return wrap;
 		}
 		const link = document.createElement("a");
 		link.className = "chat-attachment file";
@@ -747,7 +754,7 @@
 		});
 		paint();
 	}
-	function buildAudioPlayer(attachment, src = "") {
+	function buildAudioPlayer(attachment, src = "", message = null) {
 		const wrap = document.createElement("div");
 		wrap.className = "chat-audio";
 		wrap.dataset.audio = "";
@@ -794,10 +801,361 @@
 		audio.dataset.audioEl = "";
 		audio.preload = "metadata";
 		audio.src = src || `/api/chat/files/${encodeURIComponent(attachment.id)}`;
+		const song = message?.song || attachment.song;
+		if (song) {
+			audio.dataset.songTitle = song.title || "";
+			audio.dataset.songArtist = song.artist || "";
+			audio.dataset.songMessage = message?.id || "";
+			audio.dataset.songChannel = message?.channelId || "";
+			audio.dataset.songLyrics = song.hasLyrics ? "1" : "0";
+		}
 		wrap.append(play, body, audio);
 		setupAudioPlayer(wrap);
+		if (song) {
+			window.NowPlaying?.register(audio, {
+				title: song.title || attachment.name || "Audio",
+				artist: song.artist || "",
+				messageId: message?.id || "",
+				channelId: message?.channelId || "",
+				hasLyrics: Boolean(song.hasLyrics),
+			});
+		}
 		return wrap;
 	}
+
+	function songLabel(song) {
+		const title = String(song?.title || "").trim();
+		const artist = String(song?.artist || "").trim();
+		if (title && artist) return `${artist} · ${title}`;
+		return title || artist || "Canción";
+	}
+
+	function makeSongPanel(song, message, player) {
+		if (!song) return document.createComment("song");
+		const details = document.createElement("details");
+		details.className = "chat-song";
+		details.dataset.hydrated = "1";
+		details.open = Boolean(song.hasLyrics);
+		const summary = document.createElement("summary");
+		summary.className = "chat-song-summary";
+		const label = document.createElement("span");
+		label.className = "chat-song-label";
+		label.textContent = song.hasLyrics ? "Letras" : "Buscar letras";
+		const name = document.createElement("span");
+		name.className = "chat-song-name";
+		name.textContent = songLabel(song);
+		const source = document.createElement("span");
+		source.className = "chat-song-source";
+		source.textContent = song.source || "";
+		summary.append(label, name);
+		if (source.textContent) summary.append(source);
+		if (song.provider && song.url) {
+			const external = document.createElement("a");
+			external.className = "chat-song-link";
+			external.href = song.url;
+			external.target = "_blank";
+			external.rel = "noreferrer";
+			external.textContent = song.provider;
+			summary.append(external);
+		}
+		details.appendChild(summary);
+		const body = document.createElement("div");
+		body.className = "chat-song-body";
+		const lyricsBox = document.createElement("div");
+		lyricsBox.className = "chat-song-lyrics";
+		body.appendChild(lyricsBox);
+		details.appendChild(body);
+		if (song.hasLyrics || song.lyricsKey) {
+			lyricsBox.textContent = "Cargando letras…";
+			loadSongLyrics(song, message, lyricsBox, player).catch(() => {
+				renderLyricsSearch(lyricsBox, song, message, player);
+			});
+		} else {
+			renderLyricsSearch(lyricsBox, song, message, player);
+		}
+		return details;
+	}
+
+	async function loadSongLyrics(song, message, container, player) {
+		if (!message?.id) {
+			renderLyricsSearch(container, song, message, player);
+			return;
+		}
+		const cacheKey = `${message.id}:${song.lyricsKey || ""}`;
+		const cached = lyricsClientCache.get(cacheKey);
+		if (cached) {
+			renderSongLyrics(container, cached, player);
+			return;
+		}
+		const response = await fetch(
+			`/api/chat/messages/${encodeURIComponent(message.id)}/lyrics`,
+			{ cache: "no-store", headers: { Accept: "application/json" } },
+		);
+		if (!response.ok) {
+			renderLyricsSearch(container, song, message, player);
+			return;
+		}
+		const data = await response.json().catch(() => ({}));
+		if (!data.lyrics) {
+			renderLyricsSearch(container, song, message, player);
+			return;
+		}
+		lyricsClientCache.set(cacheKey, data.lyrics);
+		if (data.lyrics.key) lyricsClientCache.set(`${message.id}:${data.lyrics.key}`, data.lyrics);
+		renderSongLyrics(container, data.lyrics, player);
+		if (player) {
+			const audio = player.querySelector("[data-audio-el]");
+			if (audio) window.NowPlaying?.updateLyrics(audio, data.lyrics);
+		}
+	}
+
+	function renderSongLyrics(container, lyrics, player) {
+		container.replaceChildren();
+		const audio = player?.querySelector?.("[data-audio-el]") || null;
+		if (Array.isArray(lyrics.synced) && lyrics.synced.length) {
+			const list = document.createElement("div");
+			list.className = "chat-lyric-list";
+			lyrics.synced.forEach((line, index) => {
+				const text = String(line.text || "").trim();
+				if (!text) return;
+				const lineEl = audio ? document.createElement("button") : document.createElement("p");
+				if (audio) lineEl.type = "button";
+				lineEl.className = "chat-lyric-line";
+				lineEl.dataset.lyric = String(index);
+				lineEl.dataset.lyricT = String(Number(line.t) || 0);
+				lineEl.textContent = text;
+				if (audio) {
+					lineEl.dataset.clickable = "1";
+					lineEl.addEventListener("click", () => {
+						const t = Math.max(0, Number(line.t) || 0);
+						try {
+							audio.currentTime = t;
+						} catch {}
+						if (audio.paused) audio.play?.().catch(() => {});
+					});
+				}
+				list.appendChild(lineEl);
+			});
+			container.appendChild(list);
+			if (audio) bindLyricHighlight(audio, list);
+		} else if (lyrics.plain) {
+			const plain = document.createElement("pre");
+			plain.className = "chat-lyric-plain";
+			plain.textContent = lyrics.plain;
+			container.appendChild(plain);
+		} else {
+			renderLyricsSearch(container, { title: lyrics.title, artist: lyrics.artist }, null, player);
+			return;
+		}
+		const source = document.createElement("p");
+		source.className = "chat-song-source";
+		if (lyrics.url) {
+			const link = document.createElement("a");
+			link.href = lyrics.url;
+			link.target = "_blank";
+			link.rel = "noreferrer";
+			link.textContent = lyrics.source || "fuente";
+			source.append(document.createTextNode("Fuente: "), link);
+		} else {
+			source.textContent = `Fuente: ${lyrics.source || "desconocida"}`;
+		}
+		container.appendChild(source);
+	}
+
+	function bindLyricHighlight(audio, list) {
+		if (!audio || !list || list.dataset.bound === "1") return;
+		list.dataset.bound = "1";
+		const lines = [...list.querySelectorAll("[data-lyric-t]")];
+		let lastIndex = -1;
+		const update = () => {
+			const now = Math.max(0, Number(audio.currentTime) || 0);
+			let index = -1;
+			for (let i = 0; i < lines.length; i += 1) {
+				if (Number(lines[i].dataset.lyricT) <= now) index = i;
+				else break;
+			}
+			if (index === lastIndex) return;
+			lastIndex = index;
+			lines.forEach((line, i) => {
+				line.classList.toggle("active", i === index);
+				if (i === index) line.setAttribute("aria-current", "true");
+				else line.removeAttribute("aria-current");
+			});
+			if (index >= 0 && list.dataset.userScrolled !== "1") {
+				const active = lines[index];
+				const top =
+					active.offsetTop -
+					list.offsetTop -
+					list.clientHeight / 2 +
+					active.clientHeight / 2;
+				list.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+			}
+		};
+		list.addEventListener(
+			"scroll",
+			() => {
+				list.dataset.userScrolled = "1";
+				clearTimeout(list._scrollTimer);
+				list._scrollTimer = setTimeout(() => {
+					delete list.dataset.userScrolled;
+				}, 4000);
+			},
+			{ passive: true },
+		);
+		audio.addEventListener("timeupdate", update);
+		audio.addEventListener("seeked", update);
+		update();
+	}
+
+	function renderLyricsSearch(container, song, message, player) {
+		container.replaceChildren();
+		const intro = document.createElement("p");
+		intro.className = "chat-song-empty";
+		intro.textContent = message?.id
+			? "No se encontraron letras. Puedes buscarlas manualmente:"
+			: "No se encontraron letras para esta canción.";
+		container.appendChild(intro);
+		if (!message?.id) return;
+		const form = document.createElement("form");
+		form.className = "chat-song-search";
+		const titleLabel = document.createElement("label");
+		titleLabel.textContent = "Título";
+		const titleInput = document.createElement("input");
+		titleInput.name = "title";
+		titleInput.maxLength = 200;
+		titleInput.value = song?.title || "";
+		titleInput.placeholder = "Canción";
+		titleLabel.appendChild(titleInput);
+		const artistLabel = document.createElement("label");
+		artistLabel.textContent = "Artista";
+		const artistInput = document.createElement("input");
+		artistInput.name = "artist";
+		artistInput.maxLength = 200;
+		artistInput.value = song?.artist || "";
+		artistInput.placeholder = "Artista";
+		artistLabel.appendChild(artistInput);
+		const submit = document.createElement("button");
+		submit.type = "submit";
+		submit.className = "small";
+		submit.textContent = "Buscar letras";
+		const status = document.createElement("p");
+		status.className = "chat-song-empty";
+		form.append(titleLabel, artistLabel, submit, status);
+		form.addEventListener("submit", async (event) => {
+			event.preventDefault();
+			const title = titleInput.value.trim();
+			const artist = artistInput.value.trim();
+			if (!title) {
+				status.textContent = "Escribe un título.";
+				titleInput.focus();
+				return;
+			}
+			submit.disabled = true;
+			status.textContent = "Buscando letras…";
+			try {
+				const response = await fetch(
+					`/api/chat/messages/${encodeURIComponent(message.id)}/lyrics/search`,
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json", Accept: "application/json" },
+						body: JSON.stringify({ title, artist }),
+					},
+				);
+				const data = await response.json().catch(() => ({}));
+				if (!response.ok) {
+					status.textContent =
+						response.status === 429
+							? "Espera un momento antes de volver a buscar."
+							: "No se pudo buscar. Inténtalo de nuevo.";
+					return;
+				}
+				if (!data.lyrics) {
+					status.textContent = "No se encontraron letras.";
+					return;
+				}
+				if (data.song) {
+					if (message.attachment?.song) message.attachment.song = data.song;
+					else message.song = data.song;
+					const panel = container.closest("details.chat-song");
+					panel?.querySelector(".chat-song-label") &&
+						(panel.querySelector(".chat-song-label").textContent = "Letras");
+					panel?.querySelector(".chat-song-name") &&
+						(panel.querySelector(".chat-song-name").textContent = songLabel(data.song));
+					if (panel) panel.open = true;
+				}
+				lyricsClientCache.set(`${message.id}:${data.lyrics.key || ""}`, data.lyrics);
+				renderSongLyrics(container, data.lyrics, player);
+				if (player) {
+					const audio = player.querySelector("[data-audio-el]");
+					if (audio) window.NowPlaying?.updateLyrics(audio, data.lyrics);
+				}
+			} catch {
+				status.textContent = "No se pudo buscar. Revisa la conexión.";
+			} finally {
+				submit.disabled = false;
+			}
+		});
+		container.appendChild(form);
+	}
+
+	function hydrateSongPanels(root = box) {
+		const panels = root.querySelectorAll(
+			'details.chat-song[data-song-message]:not([data-hydrated="1"])',
+		);
+		for (const panel of panels) {
+			const id = String(panel.dataset.songMessage || "").trim();
+			if (!id) continue;
+			panel.dataset.hydrated = "1";
+			const message = messageStore.get(id) || {
+				id,
+				channelId: panel.dataset.songChannel || channelId,
+			};
+			const song = {
+				title: panel.dataset.songTitle || "",
+				artist: panel.dataset.songArtist || "",
+				lyricsKey: panel.dataset.songKey || "",
+				hasLyrics: panel.dataset.songHasLyrics === "1",
+			};
+			const lyricsBox = panel.querySelector(".chat-song-lyrics");
+			if (!lyricsBox) continue;
+			const player =
+				panel.closest("[data-chat-message]")?.querySelector("[data-audio]") || null;
+			if (song.hasLyrics || song.lyricsKey) {
+				lyricsBox.textContent = "Cargando letras…";
+				loadSongLyrics(song, message, lyricsBox, player).catch(() => {
+					renderLyricsSearch(lyricsBox, song, message, player);
+				});
+			} else {
+				renderLyricsSearch(lyricsBox, song, message, player);
+			}
+		}
+	}
+
+	function openChatLyrics(messageId, { navigate = true } = {}) {
+		const id = String(messageId || "");
+		if (!id) return;
+		const article = box.querySelector(`[data-chat-id="${CSS.escape(id)}"]`);
+		if (!article) {
+			if (navigate) {
+				location.href = `/chat?channel=${encodeURIComponent(channelId)}&message=${encodeURIComponent(id)}&lyrics=1`;
+			}
+			return;
+		}
+		const panel = article.querySelector("details.chat-song");
+		if (!panel) {
+			article.scrollIntoView({ behavior: "smooth", block: "center" });
+			return;
+		}
+		panel.open = true;
+		panel.scrollIntoView({ behavior: "smooth", block: "center" });
+		const active =
+			panel.querySelector(".chat-lyric-line.active") ||
+			panel.querySelector(".chat-lyric-line");
+		active?.scrollIntoView({ block: "nearest" });
+	}
+
+	window.openChatLyrics = openChatLyrics;
+
 	function initAudioPlayers(root = box) {
 		for (const player of root.querySelectorAll("[data-audio]:not([data-audio-ready='1'])")) {
 			setupAudioPlayer(player);
@@ -1027,8 +1385,11 @@
 			}
 			bubble.appendChild(text);
 		}
-		const attachment = makeAttachment(message.attachment);
+		const attachment = makeAttachment(message.attachment, message);
 		if (attachment) bubble.appendChild(attachment);
+		if (message.song && !message.attachment?.song) {
+			bubble.appendChild(makeSongPanel(message.song, message, null));
+		}
 		const poll = makePoll(message);
 		if (poll) bubble.appendChild(poll);
 		bubble.appendChild(makeReactions(message));
@@ -1481,6 +1842,16 @@
 		const island = window.ProxyIsland;
 		const uploadId = `chat-upload:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 		let islandUpload = false;
+		let lookupShown = false;
+		const songLink =
+			!selectedFile &&
+			/https?:\/\/(?:open\.spotify\.com\/(?:intl-[a-z]{2}\/)?track\/|(?:www\.|music\.)?youtube\.com\/watch\?|youtu\.be\/)/i.test(
+				String(text || ""),
+			);
+		const linkIslandId = `chat-link:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+		if (songLink && island?.loading) {
+			island.loading({ id: linkIslandId, title: "Buscando letras…" });
+		}
 		if (selectedFile) {
 			if (selectedFile.size > 5 * 1024 * 1024) throw new Error("El archivo supera 5 MB.");
 			let analysis = null;
@@ -1508,6 +1879,17 @@
 								progress: percent / 100,
 								trailing: `${percent}%`,
 							});
+							if (
+								percent >= 100 &&
+								!lookupShown &&
+								String(selectedFile.type || "").startsWith("audio/")
+							) {
+								lookupShown = true;
+								island.update(uploadId, {
+									title: "Buscando letras…",
+									trailing: "100%",
+								});
+							}
 						} else if (uploadBar) {
 							uploadBar.style.width = `${percent}%`;
 						}
@@ -1516,10 +1898,15 @@
 					analysis?.waveform?.length ? analysis.waveform.join(",") : "",
 				);
 				attachment = data.upload.id;
+				const song = data.upload?.song;
 				if (islandUpload) {
 					island.update(uploadId, {
-						title: "Archivo subido",
-						description: "Enviando mensaje…",
+						title: song?.hasLyrics ? "Letras encontradas" : "Archivo subido",
+						description: song?.hasLyrics
+							? song.artist
+								? `${song.artist} - ${song.title}`
+								: song.title
+							: "Enviando mensaje…",
 						progress: undefined,
 						trailing: undefined,
 					});
@@ -1568,16 +1955,42 @@
 				});
 				error.islandShown = true;
 			}
+			if (songLink) {
+				island.update(linkIslandId, {
+					type: "error",
+					title: "No se pudo buscar la letra",
+					description: error.message,
+					duration: 6500,
+				});
+			}
 			throw error;
 		}
 		if (islandUpload) {
+			const song = data.message?.attachment?.song;
 			island.update(uploadId, {
 				type: "success",
 				title: "Mensaje enviado",
-				description: selectedFile.name,
+				description: song?.hasLyrics
+					? song.artist
+						? `${song.artist} - ${song.title}`
+						: song.title
+					: selectedFile.name,
 				progress: undefined,
 				trailing: undefined,
 				duration: 3000,
+			});
+		}
+		if (songLink) {
+			const song = data.message?.song;
+			island.update(linkIslandId, {
+				type: "success",
+				title: song?.hasLyrics ? "Letras encontradas" : "Mensaje enviado",
+				description: song?.title
+					? song.artist
+						? `${song.artist} - ${song.title}`
+						: song.title
+					: "Canción compartida",
+				duration: 4000,
 			});
 		}
 		clearContext();
@@ -2640,6 +3053,9 @@
 				setTimeout(() => node.classList.remove("chat-message-focus"), 3000);
 			}, delay);
 		}
+		if (initialParams.get("lyrics") === "1") {
+			setTimeout(() => openChatLyrics(focusMessageId, { navigate: false }), 1000);
+		}
 	}
 
 	let realtimeRefreshTimer = 0;
@@ -2657,6 +3073,7 @@
 			refreshChannels();
 		}, 160);
 	});
+	hydrateSongPanels(box);
 	markChatPresence(true);
 	setInterval(refresh, 5000);
 	setInterval(refreshChannels, 15000);

@@ -105,6 +105,7 @@
 		icon = "",
 		name = "",
 		messageId = "",
+		hasLyrics = false,
 	}) {
 		const island = window.ProxyIsland;
 		if (!island?.dynaura) return false;
@@ -113,6 +114,15 @@
 			stack = null;
 		}
 		const named = name || title;
+		const open = new URL(href, location.origin);
+		if (messageId) open.searchParams.set("message", messageId);
+		const openHref = open.pathname + open.search;
+		let lyricsHref = "";
+		if (hasLyrics && messageId) {
+			const lyrics = new URL(open);
+			lyrics.searchParams.set("lyrics", "1");
+			lyricsHref = lyrics.pathname + lyrics.search;
+		}
 		const payload = {
 			id: messageId
 				? `chat:${messageId}`
@@ -124,13 +134,21 @@
 			button: {
 				title: "Abrir chat",
 				onClick: () => {
-					location.href = href;
+					location.href = openHref;
 				},
 			},
 			onClick: () => {
-				location.href = href;
+				location.href = openHref;
 			},
 		};
+		if (lyricsHref) {
+			payload.secondaryButton = {
+				title: "Ver letras",
+				onClick: () => {
+					location.href = lyricsHref;
+				},
+			};
+		}
 		if (tone === "mention") {
 			payload.accent = "#ffd60a";
 			island.dynaura.warning(payload);
@@ -149,6 +167,7 @@
 		name = "",
 		role = "user",
 		messageId = "",
+		hasLyrics = false,
 	}) {
 		if (
 			showIsland({
@@ -159,6 +178,7 @@
 				icon,
 				name,
 				messageId,
+				hasLyrics,
 			})
 		) {
 			return;
@@ -247,17 +267,31 @@
 				message.mentions.some((name) => String(name).toLowerCase() === currentUser.toLowerCase());
 			const audio = String(message.attachment?.type || "").startsWith("audio/");
 			const displayName = message.displayName || message.username;
+			const song = message.attachment?.song || message.song || null;
+			const songTitle = song?.title
+				? song.artist
+					? `${song.artist} - ${song.title}`
+					: song.title
+				: "";
+			const rawText = String(message.text || "").trim();
+			const text = song
+				? mentioned
+					? `Canción: ${songTitle}`
+					: /^https?:\/\//i.test(rawText)
+						? "Canción compartida"
+						: rawText.slice(0, 180) || "Canción compartida"
+				: String(
+						rawText || (audio ? "Audio" : message.attachment ? "Archivo adjunto" : ""),
+					).slice(0, 180);
 			showToast({
-				title: mentioned ? `${displayName} te mencionó` : displayName,
-				text: String(
-					message.text ||
-						(audio ? "Audio" : message.attachment ? "Archivo adjunto" : ""),
-				).slice(0, 180),
+				title: mentioned ? `${displayName} te mencionó` : songTitle || displayName,
+				text,
 				tone: mentioned ? "mention" : "",
 				icon: message.icon?.url || "",
 				name: displayName,
 				role: message.role || "user",
 				messageId: message.id || "",
+				hasLyrics: Boolean(song?.hasLyrics),
 				href: `/chat?channel=${encodeURIComponent(message.channelId || "general")}`,
 			});
 		}

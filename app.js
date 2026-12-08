@@ -387,7 +387,19 @@ import {
 	getChatChannel,
 	clearChat,
 	flushChat,
+	touchChat,
 } from "./chat.js";
+import {
+	enrichMessageSong,
+	findSongLink,
+	resolveSongLink,
+	enrichSongMetadata,
+} from "./songs.js";
+import {
+	lookupLyrics,
+	getCachedLyrics,
+	flushLyrics,
+} from "./lyrics.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ANNOUNCEMENT_IMAGE_DIR = path.join(__dirname, "data", "announcement-images");
@@ -4035,7 +4047,7 @@ app.get("/api/chat/messages", (req, res) => {
 	});
 });
 
-app.post("/api/chat/messages", sameOrigin, (req, res) => {
+app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 	const json = wantsChatJson(req);
 	const requestedChannel = String(req.body.channel || "").trim();
 	if (!requestedChannel) {
@@ -4058,6 +4070,19 @@ app.post("/api/chat/messages", sameOrigin, (req, res) => {
 			message: CHAT_ERRORS[result.error] || "No se pudo enviar el mensaje.",
 			retryAfter: result.retryAfter || 0,
 		});
+	}
+	if (findSongLink(result.message.text)) {
+		const candidate = { ...result.message };
+		try {
+			await Promise.race([
+				enrichMessageSong(candidate),
+				new Promise((_, reject) => setTimeout(() => reject(new Error("lyrics timeout")), 7000)),
+			]);
+			if (candidate.song) {
+				result.message.song = candidate.song;
+				touchChat();
+			}
+		} catch {}
 	}
 	broadcastChatUpdate(result.message);
 	notifyChatMessage(result.message, req.user.username).catch(() => {});
@@ -4239,12 +4264,12 @@ app.post(
 		next();
 	},
 	express.raw({ type: "application/octet-stream", limit: "6mb" }),
-	(req, res) => {
+	async (req, res) => {
 	let fileName = String(req.headers["x-file-name"] || "archivo");
 	try {
 		fileName = decodeURIComponent(fileName);
 	} catch {}
-	const result = saveChatUpload(req.user.username, req.body, {
+	const result = await saveChatUpload(req.user.username, req.body, {
 		name: fileName,
 		type: req.headers["x-file-type"],
 		duration: req.headers["x-duration"],
@@ -4262,6 +4287,71 @@ app.post(
 	res.status(201).json({ upload: result.upload });
 	},
 );
+
+const lyricsSearchTimes = new Map();
+
+function allowLyricsSearch(username) {
+	const key = String(username || "").toLowerCase();
+	const now = Date.now();
+	const list = (lyricsSearchTimes.get(key) || []).filter((at) => now - at < 60_000);
+	if (list.length >= 10) return false;
+	if (list.length && now - list[list.length - 1] < 3_000) return false;
+	list.push(now);
+	lyricsSearchTimes.set(key, list);
+	return true;
+}
+
+app.get("/api/chat/messages/:id/lyrics", (req, res) => {
+	const message = getChatMessage(req.params.id);
+	if (!message || !isChannelMember(req.user.username, message.channelId)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	const song = message.attachment?.song || message.song || null;
+	if (!song?.lyricsKey) return res.json({ song: song || null, lyrics: null });
+	const lyrics = getCachedLyrics(song.lyricsKey);
+	res.set("Cache-Control", "no-store");
+	res.json({ song, lyrics: lyrics && !lyrics.none ? lyrics : null });
+});
+
+app.post("/api/chat/messages/:id/lyrics/search", sameOrigin, async (req, res) => {
+	const message = getChatMessage(req.params.id);
+	if (!message || !isChannelMember(req.user.username, message.channelId)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	if (!allowLyricsSearch(req.user.username)) {
+		return res.status(429).json({ error: "rate" });
+	}
+	const song = message.attachment?.song || message.song || {};
+	const title = String(req.body?.title || song.title || "").trim().slice(0, 200);
+	const artist = String(req.body?.artist || song.artist || "").trim().slice(0, 200);
+	if (!title) return res.status(400).json({ error: "title" });
+	const lyrics = await lookupLyrics(
+		{
+			title,
+			artist,
+			album: String(song.album || "").slice(0, 200),
+			duration: Math.max(0, Math.round(Number(song.duration) || 0)),
+		},
+		{ force: true },
+	);
+	const updated = {
+		...song,
+		title,
+		artist,
+		lyricsKey: lyrics?.key || "",
+		hasLyrics: Boolean(lyrics && !lyrics.none && ((lyrics.synced?.length || 0) > 0 || lyrics.plain)),
+		source: lyrics?.source || "",
+		url: lyrics?.url || "",
+	};
+	if (message.attachment?.song) message.attachment.song = updated;
+	else message.song = updated;
+	touchChat();
+	res.set("Cache-Control", "no-store");
+	res.json({
+		song: updated,
+		lyrics: lyrics && !lyrics.none ? lyrics : null,
+	});
+});
 
 app.get("/api/chat/files/:id", (req, res) => {
 	const message = getChatAttachmentMessage(req.params.id);
@@ -8189,6 +8279,7 @@ function shutdown() {
 	flushAttempts();
 	flushInvites();
 	flushChat();
+	flushLyrics();
 	flushFriends();
 	flushPanic();
 	flushSecurity();

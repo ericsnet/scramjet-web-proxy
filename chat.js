@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { getSettings } from "./settings.js";
+import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -507,6 +508,7 @@ export function postChatMessage(
 		attachment = { id: upload.id, name: upload.name, type: upload.type, size: upload.size };
 		if (upload.duration) attachment.duration = upload.duration;
 		if (upload.waveform?.length) attachment.waveform = upload.waveform;
+		if (upload.song) attachment.song = upload.song;
 		delete uploads[String(attachmentId)];
 	}
 	let reply = null;
@@ -741,7 +743,7 @@ function parseWaveform(value) {
 	return peaks.length >= 8 ? peaks : null;
 }
 
-export function saveChatUpload(
+export async function saveChatUpload(
 	username,
 	buffer,
 	{ name = "archivo", type = "", duration = 0, waveform = "" } = {},
@@ -800,6 +802,18 @@ export function saveChatUpload(
 	};
 	if (mime.startsWith("audio/") && seconds) upload.duration = seconds;
 	if (peaks) upload.waveform = peaks;
+	if (mime.startsWith("audio/")) {
+		try {
+			const meta = await readSongFromBuffer(buffer, {
+				mime,
+				name: upload.name,
+				duration: seconds,
+			});
+			if (meta.title || meta.artist) upload.song = await enrichSongMetadata(meta);
+		} catch (err) {
+			console.error("[chat] no se pudo analizar la canción:", err.message);
+		}
+	}
 	uploads[id] = upload;
 	dirty = true;
 	scheduleSave();
@@ -967,6 +981,11 @@ export function exportChat() {
 		reads: JSON.parse(JSON.stringify(reads)),
 		uploads: JSON.parse(JSON.stringify(uploads)),
 	};
+}
+
+export function touchChat() {
+	revision += 1;
+	scheduleSave();
 }
 
 export function flushChat() {

@@ -24,6 +24,7 @@
 		"@mercuryworkshop/wisp-js": "0.5.3",
 		"express": "^4.21.2",
 		"multer": "^2.5.0",
+		"music-metadata": "^13.1.0",
 		"sanitize-html": "^2.18.2",
 		"web-push": "^4.0.0"
 	},

@@ -220,6 +220,7 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
+<script src="${asset("island/now-playing.js")}" defer></script>
 ${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="/announcements.js" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
@@ -569,11 +570,35 @@ function chatFileAttrs(attachment) {
 	return `data-chat-file data-file-id="${esc(attachment.id)}" data-file-name="${esc(attachment.name || "archivo")}" data-file-type="${esc(attachment.type || "")}" data-file-size="${esc(attachment.size || 0)}"`;
 }
 
-function audioPlayerMarkup(attachment) {
+function songPanelMarkup(song, message = null) {
+	if (!song) return "";
+	const title = String(song.title || "").trim();
+	const artist = String(song.artist || "").trim();
+	const name = title && artist ? `${artist} · ${title}` : title || artist || "Canción";
+	const source = [song.provider, song.source].filter(Boolean).join(" · ");
+	const hasLyrics = Boolean(song.hasLyrics);
+	const id = message?.id || "";
+	return `<details class="chat-song" data-song-message="${esc(id)}" data-song-key="${esc(song.lyricsKey || "")}" data-song-has-lyrics="${hasLyrics ? "1" : "0"}" data-song-title="${esc(title)}" data-song-artist="${esc(artist)}" data-song-channel="${esc(message?.channelId || "")}"${hasLyrics ? " open" : ""}>
+      <summary class="chat-song-summary">
+        <span class="chat-song-label">${hasLyrics ? "Letras" : "Buscar letras"}</span>
+        <span class="chat-song-name">${esc(name)}</span>
+        ${source ? `<span class="chat-song-source">${esc(source)}</span>` : ""}
+        ${song.provider && song.url ? `<a class="chat-song-link" href="${esc(song.url)}" target="_blank" rel="noreferrer">${esc(song.provider)}</a>` : ""}
+      </summary>
+      <div class="chat-song-body"><div class="chat-song-lyrics">${hasLyrics ? "Cargando letras…" : ""}</div></div>
+    </details>`;
+}
+
+function audioPlayerMarkup(attachment, message = null) {
 	const duration = Math.max(0, Math.round(Number(attachment?.duration) || 0));
 	const waveform = Array.isArray(attachment?.waveform) ? attachment.waveform.join(",") : "";
 	const name = attachment?.name || "audio";
-	return `<div class="chat-audio" data-audio data-duration="${duration}" data-waveform="${esc(waveform)}">
+	const song = attachment?.song;
+	const songAttrs = song
+		? ` data-song-title="${esc(song.title || "")}" data-song-artist="${esc(song.artist || "")}" data-song-message="${esc(message?.id || "")}" data-song-channel="${esc(message?.channelId || "")}" data-song-lyrics="${song.hasLyrics ? "1" : "0"}"`
+		: "";
+	return `<div class="chat-song-attachment">
+    <div class="chat-audio" data-audio data-duration="${duration}" data-waveform="${esc(waveform)}">
       <button type="button" class="chat-audio-play" data-audio-play aria-label="Reproducir audio">
         <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
         <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
@@ -582,8 +607,10 @@ function audioPlayerMarkup(attachment) {
         <div class="chat-audio-wave" data-audio-wave role="slider" tabindex="0" aria-label="Posición del audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
         <div class="chat-audio-meta"><span class="chat-audio-time"><span data-audio-time>0:00</span> / <span data-audio-total>${fmtAudioTime(duration)}</span></span><span class="chat-audio-name" title="${esc(name)}">${esc(name)}</span></div>
       </div>
-      <audio data-audio-el preload="metadata" src="/api/chat/files/${esc(attachment.id)}"></audio>
-    </div>`;
+      <audio data-audio-el preload="metadata" src="/api/chat/files/${esc(attachment.id)}"${songAttrs}></audio>
+    </div>
+    ${song ? songPanelMarkup(song, message) : ""}
+  </div>`;
 }
 
 function fmtBytes(bytes) {
@@ -3389,7 +3416,7 @@ export function chatPage({
 				? m.attachment.type?.startsWith("image/")
 					? `<a class="chat-attachment" href="/api/chat/files/${esc(m.attachment.id)}" ${chatFileAttrs(m.attachment)} title="Abrir en el chat"><img src="/api/chat/files/${esc(m.attachment.id)}" alt="${esc(m.attachment.name)}" loading="lazy"></a>`
 					: m.attachment.type?.startsWith("audio/")
-						? audioPlayerMarkup(m.attachment)
+						? audioPlayerMarkup(m.attachment, m)
 						: `<a class="chat-attachment file" href="/api/chat/files/${esc(m.attachment.id)}" ${chatFileAttrs(m.attachment)} title="Abrir en el chat">${esc(m.attachment.name)} · ${esc(fmtBytes(m.attachment.size))}</a>`
 				: "";
 			const poll = m.poll
@@ -3446,6 +3473,7 @@ export function chatPage({
     </div>
     ${m.text ? `<p class="chat-text">${formatText(m.text)}</p>` : ""}
     ${attachment}
+    ${m.song && !m.attachment?.song ? songPanelMarkup(m.song, m) : ""}
     ${poll}
     <div class="chat-reactions">${reactions}${picker}</div>
     ${tools}
