@@ -52,24 +52,7 @@ if (!window.__proxyIslandBooted) {
 
 	function placeIsland() {
 		if (!document.documentElement) return;
-		if (document.fullscreenElement) {
-			document.documentElement.classList.add("island-fullscreen");
-			document.documentElement.style.setProperty("--island-top", "4px");
-			return;
-		}
-		document.documentElement.classList.remove("island-fullscreen");
-		const topbar = document.querySelector(".topbar");
-		const banner = document.querySelector(".readonly-banner");
-		let top = 4;
-		if (topbar) {
-			const rect = topbar.getBoundingClientRect();
-			if (rect.height > 0) top = rect.bottom + 4;
-		} else if (banner) {
-			const rect = banner.getBoundingClientRect();
-			if (rect.bottom > 0) top = rect.bottom + 4;
-		}
-		top = Math.max(4, Math.round(top));
-		document.documentElement.style.setProperty("--island-top", `${top}px`);
+		document.documentElement.style.setProperty("--island-top", "4px");
 	}
 
 	let placeFrame = 0;
@@ -85,23 +68,11 @@ if (!window.__proxyIslandBooted) {
 		parentIsland();
 		parentPanic();
 		placeIsland();
-		window.addEventListener("resize", schedulePlace, { passive: true });
-		document.addEventListener("scroll", schedulePlace, {
-			capture: true,
-			passive: true,
-		});
 		document.addEventListener("fullscreenchange", () => {
 			parentIsland();
 			parentPanic();
 			schedulePlace();
 		});
-		if (typeof ResizeObserver === "function") {
-			const observer = new ResizeObserver(schedulePlace);
-			const topbar = document.querySelector(".topbar");
-			const banner = document.querySelector(".readonly-banner");
-			if (topbar) observer.observe(topbar);
-			if (banner) observer.observe(banner);
-		}
 		// La isla se crea al llegar el primer aviso. Si ya estamos en pantalla
 		// completa, hay que moverla en cuanto aparezca.
 		if (typeof MutationObserver === "function") {

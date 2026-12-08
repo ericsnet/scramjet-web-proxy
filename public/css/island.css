@@ -3,13 +3,8 @@
 	--dynaura-font: var(--font-ui);
 }
 
-/* La posición real la calcula boot.js: 4 px por debajo del topbar o del
-   banner de solo lectura, y se actualiza al hacer scroll. */
+/* La posición real la calcula boot.js: 4 px desde el borde real de la
+   pantalla, por encima del topbar, respetando el notch. */
 .dynaura-root[data-y="top"] {
-	top: var(--island-top, 4px);
-}
-
-/* En pantalla completa, 4 px desde el borde superior, respetando el notch. */
-html.island-fullscreen .dynaura-root[data-y="top"] {
-	top: calc(4px + env(safe-area-inset-top, 0px));
+	top: calc(var(--island-top, 4px) + env(safe-area-inset-top, 0px));
 }
