@@ -8,6 +8,7 @@ import { normalizeRoleList, highestRole } from "./roles.js";
 import { normalizeShortcuts } from "./shortcuts.js";
 import { avatarInfo, deleteAvatar } from "./avatars.js";
 import { normalizeIp } from "./ip.js";
+import { revokeSessionTokens } from "./access-tokens.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -887,6 +888,7 @@ export function createSession(username, { ip = "", userAgent = "" } = {}) {
 		const [oldHash, oldSession] = existing.shift();
 		sessions.delete(oldHash);
 		unindexSession(oldHash, oldSession);
+		revokeSessionTokens(oldSession.id, "session-limit");
 		revoked.push(oldSession.id);
 	}
 
@@ -914,24 +916,26 @@ export function createSession(username, { ip = "", userAgent = "" } = {}) {
 	return { token, id, expires, revoked };
 }
 
-export function destroySession(token) {
+export function destroySession(token, reason = "logout") {
 	const key = hashToken(token);
 	const session = sessions.get(key);
 	if (session) {
 		sessions.delete(key);
 		unindexSession(key, session);
+		revokeSessionTokens(session.id, reason);
 		scheduleSessionsSave();
 	}
 	return session || null;
 }
 
-export function destroySessionsOf(username) {
+export function destroySessionsOf(username, reason = "blocked") {
 	const wanted = String(username).toLowerCase();
 	const removed = [];
 	for (const [key, s] of sessions) {
 		if (s.username.toLowerCase() === wanted) {
 			sessions.delete(key);
 			unindexSession(key, s);
+			revokeSessionTokens(s.id, reason);
 			removed.push(s.id);
 		}
 	}
@@ -947,6 +951,7 @@ export function destroyOtherSessions(username, keepToken) {
 		if (s.username.toLowerCase() === wanted && key !== keepHash) {
 			sessions.delete(key);
 			unindexSession(key, s);
+			revokeSessionTokens(s.id, "other-session");
 			removed.push(s.id);
 		}
 	}
@@ -991,11 +996,12 @@ export function sessionCount() {
 	return count;
 }
 
-export function revokeSessionById(id) {
+export function revokeSessionById(id, reason = "revoked") {
 	for (const [key, s] of sessions) {
 		if (s.id === id) {
 			sessions.delete(key);
 			unindexSession(key, s);
+			revokeSessionTokens(s.id, reason);
 			scheduleSessionsSave();
 			return { ...s };
 		}
@@ -1010,6 +1016,7 @@ export function revokeUserSessions(username, exceptId = "") {
 		if (exceptId && s.id === exceptId) continue;
 		sessions.delete(key);
 		unindexSession(key, s);
+		revokeSessionTokens(s.id, "user-sessions");
 		count++;
 	}
 	if (count) scheduleSessionsSave();
@@ -1044,6 +1051,7 @@ export function getSession(req) {
 	if (session.expires <= now) {
 		sessions.delete(key);
 		unindexSession(key, session);
+		revokeSessionTokens(session.id, "expired");
 		scheduleSessionsSave();
 		return null;
 	}
@@ -1051,6 +1059,7 @@ export function getSession(req) {
 	if (now - new Date(session.lastSeenAt).getTime() > idleMs) {
 		sessions.delete(key);
 		unindexSession(key, session);
+		revokeSessionTokens(session.id, "idle");
 		scheduleSessionsSave();
 		return null;
 	}
@@ -1058,6 +1067,7 @@ export function getSession(req) {
 	if (!user || isEffectivelyBlocked(user)) {
 		sessions.delete(key);
 		unindexSession(key, session);
+		revokeSessionTokens(session.id, "blocked");
 		scheduleSessionsSave();
 		return null;
 	}

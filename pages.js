@@ -359,6 +359,7 @@ function appSidebar(user) {
 	}
 	if (isAdmin) {
 		admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
+		admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.shield));
 		admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
 		admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
 		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
@@ -510,6 +511,7 @@ const ADMIN_TABS = [
 	["users", "/admin", "Usuarios"],
 	["sessions", "/admin/sessions", "Sesiones"],
 	["security", "/admin/security", "Seguridad"],
+	["tokens", "/admin/tokens", "Tokens"],
 	["traffic", "/admin/traffic", "Tráfico"],
 	["monitor", "/admin/monitor", "Vigilancia"],
 	["activity", "/admin/activity", "Actividad"],
@@ -4460,6 +4462,81 @@ ${adminTabs("sessions", user.role)}
 	}
 </div>`;
 	return shell("Sesiones · Administración", body, { user, topbar: topbar(user) });
+}
+
+export function tokensPage({
+	user,
+	tokens = [],
+	currentSessionId = "",
+	notice = "",
+	error = "",
+} = {}) {
+	const STATUS_LABEL = {
+		active: "activo",
+		expired: "caducado",
+		revoked: "revocado",
+	};
+	const REASON_LABEL = {
+		logout: "cierre de sesión",
+		"session-limit": "límite de sesiones",
+		"other-session": "otra sesión",
+		"user-sessions": "cierre de todas sus sesiones",
+		"session-closed": "sesión cerrada",
+		blocked: "cuenta bloqueada",
+		banned: "cuenta bloqueada por seguridad",
+		"device-banned": "dispositivo bloqueado",
+		expired: "caducidad",
+		idle: "inactividad",
+		admin: "revocado por un administrador",
+		"token-revoked": "token revocado",
+		"token-missing": "token ausente",
+		"token-invalid": "token no válido",
+		"token-revoked": "token revocado",
+		"token-expired": "token caducado",
+	};
+	const rows = tokens
+		.map((token) => {
+			const status = String(token.status || "active");
+			const badge = status === "active" ? "current" : "blocked";
+			const action =
+				status === "active"
+					? `<form method="post" action="/api/admin/tokens/${encodeURIComponent(token.id)}/revoke" onsubmit="return confirm('¿Revocar este token y cerrar su sesión?')">
+      <button class="small danger" type="submit">Revocar</button>
+    </form>`
+					: `<span class="muted">${esc(REASON_LABEL[token.reason] || token.reason || "")}</span>`;
+			return `<tr>
+  <td><strong>${esc(token.username || "—")}</strong><br><span class="mono" title="${esc(token.id)}">${esc(String(token.id || "").slice(0, 10))}…</span></td>
+  <td><span class="badge ${badge}">${esc(STATUS_LABEL[status] || status)}</span>${token.sessionId === currentSessionId ? ' <span class="badge">actual</span>' : ""}</td>
+  <td class="mono">${esc(fmtDate(token.createdAt))}</td>
+  <td class="mono">${esc(fmtDate(token.lastSeenAt))}</td>
+  <td class="mono">${esc(token.ip || "—")}<br><span class="muted">${esc((token.deviceId || "—").slice(0, 12))}</span></td>
+  <td class="mono">${esc(token.lastMethod || "")} ${esc(token.lastPath || "")}</td>
+  <td>${action}</td>
+</tr>`;
+		})
+		.join("");
+
+	const body = `
+${adminTabs("tokens", user.role)}
+<div class="card">
+  <h1>Tokens de acceso</h1>
+  <p class="muted">Cada sesión tiene un token propio. El token en claro no se guarda; aquí ves el historial, el dispositivo, la IP y la última ruta visitada.</p>
+  ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+  ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+  ${
+		rows
+			? `<div class="table-wrap"><table>
+    <thead><tr><th>Usuario / token</th><th>Estado</th><th>Creado</th><th>Última actividad</th><th>IP / dispositivo</th><th>Última ruta</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`
+			: '<p class="empty">Todavía no hay tokens registrados.</p>'
+	}
+</div>`;
+	return shell("Tokens · Proxy Web", body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+	});
 }
 
 export function securityPage({

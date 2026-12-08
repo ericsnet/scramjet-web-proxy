@@ -288,7 +288,9 @@ function safePath(req) {
 	try {
 		const url = new URL(String(req.originalUrl || req.url || ""), "https://local.invalid");
 		for (const key of [...url.searchParams.keys()]) {
-			if (SENSITIVE_KEY.test(key)) url.searchParams.set(key, "[redactado]");
+			if (SENSITIVE_KEY.test(key) || key === "t") {
+				url.searchParams.set(key, "[redactado]");
+			}
 		}
 		return `${url.pathname}${url.search}`.slice(0, 300);
 	} catch {

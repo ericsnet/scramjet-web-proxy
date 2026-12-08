@@ -74,6 +74,15 @@ import {
 	flushAttempts,
 } from "./auth.js";
 import {
+	createAccessToken,
+	lookupAccessToken,
+	touchAccessToken,
+	revokeAccessToken,
+	listAccessTokens,
+	sessionHasAccessToken,
+	flushAccessTokens,
+} from "./access-tokens.js";
+import {
 	loginPage,
 	mfaPage,
 	mfaSetupPage,
@@ -87,6 +96,7 @@ import {
 	overviewPage,
 	activityPage,
 	sessionsPage,
+	tokensPage,
 	securityPage,
 	securityAlertPage,
 	trafficPage,
@@ -1043,7 +1053,13 @@ function requestTarget(req) {
 			return decodeURIComponent(match[1]).slice(0, 2048);
 		}
 	} catch {}
-	return String(req.originalUrl || req.path || "").slice(0, 2048);
+	try {
+		const url = new URL(String(req.originalUrl || req.path || ""), "http://internal");
+		url.searchParams.delete("t");
+		return `${url.pathname}${url.search}`.slice(0, 2048);
+	} catch {
+		return String(req.path || "").slice(0, 2048);
+	}
 }
 
 function recordQuarantineAttempt(req, session, target, detail = "") {
@@ -1148,6 +1164,66 @@ function requireFeature(name) {
 	};
 }
 
+function accessTokenFailure(req, res, session, reason = "invalid") {
+	if (session) {
+		addAudit({
+			actor: session.username,
+			action: "token.reject",
+			target: req.path,
+			detail: reason,
+			ip: clientIp(req),
+			userAgent: clientUa(req),
+		});
+		destroySession(session.token, "token-" + reason);
+	}
+	res.setHeader("Set-Cookie", [...clearSessionCookie(req), ...clearAccessCookie(req)]);
+	if (req.path.startsWith("/api/")) {
+		return res.status(401).json({ error: "access_token", reason });
+	}
+	return res.redirect(303, "/login?error=token");
+}
+
+function ensureAccessToken(req, res, session) {
+	const { raw, source } = accessTokenFromRequest(req);
+	if (raw) {
+		const record = lookupAccessToken(raw);
+		const valid =
+			record &&
+			record.status === "active" &&
+			record.sessionId === session.id &&
+			String(record.username || "").toLowerCase() ===
+				String(session.username || "").toLowerCase() &&
+			Number(record.expiresAt || 0) > Date.now();
+		if (!valid) return { ok: false, reason: record?.status || "invalid" };
+		touchAccessToken(record, {
+			path: req.originalUrl || req.path,
+			method: req.method,
+			ip: clientIp(req),
+			userAgent: clientUa(req),
+			expiresAt: session.expires,
+		});
+		if (source === "query") {
+			req._accessCookie = accessCookie(req, raw, session.expires);
+		}
+		if (req.query?.t && req.method === "GET" && !req.path.startsWith("/api/")) {
+			req._cleanTokenUrl = stripAccessToken(req.originalUrl || req.path);
+		}
+		return { ok: true, record, raw, source };
+	}
+
+	if (sessionHasAccessToken(session.id)) return { ok: false, reason: "missing" };
+	const access = createAccessToken({
+		sessionId: session.id,
+		username: session.username,
+		deviceId: req._deviceId || "",
+		ip: clientIp(req),
+		userAgent: clientUa(req),
+		expiresAt: session.expires,
+	});
+	req._accessCookie = accessCookie(req, access.raw, session.expires);
+	return { ok: true, record: access.record, raw: access.raw, source: "legacy" };
+}
+
 function requireAuth(req, res, next) {
 	const session = getSession(req);
 	if (!session) {
@@ -1159,7 +1235,7 @@ function requireAuth(req, res, next) {
 	}
 
 	if (isUserBanned(session.username)) {
-		destroySession(session.token);
+		destroySession(session.token, "banned");
 		const token = createBlockFlash(
 			"Tu cuenta está bloqueada por seguridad. Contacta con un administrador.",
 		);
@@ -1169,7 +1245,7 @@ function requireAuth(req, res, next) {
 		return res.redirect(303, `/blocked?t=${token}`);
 	}
 	if (isDeviceBannedFor(req._deviceId, session.username, clientIp(req))) {
-		destroySession(session.token);
+		destroySession(session.token, "device-banned");
 		const token = createBlockFlash(
 			"Este dispositivo está bloqueado por seguridad. Contacta con un administrador.",
 		);
@@ -1178,6 +1254,14 @@ function requireAuth(req, res, next) {
 		}
 		return res.redirect(303, `/blocked?t=${token}`);
 	}
+
+	const access = ensureAccessToken(req, res, session);
+	if (!access.ok) return accessTokenFailure(req, res, session, access.reason);
+	if (req._cleanTokenUrl) {
+		if (req._accessCookie) res.append("Set-Cookie", req._accessCookie);
+		return res.redirect(303, req._cleanTokenUrl);
+	}
+	if (req._accessCookie) res.append("Set-Cookie", req._accessCookie);
 
 	const settings = getSettings();
 	if (settings.quarantineMode && !isAdminRole(session.role)) {
@@ -1232,7 +1316,7 @@ function requireAuth(req, res, next) {
 		req.path === "/sw.js" ||
 		req.path.startsWith("/favicon");
 	if (req.method === "GET" && !req.path.startsWith("/api/") && !isAsset) {
-		res.setHeader("Set-Cookie", sessionCookie(req, session.token, session.expires));
+		res.append("Set-Cookie", sessionCookie(req, session.token, session.expires));
 	}
 	next();
 }
@@ -1903,6 +1987,7 @@ const LOGIN_ERRORS = {
 	temporary: "Esta cuenta está bloqueada temporalmente. Contacta con el administrador.",
 	maintenance: "El proxy está en mantenimiento. Solo los administradores pueden entrar.",
 	mfa: "El código de verificación no es válido o ha caducado. Vuelve a iniciar sesión.",
+	token: "Tu token de acceso ha caducado o fue revocado. Vuelve a iniciar sesión.",
 };
 
 const SESSION_END_NOTICES = {
@@ -1917,6 +2002,8 @@ const SESSION_END_NOTICES = {
 
 const CSRF_COOKIE = "pw_csrf";
 const HOST_CSRF_COOKIE = "__Host-pw_csrf";
+const ACCESS_COOKIE = "__Host-pw_access";
+const LEGACY_ACCESS_COOKIE = "pw_access";
 
 function cookieValue(req, name) {
 	for (const part of String(req.headers.cookie || "").split(";")) {
@@ -1931,6 +2018,63 @@ function cookieValue(req, name) {
 		}
 	}
 	return "";
+}
+
+function accessCookie(req, token, expires) {
+	const secure = isSecureRequest(req);
+	const maxAge = Math.max(
+		0,
+		Math.floor(((Number(expires) || Date.now() + 24 * 60 * 60 * 1000) - Date.now()) / 1000),
+	);
+	const name = secure ? ACCESS_COOKIE : LEGACY_ACCESS_COOKIE;
+	return `${name}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+}
+
+function clearAccessCookie(req) {
+	const secure = isSecureRequest(req);
+	const suffix = secure ? "; Secure" : "";
+	return [
+		`${ACCESS_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${suffix}`,
+		`${LEGACY_ACCESS_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${suffix}`,
+	];
+}
+
+function accessCookieValue(req) {
+	const secure = isSecureRequest(req);
+	return cookieValue(req, secure ? ACCESS_COOKIE : LEGACY_ACCESS_COOKIE) || cookieValue(req, LEGACY_ACCESS_COOKIE);
+}
+
+function accessTokenFromQuery(req) {
+	const value = req.query?.t;
+	return typeof value === "string" ? value : Array.isArray(value) ? String(value[0] || "") : "";
+}
+
+function withAccessToken(url, token) {
+	try {
+		const parsed = new URL(String(url || "/"), "http://internal");
+		parsed.searchParams.set("t", token);
+		return parsed.pathname + parsed.search + parsed.hash;
+	} catch {
+		return url;
+	}
+}
+
+function stripAccessToken(url) {
+	try {
+		const parsed = new URL(String(url || "/"), "http://internal");
+		parsed.searchParams.delete("t");
+		return parsed.pathname + parsed.search + parsed.hash;
+	} catch {
+		return url;
+	}
+}
+
+function accessTokenFromRequest(req) {
+	const cookie = accessCookieValue(req);
+	if (cookie) return { raw: cookie, source: "cookie" };
+	const query = accessTokenFromQuery(req);
+	if (query) return { raw: query, source: "query" };
+	return { raw: "", source: "" };
 }
 
 function ensureCsrf(req, res) {
@@ -2277,6 +2421,28 @@ function groupOnboardingRedirect(next) {
 	return `/welcome?next=${encodeURIComponent(target === "/welcome" ? "/" : target)}`;
 }
 
+function newAccessForSession(req, session) {
+	return createAccessToken({
+		sessionId: session.id,
+		username: session.username,
+		deviceId: req._deviceId || "",
+		ip: clientIp(req),
+		userAgent: clientUa(req),
+		expiresAt: session.expires,
+	});
+}
+
+function sendLoginRedirect(req, res, session, target, extraCookies = []) {
+	const access = newAccessForSession(req, session);
+	const extras = Array.isArray(extraCookies) ? extraCookies.flat(Infinity) : [extraCookies];
+	res.setHeader("Set-Cookie", [
+		sessionCookie(req, session.token, session.expires),
+		accessCookie(req, access.raw, session.expires),
+		...extras.filter(Boolean),
+	]);
+	res.redirect(303, withAccessToken(target, access.raw));
+}
+
 app.post("/api/login", sameOrigin, async (req, res) => {
 	if (!validCsrf(req)) {
 		return sendHttpError(req, res, 403, "Token de seguridad no válido", "Recarga el login e inténtalo de nuevo.");
@@ -2430,14 +2596,13 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 		ip,
 		userAgent: clientUa(req),
 	});
-	res.setHeader("Set-Cookie", [
-		sessionCookie(req, session.token, session.expires),
-		...clearMfaCookie(req),
-	]);
 	const freshUser = getUser(user.username);
-	res.redirect(
-		303,
+	sendLoginRedirect(
+		req,
+		res,
+		session,
 		needsGroupOnboarding(freshUser) ? groupOnboardingRedirect(next) : next,
+		clearMfaCookie(req),
 	);
 });
 
@@ -2459,6 +2624,7 @@ app.post("/logout", sameOrigin, (req, res) => {
 	}
 	res.setHeader("Set-Cookie", [
 		...clearSessionCookie(req),
+		...clearAccessCookie(req),
 		`wisp_token=; Path=/wisp/; Max-Age=0; HttpOnly; SameSite=Lax${isSecureRequest(req) ? "; Secure" : ""}`,
 	]);
 	res.redirect(303, "/login");
@@ -2560,13 +2726,12 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 		ip,
 		userAgent: clientUa(req),
 	});
-	res.setHeader("Set-Cookie", [
-		sessionCookie(req, session.token, session.expires),
-		...clearMfaCookie(req),
-	]);
-	res.redirect(
-		303,
+	sendLoginRedirect(
+		req,
+		res,
+		session,
 		needsGroupOnboarding(user) ? groupOnboardingRedirect(entry.next) : entry.next,
+		clearMfaCookie(req),
 	);
 });
 
@@ -2846,8 +3011,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 		ip: clientIp(req),
 		userAgent: clientUa(req),
 	});
-	res.setHeader("Set-Cookie", sessionCookie(req, session.token, session.expires));
-	res.redirect(303, "/");
+	sendLoginRedirect(req, res, session, "/");
 });
 
 app.use("/css", express.static(path.join(__dirname, "public/css"), { maxAge: "1h" }));
@@ -5966,6 +6130,40 @@ app.get("/admin/error-preview", requireAdmin, (req, res) => {
 		);
 });
 
+app.get("/admin/tokens", requireAdmin, (req, res) => {
+	const notices = { revoked: "Token revocado y sesión cerrada." };
+	const errors = { notfound: "Ese token ya no existe." };
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		tokensPage({
+			user: req.user,
+			tokens: listAccessTokens({ limit: 300 }),
+			currentSessionId: req.user.id,
+			notice: notices[req.query.ok] || "",
+			error: errors[req.query.error] || "",
+		}),
+	);
+});
+
+app.post("/api/admin/tokens/:id/revoke", requireAdmin, sameOrigin, (req, res) => {
+	const record = revokeAccessToken(req.params.id, "admin");
+	if (!record) return res.redirect(303, "/admin/tokens?error=notfound");
+	let session = null;
+	if (record.sessionId) {
+		session = revokeSessionById(record.sessionId, "token-revoked");
+		if (session) closeSessionConnections(session.id);
+	}
+	addAudit({
+		actor: req.user.username,
+		action: "token.revoke",
+		target: record.username,
+		detail: `token ${record.id}`,
+		ip: clientIp(req),
+		userAgent: clientUa(req),
+	});
+	res.redirect(303, "/admin/tokens?ok=revoked");
+});
+
 app.get("/admin/security", requireAdmin, (req, res) => {
 	const includeDismissed = req.query.all === "1";
 	const notices = {
@@ -7957,6 +8155,7 @@ function shutdown() {
 	flushAgenda();
 	flushAnnouncements();
 	flushPush();
+	flushAccessTokens();
 	process.exit(0);
 }
 process.on("SIGTERM", shutdown);
@@ -8094,6 +8293,39 @@ function rejectUpgrade(socket, status, message) {
 	socket.destroy();
 }
 
+function accessTokenFromUpgrade(req) {
+	const cookie =
+		cookieValue(req, ACCESS_COOKIE) || cookieValue(req, LEGACY_ACCESS_COOKIE);
+	if (cookie) return cookie;
+	try {
+		return new URL(String(req.url || "/"), "http://internal").searchParams.get("t") || "";
+	} catch {
+		return "";
+	}
+}
+
+function verifyUpgradeAccessToken(req, session) {
+	const raw = accessTokenFromUpgrade(req);
+	if (!raw) return null;
+	const record = lookupAccessToken(raw);
+	const valid =
+		record &&
+		record.status === "active" &&
+		record.sessionId === session.id &&
+		String(record.username || "").toLowerCase() ===
+			String(session.username || "").toLowerCase() &&
+		Number(record.expiresAt || 0) > Date.now();
+	if (!valid) return null;
+	touchAccessToken(record, {
+		path: req.url || "/",
+		method: "WS",
+		ip: req.ip || "",
+		userAgent: String(req.headers?.["user-agent"] || ""),
+		expiresAt: session.expires,
+	});
+	return record;
+}
+
 function handleEaglerUpgrade(req, socket, head, options = {}) {
 	const origin = req.headers.origin;
 	if (!origin) {
@@ -8139,6 +8371,11 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 			session ? "403 Forbidden" : "401 Unauthorized",
 			session ? "Acceso no permitido" : "Inicia sesion para jugar",
 		);
+		return;
+	}
+
+	if (!verifyUpgradeAccessToken(req, session)) {
+		rejectUpgrade(socket, "403 Forbidden", "Token de acceso no valido");
 		return;
 	}
 
@@ -8258,6 +8495,10 @@ server.on("upgrade", (req, socket, head) => {
 		}
 		socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
 		socket.destroy();
+		return;
+	}
+	if (!verifyUpgradeAccessToken(req, session)) {
+		rejectUpgrade(socket, "403 Forbidden", "Token de acceso no valido");
 		return;
 	}
 	const connectionLimit = wispConnectionLimit(session.username);
