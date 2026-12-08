@@ -97,7 +97,72 @@
 		return `hsl(${hash} 42% 34%)`;
 	}
 
-	function showToast({ title, text, href = "/chat", tone = "", icon = "", name = "", role = "user" }) {
+	function showIsland({
+		title,
+		text,
+		href = "/chat",
+		tone = "",
+		icon = "",
+		name = "",
+		messageId = "",
+	}) {
+		const island = window.ProxyIsland;
+		if (!island?.dynaura) return false;
+		if (stack) {
+			stack.remove();
+			stack = null;
+		}
+		const named = name || title;
+		const payload = {
+			id: messageId
+				? `chat:${messageId}`
+				: `chat:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
+			title,
+			description: text,
+			duration: 7000,
+			avatar: icon ? { src: icon, name: named } : { name: named },
+			button: {
+				title: "Abrir chat",
+				onClick: () => {
+					location.href = href;
+				},
+			},
+			onClick: () => {
+				location.href = href;
+			},
+		};
+		if (tone === "mention") {
+			payload.accent = "#ffd60a";
+			island.dynaura.warning(payload);
+		} else {
+			island.dynaura.info(payload);
+		}
+		return true;
+	}
+
+	function showToast({
+		title,
+		text,
+		href = "/chat",
+		tone = "",
+		icon = "",
+		name = "",
+		role = "user",
+		messageId = "",
+	}) {
+		if (
+			showIsland({
+				title,
+				text,
+				href,
+				tone,
+				icon,
+				name,
+				messageId,
+			})
+		) {
+			return;
+		}
 		const box = ensureStack();
 		const toast = document.createElement("div");
 		toast.className = `chat-toast${tone ? ` ${tone}` : ""}`;
@@ -192,6 +257,7 @@
 				icon: message.icon?.url || "",
 				name: displayName,
 				role: message.role || "user",
+				messageId: message.id || "",
 				href: `/chat?channel=${encodeURIComponent(message.channelId || "general")}`,
 			});
 		}
