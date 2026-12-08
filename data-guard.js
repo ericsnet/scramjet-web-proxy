@@ -37,9 +37,11 @@ function probeNas() {
 	socket.once("error", () => finish(false));
 }
 
-probeNas();
-const probeTimer = setInterval(probeNas, 3000);
-if (probeTimer.unref) probeTimer.unref();
+if (sharedDataRequired() && !localDataAllowed()) {
+	probeNas();
+	const probeTimer = setInterval(probeNas, 3000);
+	if (probeTimer.unref) probeTimer.unref();
+}
 
 function dataTarget() {
 	try {
