@@ -53,6 +53,24 @@ sudo systemctl reload apache2
 que si la app Node se reinicia se ve una pantalla de “Servicio no disponible”
 con reconexión automática en lugar del 503 genérico de Apache.
 
+Como la petición real pasa por HAProxy antes de llegar a Node, HAProxy también
+necesita su propia página de error. Genera el archivo a partir del HTML y
+recarga HAProxy:
+
+```bash
+sudo mkdir -p /etc/haproxy/errors
+{
+  printf 'HTTP/1.0 503 Service Unavailable\r\nCache-Control: no-store, no-cache, must-revalidate\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nRetry-After: 5\r\n\r\n'
+  cat public/error-503.html
+} | sudo tee /etc/haproxy/errors/503.http >/dev/null
+sudo chmod 644 /etc/haproxy/errors/503.http
+sudo haproxy -c -f /etc/haproxy/haproxy.cfg
+sudo systemctl reload haproxy
+```
+
+`haproxy-webproxy.cfg` ya incluye `errorfile 503 /etc/haproxy/errors/503.http`
+en el backend `app`.
+
 El proxy debe publicarse por HTTPS (reverse proxy con TLS, Tailscale Funnel,
 Cloudflare Tunnel, etc.). Los service workers solo funcionan en HTTPS o
 `localhost`.
