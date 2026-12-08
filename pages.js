@@ -3923,6 +3923,8 @@ export function announcementsPage({
     <button type="button" data-cmd="insertImage" title="Imagen por URL" aria-label="Insertar imagen por URL">Imagen URL</button>
     <button type="button" id="ann-upload" title="Subir imagen" aria-label="Subir imagen">Subir imagen</button>
     <input type="file" id="ann-image" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+    <button type="button" id="ann-upload-audio" title="Subir audio" aria-label="Subir audio">Subir audio</button>
+    <input type="file" id="ann-audio" accept="audio/*" hidden>
     <button type="button" data-cmd="removeFormat" title="Quitar formato" aria-label="Quitar formato">Limpiar</button>
   </div>
   <div class="ann-editor" id="ann-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Escribe el anuncio..."></div>
@@ -4012,6 +4014,89 @@ export function announcementsPage({
       });
     } finally {
       fileInput.value = "";
+    }
+  });
+  const audioButton = document.getElementById("ann-upload-audio");
+  const audioInput = document.getElementById("ann-audio");
+  audioButton?.addEventListener("click", () => audioInput?.click());
+  audioInput?.addEventListener("change", async () => {
+    const file = audioInput.files && audioInput.files[0];
+    if (!file) return;
+    if (uploadStatus) uploadStatus.textContent = "Subiendo audio...";
+    window.ProxyIsland?.loading({
+      id: "announcement-audio",
+      title: "Subiendo audio",
+      description: file.name,
+    });
+    try {
+      const data = new FormData();
+      data.append("image", file);
+      const response = await fetch("/api/admin/announcements/upload", {
+        method: "POST",
+        credentials: "same-origin",
+        body: data,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.url) {
+        throw new Error(result.message || "No se pudo subir el audio.");
+      }
+      const escaped = (value) =>
+        String(value || "").replace(/[&<>"']/g, (char) =>
+          ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]),
+        );
+      const song = result.song || null;
+      const title = song?.title || file.name;
+      const artist = song?.artist || "";
+      const lyricsText = song?.lyrics?.synced?.length
+        ? song.lyrics.synced.map((line) => line.text).join("\\n")
+        : song?.lyrics?.plain || "";
+      let html =
+        '<div class="ann-audio"><audio controls preload="metadata" src="' +
+        escaped(result.url) +
+        '"';
+      if (song) {
+        html +=
+          ' data-song-title="' +
+          escaped(title) +
+          '" data-song-artist="' +
+          escaped(artist) +
+          '" data-song-lyrics="' +
+          (song.hasLyrics ? "1" : "0") +
+          '"';
+      }
+      html += '></audio>';
+      if (lyricsText) {
+        html +=
+          '<details class="ann-lyrics" open><summary class="ann-lyrics-summary">Letras · ' +
+          escaped(artist ? artist + " - " + title : title) +
+          '</summary><pre class="ann-lyrics-text">' +
+          escaped(lyricsText.slice(0, 20000)) +
+          "</pre></details>";
+      }
+      html += "</div>";
+      editor.focus();
+      document.execCommand("insertHTML", false, html);
+      if (uploadStatus) {
+        uploadStatus.textContent = song?.hasLyrics
+          ? "Audio y letras insertados."
+          : "Audio insertado.";
+      }
+      window.ProxyIsland?.success(
+        song?.hasLyrics ? "Letras encontradas" : "Audio insertado",
+        {
+          id: "announcement-audio",
+          description: (artist ? artist + " - " : "") + title,
+          duration: 4000,
+        },
+      );
+    } catch (err) {
+      if (uploadStatus) uploadStatus.textContent = err.message || "Error al subir el audio.";
+      window.ProxyIsland?.error(err.message || "Error al subir el audio.", {
+        id: "announcement-audio",
+        duration: 6500,
+      });
+    } finally {
+      audioInput.value = "";
     }
   });
   form.addEventListener("submit", () => {

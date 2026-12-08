@@ -394,6 +394,7 @@ import {
 	findSongLink,
 	resolveSongLink,
 	enrichSongMetadata,
+	readSongFromBuffer,
 } from "./songs.js";
 import {
 	lookupLyrics,
@@ -403,30 +404,50 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ANNOUNCEMENT_IMAGE_DIR = path.join(__dirname, "data", "announcement-images");
+const ANNOUNCEMENT_AUDIO_DIR = path.join(__dirname, "data", "announcement-audio");
 const ANNOUNCEMENT_IMAGE_TYPES = {
 	"image/png": ".png",
 	"image/jpeg": ".jpg",
 	"image/gif": ".gif",
 	"image/webp": ".webp",
 };
+const ANNOUNCEMENT_AUDIO_TYPES = {
+	"audio/mpeg": ".mp3",
+	"audio/mp3": ".mp3",
+	"audio/mp4": ".m4a",
+	"audio/x-m4a": ".m4a",
+	"audio/ogg": ".ogg",
+	"audio/opus": ".opus",
+	"audio/webm": ".webm",
+	"audio/wav": ".wav",
+	"audio/x-wav": ".wav",
+	"audio/flac": ".flac",
+	"audio/x-flac": ".flac",
+};
+const ANNOUNCEMENT_UPLOAD_TYPES = {
+	...ANNOUNCEMENT_IMAGE_TYPES,
+	...ANNOUNCEMENT_AUDIO_TYPES,
+};
 const announcementUpload = multer({
 	storage: multer.diskStorage({
 		destination: (req, file, callback) => {
 			try {
-				fs.mkdirSync(ANNOUNCEMENT_IMAGE_DIR, { recursive: true, mode: 0o700 });
-				callback(null, ANNOUNCEMENT_IMAGE_DIR);
+				const audio = String(file.mimetype || "").startsWith("audio/");
+				const dir = audio ? ANNOUNCEMENT_AUDIO_DIR : ANNOUNCEMENT_IMAGE_DIR;
+				fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+				callback(null, dir);
 			} catch (err) {
 				callback(err);
 			}
 		},
 		filename: (req, file, callback) => {
-			const ext = ANNOUNCEMENT_IMAGE_TYPES[file.mimetype] || "";
+			const ext = ANNOUNCEMENT_UPLOAD_TYPES[file.mimetype] || "";
 			callback(null, crypto.randomUUID() + ext);
 		},
 	}),
 	limits: { fileSize: 8 * 1024 * 1024, files: 1 },
 	fileFilter: (req, file, callback) => {
-		callback(null, !!ANNOUNCEMENT_IMAGE_TYPES[file.mimetype]);
+		callback(null, !!ANNOUNCEMENT_UPLOAD_TYPES[file.mimetype]);
 	},
 });
 
@@ -3090,6 +3111,10 @@ app.use(requireAuth);
 app.use(
 	"/announcement-images",
 	express.static(ANNOUNCEMENT_IMAGE_DIR, { maxAge: "7d", immutable: true }),
+);
+app.use(
+	"/announcement-audio",
+	express.static(ANNOUNCEMENT_AUDIO_DIR, { maxAge: "7d", immutable: true }),
 );
 
 app.get("/api/beachroad/rooms", (req, res) => {
@@ -6181,10 +6206,39 @@ app.post(
 			next();
 		});
 	},
-	(req, res) => {
+	async (req, res) => {
 		if (!req.file) return res.status(400).json({ error: "no-file" });
+		const audio = String(req.file.mimetype || "").startsWith("audio/");
+		const url = (audio ? "/announcement-audio/" : "/announcement-images/") + req.file.filename;
+		let song = null;
+		if (audio) {
+			try {
+				const buffer = fs.readFileSync(req.file.path);
+				const meta = await readSongFromBuffer(buffer, {
+					mime: req.file.mimetype,
+					name: req.file.originalname,
+					duration: 0,
+				});
+				if (meta.title || meta.artist) {
+					const enriched = await enrichSongMetadata(meta);
+					const cached = getCachedLyrics(enriched.lyricsKey);
+					const lyrics =
+						cached && !cached.none
+							? {
+									synced: cached.synced || [],
+									plain: cached.plain || "",
+									source: cached.source || "",
+									url: cached.url || "",
+								}
+							: null;
+					song = { ...enriched, lyrics };
+				}
+			} catch (err) {
+				console.error("[announcements] no se pudo analizar el audio:", err.message);
+			}
+		}
 		res.set("Cache-Control", "no-store");
-		res.json({ ok: true, url: "/announcement-images/" + req.file.filename });
+		res.json({ ok: true, url, audio, song });
 	},
 );
 
