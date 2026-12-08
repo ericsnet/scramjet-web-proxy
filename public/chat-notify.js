@@ -291,11 +291,22 @@
 		unread = Math.max(0, Number(data.unread) || 0);
 		updateBadge();
 		if (unread > 0) {
+			const unreadChannels = (Array.isArray(data.channels) ? data.channels : [])
+				.filter((channel) => channel && channel.id)
+				.sort(
+					(a, b) => new Date(b.lastAt || 0).getTime() - new Date(a.lastAt || 0).getTime(),
+				);
+			const target = unreadChannels[0];
+			const where =
+				target && unreadChannels.length === 1 && target.name
+					? ` en ${target.name}`
+					: "";
 			showToast({
 				title: "Chat",
-				text: `Tienes ${unread} mensaje${unread === 1 ? "" : "s"} nuevo${unread === 1 ? "" : "s"}.`,
+				text: `Tienes ${unread} mensaje${unread === 1 ? "" : "s"} nuevo${unread === 1 ? "" : "s"}${where}.`,
 				tone: "unread",
 				name: "Chat",
+				href: target ? `/chat?channel=${encodeURIComponent(target.id)}` : "/chat",
 			});
 		}
 		setInterval(poll, 5000);
