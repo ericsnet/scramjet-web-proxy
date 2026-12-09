@@ -6880,6 +6880,7 @@ export function localifyPage() {
 		)
 		.replace("</head>", `${head}</head>`)
 		.replace("<body>", '<body class="localify-page">')
+		.replace('<div class="layout">', '<div class="layout" data-glisse-backdrop>')
 		.replace(
 			'if ("serviceWorker" in navigator && location.protocol !== "file:") {',
 			"if (false) {",

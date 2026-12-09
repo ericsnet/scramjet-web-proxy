@@ -6,6 +6,22 @@
 	const audio = $("#audio");
 	if (!(audio instanceof HTMLAudioElement)) return;
 
+	// Glisse necesita una marca de contenido para usar el mismo lente que las
+	// notificaciones. Se marca cuando la isla ya está montada, para que el
+	// observador de Glisse lo vea; marcarlo antes de que Glisse exista no sirve.
+	const markLayout = (force = false) => {
+		const layout = document.querySelector(".layout");
+		if (!layout) return;
+		if (force && layout.hasAttribute("data-glisse-backdrop")) {
+			layout.removeAttribute("data-glisse-backdrop");
+			requestAnimationFrame(() => layout.setAttribute("data-glisse-backdrop", ""));
+			return;
+		}
+		if (!layout.hasAttribute("data-glisse-backdrop")) {
+			layout.setAttribute("data-glisse-backdrop", "");
+		}
+	};
+
 	const root = document.createElement("div");
 	root.className = "lfic-player";
 	root.innerHTML = `
@@ -184,6 +200,8 @@
 			duration: null,
 			className: "lfic-live",
 		});
+		markLayout();
+		setTimeout(() => markLayout(true), 500);
 	};
 
 	const hide = () => {
