@@ -368,14 +368,18 @@ body.lfic-island #lyrics-drawer.fullscreen {
 
 /* Lente del reproductor: cúpula en toda la tarjeta y borde sin arcoíris. */
 .dynaura-island.lfic-live .inici-glisse-glass[data-variant="clear"] {
-	--lg-glass-depth: 0.55;
-	--lg-glass-bend: 1.7;
-	--lg-glass-dispersion: 0.12;
-	--lg-glass-zoom: 1.29;
-	--lg-rim-shine: 0.5;
-	--lg-saturate: 1;
-	--lg-glass-clear: rgb(255 255 255 / 0.04);
+	--lg-glass-depth: 1;
+	--lg-glass-bend: 3;
+	--lg-glass-dispersion: 0.15;
+	--lg-rim-shine: 0.6;
+	--lg-saturate: 1.1;
+	--lg-glass-clear: rgb(255 255 255 / 0.03);
 	--lg-blur: 0px;
+}
+
+/* Debajo de la isla, el buscador se centra para que el lente doble texto real. */
+body.lfic-island .top #search {
+	text-align: center;
 }
 
 /* Modo proxy dentro de Localify: la música sigue en el padre y el proxy

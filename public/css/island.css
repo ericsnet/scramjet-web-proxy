@@ -41,10 +41,11 @@
 	inset: 0;
 	border-radius: inherit;
 	--lg-blur: 2px;
-	--lg-saturate: 1.8;
+	--lg-saturate: 1.4;
+	--lg-glass-depth: 0.8;
 	--lg-glass-bend: 2.5;
-	--lg-glass-dispersion: 1.6;
-	--lg-rim-shine: 0.8;
+	--lg-glass-dispersion: 0.3;
+	--lg-rim-shine: 0.65;
 }
 
 /* Scrim oscuro solo detrás del texto: el cristal sigue claro y refractando. */

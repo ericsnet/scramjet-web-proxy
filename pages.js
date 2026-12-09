@@ -220,6 +220,7 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/app.css")}">
 <link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
+<link rel="stylesheet" href="${asset("css/localify-page.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script src="${asset("island/now-playing.js")}" defer></script>
 ${topbar ? `<script src="${asset("island/localify-global.js")}" defer></script>` : ""}

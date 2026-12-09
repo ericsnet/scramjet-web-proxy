@@ -112,6 +112,10 @@
 			currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
 			duration: Number.isFinite(audio.duration) ? audio.duration : 0,
 			cover: nowCover(),
+			shuffle: Boolean($("#shuffle")?.classList.contains("on")),
+			repeat: Boolean($("#repeat")?.classList.contains("on")),
+			favorite: String($("#fav-current")?.innerHTML || "").includes("heart-filled"),
+			volume: audio.volume,
 		});
 	};
 	const queuePost = () => {
@@ -128,9 +132,17 @@
 			if (data.action === "toggle") click("#play");
 			else if (data.action === "next") click("#next");
 			else if (data.action === "prev") click("#prev");
-			else if (data.action === "seek" && Number.isFinite(data.value)) {
+			else if (data.action === "shuffle") click("#shuffle");
+			else if (data.action === "repeat") click("#repeat");
+			else if (data.action === "favorite") click("#fav-current");
+			else if (data.action === "lyrics") click("#lyrics-toggle");
+			else if (data.action === "queue") click("#queue-toggle");
+			else if (data.action === "volume" && Number.isFinite(data.value)) {
+				audio.volume = Math.max(0, Math.min(1, Number(data.value)));
+			} else if (data.action === "seek" && Number.isFinite(data.value)) {
 				audio.currentTime = Math.max(0, Number(data.value));
 			}
+			setTimeout(queuePost, 80);
 		});
 		setInterval(postState, 3000);
 	}
