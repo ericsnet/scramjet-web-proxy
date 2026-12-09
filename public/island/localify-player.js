@@ -427,28 +427,86 @@
 	proxyFrame.hidden = true;
 	document.body.append(proxyFrame);
 	let proxyOpen = false;
-	const openProxy = (event) => {
+	const localifyTitle = document.title;
+	const syncProxyTitle = () => {
+		if (!proxyOpen) return;
+		try {
+			const next = proxyFrame.contentWindow.document.title;
+			if (next) document.title = next;
+		} catch {
+			document.title = "Proxy Web";
+		}
+	};
+	const proxyPath = () => {
+		try {
+			const frameWindow = proxyFrame.contentWindow;
+			if (frameWindow.location.href === "about:blank") return "";
+			return (
+				frameWindow.location.pathname +
+				frameWindow.location.search +
+				frameWindow.location.hash
+			);
+		} catch {
+			return "";
+		}
+	};
+	const openProxy = (event, path = "", push = true) => {
 		event?.preventDefault();
-		if (proxyOpen) return;
-		proxyOpen = true;
 		document.body.classList.add("lfic-proxy");
 		proxyFrame.hidden = false;
-		proxyFrame.src = "/";
+		const current = proxyPath();
+		const target = path || current || "/";
+		if (current !== target) proxyFrame.src = target;
+		proxyOpen = true;
+		document.title = "Proxy Web";
+		syncProxyTitle();
+		if (push) history.pushState({ lficProxy: true }, "", target);
 	};
-	const closeProxy = () => {
+	const closeProxy = (push = true) => {
 		if (!proxyOpen) return;
 		proxyOpen = false;
 		proxyFrame.hidden = true;
-		proxyFrame.src = "about:blank";
+		try {
+			proxyFrame.contentWindow.document
+				.querySelectorAll("audio, video")
+				.forEach((media) => media.pause());
+		} catch {}
 		document.body.classList.remove("lfic-proxy");
+		document.title = localifyTitle;
+		if (push) history.pushState(null, "", "/localify/");
 	};
+	proxyFrame.addEventListener("load", () => {
+		if (!proxyOpen) return;
+		syncProxyTitle();
+		const path = proxyPath();
+		if (path && path !== location.pathname + location.search + location.hash) {
+			history.replaceState({ lficProxy: true }, "", path);
+		}
+	});
 	document.addEventListener("click", (event) => {
 		const link = event.target.closest(".lfic-back");
-		if (link) openProxy(event);
+		if (!link) return;
+		// Sin música cargada no hay nada que conservar: navega de verdad al
+		// proxy en vez de simular la URL con el iframe.
+		if (!realTrack() && !audio.currentSrc && audio.paused) {
+			event.preventDefault();
+			location.assign(link.getAttribute("href") || "/");
+			return;
+		}
+		openProxy(event);
 	});
 	window.addEventListener("message", (event) => {
 		if (event.origin !== location.origin) return;
 		if (event.data?.type === "lfic:open-localify") closeProxy();
+	});
+	window.addEventListener("popstate", () => {
+		if (location.pathname.startsWith("/localify")) {
+			if (proxyOpen) closeProxy(false);
+			return;
+		}
+		const path = location.pathname + location.search + location.hash;
+		if (!proxyOpen) openProxy(null, path, false);
+		else proxyFrame.src = path;
 	});
 
 	new MutationObserver(syncSummary).observe($("#now-title") || document.body, {
