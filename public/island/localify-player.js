@@ -9,45 +9,47 @@
 	const root = document.createElement("div");
 	root.className = "lfic-player";
 	root.innerHTML = `
-<div class="lfic-top">
-  <div class="lfic-cover-wrap">
-    <img class="lfic-cover" alt="" hidden>
-    <svg class="lfic-note icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg>
-  </div>
-  <div class="lfic-info">
-    <strong class="lfic-title"></strong>
-    <span class="lfic-artist"></span>
+<button type="button" class="lfic-summary" aria-expanded="false" aria-label="Abrir controles de música">
+  <span class="lfic-title"></span>
+  <svg class="lfic-chevron icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+</button>
+<div class="lfic-expanded" hidden>
+  <div class="lfic-meta">
+    <div class="lfic-cover-wrap">
+      <img class="lfic-cover" alt="" hidden>
+      <svg class="lfic-note icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-note"/></svg>
+    </div>
+    <div class="lfic-info">
+      <span class="lfic-artist"></span>
+      <span class="lfic-lyric"></span>
+    </div>
   </div>
   <div class="lfic-controls">
     <button type="button" class="lfic-btn" data-lfic="prev" aria-label="Canción anterior"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-prev"/></svg></button>
     <button type="button" class="lfic-btn lfic-play" data-lfic="play" aria-label="Reproducir"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play"/></svg></button>
     <button type="button" class="lfic-btn" data-lfic="next" aria-label="Canción siguiente"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-next"/></svg></button>
   </div>
-</div>
-<div class="lfic-sub">
-  <span class="lfic-lyric"></span>
-  <div class="lfic-actions">
+  <div class="lfic-progress">
+    <span class="lfic-time lfic-elapsed">0:00</span>
+    <div class="lfic-track" role="slider" aria-label="Progreso" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="lfic-fill"></i></div>
+    <span class="lfic-time lfic-duration">0:00</span>
+  </div>
+  <div class="lfic-details">
     <button type="button" class="lfic-btn" data-lfic="lyrics" aria-label="Letras" title="Letras"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/></svg></button>
     <button type="button" class="lfic-btn" data-lfic="queue" aria-label="Cola" title="Cola"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
-    <button type="button" class="lfic-btn" data-lfic="more" aria-label="Más controles" aria-expanded="false" title="Más controles"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></button>
+    <button type="button" class="lfic-btn" data-lfic="shuffle" aria-label="Aleatorio" aria-pressed="false" title="Aleatorio"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
+    <button type="button" class="lfic-btn" data-lfic="repeat" aria-label="Repetir" aria-pressed="false" title="Repetir"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-repeat"/></svg></button>
+    <button type="button" class="lfic-btn" data-lfic="favorite" aria-label="Favorito" aria-pressed="false" title="Favorito"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg></button>
+    <input class="lfic-volume" type="range" min="0" max="1" step="0.01" aria-label="Volumen">
   </div>
-</div>
-<div class="lfic-progress">
-  <span class="lfic-time lfic-elapsed">0:00</span>
-  <div class="lfic-track" role="slider" aria-label="Progreso" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="lfic-fill"></i></div>
-  <span class="lfic-time lfic-duration">0:00</span>
-</div>
-<div class="lfic-details">
-  <button type="button" class="lfic-btn" data-lfic="shuffle" aria-label="Aleatorio" aria-pressed="false" title="Aleatorio"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shuffle"/></svg></button>
-  <button type="button" class="lfic-btn" data-lfic="repeat" aria-label="Repetir" aria-pressed="false" title="Repetir"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-repeat"/></svg></button>
-  <button type="button" class="lfic-btn" data-lfic="favorite" aria-label="Favorito" aria-pressed="false" title="Favorito"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg></button>
-  <input class="lfic-volume" type="range" min="0" max="1" step="0.01" aria-label="Volumen">
 </div>`;
 
-	const cover = root.querySelector(".lfic-cover");
+	const summary = root.querySelector(".lfic-summary");
 	const title = root.querySelector(".lfic-title");
+	const expanded = root.querySelector(".lfic-expanded");
 	const artist = root.querySelector(".lfic-artist");
 	const lyric = root.querySelector(".lfic-lyric");
+	const cover = root.querySelector(".lfic-cover");
 	const playButton = root.querySelector('[data-lfic="play"]');
 	const shuffleButton = root.querySelector('[data-lfic="shuffle"]');
 	const repeatButton = root.querySelector('[data-lfic="repeat"]');
@@ -59,29 +61,14 @@
 	const fill = root.querySelector(".lfic-fill");
 
 	let shown = false;
-	let shownWith = "";
-	let dragging = false;
+	let open = false;
+	let shownTitle = "";
+	let shownCover = "";
+	let shownArtist = "";
+	let shownLyric = "";
 	let controlsKey = "";
-
-	const watchIsland = () => {
-		const island = document.querySelector(".dynaura-island");
-		if (!island) {
-			setTimeout(watchIsland, 200);
-			return;
-		}
-		const paint = () => {
-			const box = island.getBoundingClientRect();
-			if (box.height > 0) {
-				document.documentElement.style.setProperty(
-					"--lfic-island-h",
-					`${Math.round(box.height)}px`,
-				);
-			}
-		};
-		paint();
-		new ResizeObserver(paint).observe(island);
-	};
-	watchIsland();
+	let progressKey = "";
+	let dragging = false;
 
 	const clock = (value) => {
 		const total = Math.max(0, Math.floor(Number(value) || 0));
@@ -104,35 +91,19 @@
 		return line ? String(line.textContent || "").trim() : "";
 	};
 
-	const setCover = (src) => {
-		if (src) {
-			if (cover.getAttribute("src") !== src) cover.src = src;
-			cover.hidden = false;
-		} else {
-			cover.hidden = true;
-			cover.removeAttribute("src");
-		}
-	};
-
 	cover.addEventListener("error", () => {
 		cover.hidden = true;
 	});
 
-	const syncProgress = () => {
-		const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
-		const ratio = total ? Math.min(1, Math.max(0, audio.currentTime / total)) : 0;
-		fill.style.width = `${(ratio * 100).toFixed(2)}%`;
-		elapsed.textContent = clock(audio.currentTime);
-		duration.textContent = clock(total);
-		track.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
-		if (total && "mediaSession" in navigator) {
-			try {
-				navigator.mediaSession.setPositionState({
-					duration: total,
-					playbackRate: audio.playbackRate || 1,
-					position: Math.min(audio.currentTime, total),
-				});
-			} catch {}
+	const setCover = (src) => {
+		if (src === shownCover) return;
+		shownCover = src;
+		if (src) {
+			cover.src = src;
+			cover.hidden = false;
+		} else {
+			cover.hidden = true;
+			cover.removeAttribute("src");
 		}
 	};
 
@@ -157,8 +128,19 @@
 		repeatButton.title = repeatOne ? "Repetir una" : "Repetir";
 		favoriteButton.innerHTML = `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${favoriteOn ? "heart-filled" : "heart"}"/></svg>`;
 		favoriteButton.setAttribute("aria-pressed", String(favoriteOn));
-
 		if (document.activeElement !== volume) volume.value = String(audio.volume);
+	};
+
+	const syncProgress = () => {
+		const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+		const ratio = total ? Math.min(1, Math.max(0, audio.currentTime / total)) : 0;
+		const key = `${Math.round(ratio * 200)}|${Math.floor(audio.currentTime)}|${Math.floor(total)}`;
+		if (key === progressKey) return;
+		progressKey = key;
+		fill.style.width = `${(ratio * 100).toFixed(2)}%`;
+		elapsed.textContent = clock(audio.currentTime);
+		duration.textContent = clock(total);
+		track.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
 	};
 
 	const syncMediaSession = () => {
@@ -174,53 +156,33 @@
 		} catch {}
 	};
 
-	const paintIslandHeight = () => {
-		const island = document.querySelector(".dynaura-island");
-		const height = island?.getBoundingClientRect().height || 0;
-		if (height > 0) {
-			document.documentElement.style.setProperty(
-				"--lfic-island-h",
-				`${Math.round(height)}px`,
-			);
+	const syncExpanded = () => {
+		if (!open) return;
+		const nextArtist = nowArtist() || "Localify";
+		if (nextArtist !== shownArtist) {
+			shownArtist = nextArtist;
+			artist.textContent = nextArtist;
 		}
-	};
-
-	const sync = () => {
-		paintIslandHeight();
-		const infoReal = realTrack();
-		if (!infoReal) {
-			if (shown) hide();
-			return;
+		const line = activeLyric();
+		if (line !== shownLyric) {
+			shownLyric = line;
+			lyric.textContent = line;
+			lyric.hidden = !line;
 		}
-		const infoTitle = nowTitle();
-		const infoArtist = nowArtist() || "Localify";
-		const infoCover = nowCover();
-		const key = `${infoTitle}|${infoArtist}|${infoCover}`;
-		title.textContent = infoTitle;
-		artist.textContent = infoArtist;
-		setCover(infoCover);
-		lyric.textContent = activeLyric();
 		syncControls();
 		syncProgress();
-		if (key !== shownWith) {
-			shownWith = key;
-			syncMediaSession();
-		}
-		if (!shown) show();
 	};
 
 	const show = () => {
 		if (shown && document.querySelector(".lfic-player")) return;
 		const app = window.ProxyIsland;
-		if (!app?.dynaura?.live) return;
+		if (!app?.dynaura?.custom) return;
 		shown = true;
 		document.body.classList.add("lfic-island");
-		app.dynaura.live({
+		app.dynaura.custom(root, {
 			id: "localify-player",
-			type: "live",
 			duration: null,
 			className: "lfic-live",
-			custom: root,
 		});
 	};
 
@@ -233,8 +195,47 @@
 		} catch {}
 	};
 
-	const click = (selector) => $(selector)?.click();
+	const setOpen = (next) => {
+		open = Boolean(next);
+		root.classList.toggle("is-open", open);
+		expanded.hidden = !open;
+		summary.setAttribute("aria-expanded", String(open));
+		summary.setAttribute("aria-label", open ? "Cerrar controles de música" : "Abrir controles de música");
+		if (open) syncExpanded();
+	};
 
+	const syncSummary = () => {
+		if (!realTrack()) {
+			if (shown) hide();
+			return;
+		}
+		const nextTitle = nowTitle();
+		if (nextTitle !== shownTitle) {
+			shownTitle = nextTitle;
+			title.textContent = nextTitle;
+			summary.setAttribute("aria-label", `Abrir controles de ${nextTitle}`);
+			syncMediaSession();
+		}
+		const nextCover = nowCover();
+		if (nextCover !== shownCover) setCover(nextCover);
+		if (!shown) show();
+		if (open) syncExpanded();
+	};
+
+	summary.addEventListener("click", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		setOpen(!open);
+	});
+
+	root.addEventListener("pointerdown", (event) => {
+		if (event.target.closest("button, input, .lfic-track")) event.stopPropagation();
+	});
+	root.addEventListener("keydown", (event) => {
+		if (event.key === " " || event.key === "Enter") event.stopPropagation();
+	});
+
+	const click = (selector) => $(selector)?.click();
 	const actions = {
 		prev: () => click("#prev"),
 		play: () => click("#play"),
@@ -253,27 +254,13 @@
 			click("#fav-current");
 			setTimeout(syncControls, 40);
 		},
-		more: () => {
-			const open = root.classList.toggle("is-open");
-			root.querySelector('[data-lfic="more"]').setAttribute("aria-expanded", String(open));
-		},
 	};
-
 	root.addEventListener("click", (event) => {
 		const button = event.target.closest("[data-lfic]");
 		if (!button) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const action = actions[button.dataset.lfic];
-		if (action) action();
-	});
-	root.addEventListener("pointerdown", (event) => {
-		if (event.target.closest("button, input, .lfic-track")) event.stopPropagation();
-	});
-	root.addEventListener("keydown", (event) => {
-		// Localify también escucha el espacio en document; sus botones nativos
-		// ya lo manejan y no queremos que el play se pulse dos veces.
-		if (event.key === " " || event.key === "Enter") event.stopPropagation();
+		actions[button.dataset.lfic]?.();
 	});
 
 	const seekFromPointer = (event) => {
@@ -284,7 +271,6 @@
 			syncProgress();
 		}
 	};
-
 	track.addEventListener("pointerdown", (event) => {
 		event.preventDefault();
 		event.stopPropagation();
@@ -317,31 +303,44 @@
 	});
 	volume.addEventListener("pointerdown", (event) => event.stopPropagation());
 
-	["play", "pause", "timeupdate", "loadedmetadata", "durationchange", "seeked", "volumechange"].forEach(
-		(event) => audio.addEventListener(event, () => {
-			syncControls();
-			syncProgress();
-			if (event === "play" && realTrack()) show();
-		}),
-	);
+	audio.addEventListener("play", () => {
+		if (open) syncControls();
+	});
+	audio.addEventListener("pause", () => {
+		if (open) syncControls();
+	});
+	audio.addEventListener("timeupdate", () => {
+		if (open) syncExpanded();
+	});
+	audio.addEventListener("loadedmetadata", () => {
+		syncSummary();
+		if (open) syncExpanded();
+	});
+	audio.addEventListener("durationchange", () => {
+		if (open) syncExpanded();
+	});
+	audio.addEventListener("seeked", () => {
+		if (open) syncExpanded();
+	});
 	audio.addEventListener("ended", () => {
-		syncControls();
-		syncProgress();
+		if (open) syncControls();
+	});
+	audio.addEventListener("volumechange", () => {
+		if (open) syncControls();
 	});
 
-	const infoObserver = new MutationObserver(sync);
-	["#now-title", "#now-artist", "#now-cover"].forEach((selector) => {
-		const node = $(selector);
-		if (node) infoObserver.observe(node, { subtree: true, childList: true, characterData: true, attributes: true });
+	new MutationObserver(syncSummary).observe($("#now-title") || document.body, {
+		subtree: true,
+		childList: true,
+		characterData: true,
 	});
-	const lyricsNode = $("#lyrics-lines");
-	if (lyricsNode) {
-		new MutationObserver(sync).observe(lyricsNode, {
+	const coverHost = $("#now-cover");
+	if (coverHost) {
+		new MutationObserver(syncSummary).observe(coverHost, {
 			subtree: true,
 			childList: true,
-			characterData: true,
 			attributes: true,
-			attributeFilter: ["class", "aria-current"],
+			attributeFilter: ["src"],
 		});
 	}
 
@@ -367,7 +366,7 @@
 	}
 
 	document.addEventListener("keydown", (event) => {
-		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+		if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || !open) return;
 		const active = document.activeElement;
 		if (active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) return;
 		if (event.key === "ArrowRight") {
@@ -386,7 +385,6 @@
 	});
 
 	setInterval(() => {
-		paintIslandHeight();
 		if (!realTrack()) {
 			if (shown) hide();
 			return;
@@ -402,8 +400,7 @@
 				show();
 			}
 		}
-	}, 1200);
+	}, 5000);
 
-	sync();
-	if (realTrack()) show();
+	syncSummary();
 })();
