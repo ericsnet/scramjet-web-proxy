@@ -6,13 +6,6 @@
 	const audio = $("#audio");
 	if (!(audio instanceof HTMLAudioElement)) return;
 
-	// Respaldo pequeño y propio para el lente. Glisse filtra este canvas en vez
-	// de toda la página; así el efecto es rápido y se reparte por la tarjeta.
-	const backdrop = document.createElement("canvas");
-	backdrop.className = "lfic-backdrop";
-	backdrop.setAttribute("data-glisse-backdrop", "");
-	backdrop.setAttribute("aria-hidden", "true");
-
 	const root = document.createElement("div");
 	root.className = "lfic-player";
 	root.innerHTML = `
@@ -224,68 +217,17 @@
 		syncProgress();
 	};
 
-	const paintBackdrop = () => {
-		const island = document.querySelector(".dynaura-island");
-		if (!island || backdrop.parentElement !== island) return;
-		const box = island.getBoundingClientRect();
-		if (!box.width || !box.height) return;
-		const wide = Math.round(box.width);
-		const tall = Math.round(box.height);
-		const ratio = Math.min(window.devicePixelRatio || 1, 2);
-		const pixelsWide = Math.max(1, Math.round(wide * ratio));
-		const pixelsTall = Math.max(1, Math.round(tall * ratio));
-		if (backdrop.width !== pixelsWide || backdrop.height !== pixelsTall) {
-			backdrop.width = pixelsWide;
-			backdrop.height = pixelsTall;
+	const markHeader = (force = false) => {
+		const header = document.querySelector(".layout .top, .top");
+		if (!header) return;
+		if (force && header.hasAttribute("data-glisse-backdrop")) {
+			header.removeAttribute("data-glisse-backdrop");
+			requestAnimationFrame(() => header.setAttribute("data-glisse-backdrop", ""));
+			return;
 		}
-		const context = backdrop.getContext("2d");
-		if (!context) return;
-		context.setTransform(ratio, 0, 0, ratio, 0, 0);
-		const base = context.createLinearGradient(0, 0, wide, tall);
-		base.addColorStop(0, "#181a1f");
-		base.addColorStop(0.55, "#0a0b0f");
-		base.addColorStop(1, "#050608");
-		context.fillStyle = base;
-		context.fillRect(0, 0, wide, tall);
-
-		// Surcos de vinilo: detalle fino y neutro para que el lente tenga qué
-		// deformar en toda la tarjeta, no solo en el borde.
-		const centerX = wide * 0.52;
-		const centerY = tall * 0.5;
-		for (let radius = 7; radius < Math.max(wide, tall) * 0.95; radius += 6) {
-			context.strokeStyle = `rgba(255, 255, 255, ${(0.055 + 0.03 * Math.sin(radius * 0.23)).toFixed(3)})`;
-			context.lineWidth = 1;
-			context.beginPath();
-			context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-			context.stroke();
+		if (!header.hasAttribute("data-glisse-backdrop")) {
+			header.setAttribute("data-glisse-backdrop", "");
 		}
-		const sheen = context.createRadialGradient(
-			wide * 0.28,
-			tall * 0.18,
-			0,
-			wide * 0.28,
-			tall * 0.18,
-			Math.max(wide, tall),
-		);
-		sheen.addColorStop(0, "rgba(255, 255, 255, 0.09)");
-		sheen.addColorStop(0.5, "rgba(255, 255, 255, 0.02)");
-		sheen.addColorStop(1, "rgba(0, 0, 0, 0)");
-		context.fillStyle = sheen;
-		context.fillRect(0, 0, wide, tall);
-	};
-
-	const ensureBackdrop = () => {
-		const island = document.querySelector(".dynaura-island");
-		if (!island) return;
-		if (backdrop.parentElement !== island) {
-			const host = island.querySelector(".inici-glisse-glass-host");
-			island.insertBefore(backdrop, host || island.firstChild);
-			if (!backdrop.__lficObserved) {
-				backdrop.__lficObserved = true;
-				new ResizeObserver(paintBackdrop).observe(island);
-			}
-		}
-		paintBackdrop();
 	};
 
 	const show = () => {
@@ -299,7 +241,8 @@
 			duration: null,
 			className: "lfic-live",
 		});
-		ensureBackdrop();
+		markHeader();
+		setTimeout(() => markHeader(true), 500);
 	};
 
 	const hide = () => {

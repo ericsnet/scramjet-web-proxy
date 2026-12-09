@@ -366,17 +366,6 @@ body.lfic-island #lyrics-drawer.fullscreen {
 	display: none;
 }
 
-/* Respaldo del lente: canvas de vinilo, pequeño y estático. */
-.lfic-backdrop {
-	position: absolute;
-	inset: 0;
-	z-index: 0;
-	width: 100%;
-	height: 100%;
-	border-radius: inherit;
-	pointer-events: none;
-}
-
 /* Lente del reproductor: cúpula en toda la tarjeta y borde sin arcoíris. */
 .dynaura-island.lfic-live .inici-glisse-glass[data-variant="clear"] {
 	--lg-glass-depth: 0.55;
