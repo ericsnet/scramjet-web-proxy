@@ -6,21 +6,12 @@
 	const audio = $("#audio");
 	if (!(audio instanceof HTMLAudioElement)) return;
 
-	// Glisse necesita una marca de contenido para usar el mismo lente que las
-	// notificaciones. Se marca cuando la isla ya está montada, para que el
-	// observador de Glisse lo vea; marcarlo antes de que Glisse exista no sirve.
-	const markLayout = (force = false) => {
-		const layout = document.querySelector(".layout");
-		if (!layout) return;
-		if (force && layout.hasAttribute("data-glisse-backdrop")) {
-			layout.removeAttribute("data-glisse-backdrop");
-			requestAnimationFrame(() => layout.setAttribute("data-glisse-backdrop", ""));
-			return;
-		}
-		if (!layout.hasAttribute("data-glisse-backdrop")) {
-			layout.setAttribute("data-glisse-backdrop", "");
-		}
-	};
+	// Respaldo pequeño y propio para el lente. Glisse filtra este canvas en vez
+	// de toda la página; así el efecto es rápido y se reparte por la tarjeta.
+	const backdrop = document.createElement("canvas");
+	backdrop.className = "lfic-backdrop";
+	backdrop.setAttribute("data-glisse-backdrop", "");
+	backdrop.setAttribute("aria-hidden", "true");
 
 	const root = document.createElement("div");
 	root.className = "lfic-player";
@@ -107,6 +98,50 @@
 		return line ? String(line.textContent || "").trim() : "";
 	};
 
+	// Si el usuario abre otra página del proxy en otra pestaña, esta pestaña
+	// sigue siendo la dueña del audio y comparte el estado por BroadcastChannel.
+	const channel =
+		typeof BroadcastChannel === "function" ? new BroadcastChannel("localify-player") : null;
+	let postTimer = 0;
+	const postState = () => {
+		if (!channel) return;
+		if (!realTrack()) {
+			channel.postMessage({ type: "lfic:state", active: false });
+			return;
+		}
+		channel.postMessage({
+			type: "lfic:state",
+			active: true,
+			title: nowTitle(),
+			artist: nowArtist(),
+			lyric: activeLyric(),
+			playing: !audio.paused && !audio.ended,
+			currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+			duration: Number.isFinite(audio.duration) ? audio.duration : 0,
+			cover: nowCover(),
+		});
+	};
+	const queuePost = () => {
+		if (!channel || postTimer) return;
+		postTimer = setTimeout(() => {
+			postTimer = 0;
+			postState();
+		}, 180);
+	};
+	if (channel) {
+		channel.addEventListener("message", (event) => {
+			const data = event.data;
+			if (!data || data.type !== "lfic:cmd") return;
+			if (data.action === "toggle") click("#play");
+			else if (data.action === "next") click("#next");
+			else if (data.action === "prev") click("#prev");
+			else if (data.action === "seek" && Number.isFinite(data.value)) {
+				audio.currentTime = Math.max(0, Number(data.value));
+			}
+		});
+		setInterval(postState, 3000);
+	}
+
 	cover.addEventListener("error", () => {
 		cover.hidden = true;
 	});
@@ -189,6 +224,70 @@
 		syncProgress();
 	};
 
+	const paintBackdrop = () => {
+		const island = document.querySelector(".dynaura-island");
+		if (!island || backdrop.parentElement !== island) return;
+		const box = island.getBoundingClientRect();
+		if (!box.width || !box.height) return;
+		const wide = Math.round(box.width);
+		const tall = Math.round(box.height);
+		const ratio = Math.min(window.devicePixelRatio || 1, 2);
+		const pixelsWide = Math.max(1, Math.round(wide * ratio));
+		const pixelsTall = Math.max(1, Math.round(tall * ratio));
+		if (backdrop.width !== pixelsWide || backdrop.height !== pixelsTall) {
+			backdrop.width = pixelsWide;
+			backdrop.height = pixelsTall;
+		}
+		const context = backdrop.getContext("2d");
+		if (!context) return;
+		context.setTransform(ratio, 0, 0, ratio, 0, 0);
+		const base = context.createLinearGradient(0, 0, wide, tall);
+		base.addColorStop(0, "#181a1f");
+		base.addColorStop(0.55, "#0a0b0f");
+		base.addColorStop(1, "#050608");
+		context.fillStyle = base;
+		context.fillRect(0, 0, wide, tall);
+
+		// Surcos de vinilo: detalle fino y neutro para que el lente tenga qué
+		// deformar en toda la tarjeta, no solo en el borde.
+		const centerX = wide * 0.52;
+		const centerY = tall * 0.5;
+		for (let radius = 7; radius < Math.max(wide, tall) * 0.95; radius += 6) {
+			context.strokeStyle = `rgba(255, 255, 255, ${(0.055 + 0.03 * Math.sin(radius * 0.23)).toFixed(3)})`;
+			context.lineWidth = 1;
+			context.beginPath();
+			context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+			context.stroke();
+		}
+		const sheen = context.createRadialGradient(
+			wide * 0.28,
+			tall * 0.18,
+			0,
+			wide * 0.28,
+			tall * 0.18,
+			Math.max(wide, tall),
+		);
+		sheen.addColorStop(0, "rgba(255, 255, 255, 0.09)");
+		sheen.addColorStop(0.5, "rgba(255, 255, 255, 0.02)");
+		sheen.addColorStop(1, "rgba(0, 0, 0, 0)");
+		context.fillStyle = sheen;
+		context.fillRect(0, 0, wide, tall);
+	};
+
+	const ensureBackdrop = () => {
+		const island = document.querySelector(".dynaura-island");
+		if (!island) return;
+		if (backdrop.parentElement !== island) {
+			const host = island.querySelector(".inici-glisse-glass-host");
+			island.insertBefore(backdrop, host || island.firstChild);
+			if (!backdrop.__lficObserved) {
+				backdrop.__lficObserved = true;
+				new ResizeObserver(paintBackdrop).observe(island);
+			}
+		}
+		paintBackdrop();
+	};
+
 	const show = () => {
 		if (shown && document.querySelector(".lfic-player")) return;
 		const app = window.ProxyIsland;
@@ -200,8 +299,7 @@
 			duration: null,
 			className: "lfic-live",
 		});
-		markLayout();
-		setTimeout(() => markLayout(true), 500);
+		ensureBackdrop();
 	};
 
 	const hide = () => {
@@ -238,6 +336,7 @@
 		if (nextCover !== shownCover) setCover(nextCover);
 		if (!shown) show();
 		if (open) syncExpanded();
+		queuePost();
 	};
 
 	summary.addEventListener("click", (event) => {
@@ -323,9 +422,11 @@
 
 	audio.addEventListener("play", () => {
 		if (open) syncControls();
+		queuePost();
 	});
 	audio.addEventListener("pause", () => {
 		if (open) syncControls();
+		queuePost();
 	});
 	audio.addEventListener("timeupdate", () => {
 		if (open) syncExpanded();
@@ -339,12 +440,22 @@
 	});
 	audio.addEventListener("seeked", () => {
 		if (open) syncExpanded();
+		queuePost();
 	});
 	audio.addEventListener("ended", () => {
 		if (open) syncControls();
 	});
 	audio.addEventListener("volumechange", () => {
 		if (open) syncControls();
+	});
+	window.addEventListener("pagehide", () => {
+		try {
+			const saved = JSON.parse(localStorage.getItem("localify.playback.v1") || "null");
+			if (!saved) return;
+			saved.currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+			saved.wasPlaying = !audio.paused && !audio.ended;
+			localStorage.setItem("localify.playback.v1", JSON.stringify(saved));
+		} catch {}
 	});
 
 	new MutationObserver(syncSummary).observe($("#now-title") || document.body, {

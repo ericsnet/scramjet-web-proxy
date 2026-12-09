@@ -222,6 +222,7 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script src="${asset("island/now-playing.js")}" defer></script>
+${topbar ? `<script src="${asset("island/localify-global.js")}" defer></script>` : ""}
 ${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="${asset("announcements.js")}" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
@@ -6866,9 +6867,9 @@ export function localifyPage() {
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script src="${asset("island/localify-player.js")}" defer></script>`;
-	const sidebarLinks = `<a class="full lfic-back" href="/">
+	const sidebarLinks = `<a class="full lfic-back" href="/" target="_blank" rel="noopener">
   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path d="M8 12h12"/></svg>
-  <span class="btn-label">Volver a Proxy Web</span>
+  <span class="btn-label">Abrir Proxy Web (nueva pestaña)</span>
 </a>
 <form method="post" action="/api/panic" class="lfic-panic">
   <button type="submit">Pánico</button>
@@ -6880,7 +6881,6 @@ export function localifyPage() {
 		)
 		.replace("</head>", `${head}</head>`)
 		.replace("<body>", '<body class="localify-page">')
-		.replace('<div class="layout">', '<div class="layout" data-glisse-backdrop>')
 		.replace(
 			'if ("serviceWorker" in navigator && location.protocol !== "file:") {',
 			"if (false) {",

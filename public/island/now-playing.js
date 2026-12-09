@@ -93,7 +93,15 @@
 			duration: null,
 			trailing: fmt(media.currentTime),
 		};
-		if (info.messageId) {
+		if (media.dataset.localifyGlobal === "1") {
+			payload.button = {
+				title: media.paused ? "Reproducir" : "Pausar",
+				onClick: () => {
+					if (media.paused) media.play().catch(() => {});
+					else media.pause();
+				},
+			};
+		} else if (info.messageId) {
 			payload.button = {
 				title: info.hasLyrics || info.lyrics ? "Letras" : "Abrir chat",
 				onClick: () => openLyrics(info),
@@ -146,6 +154,20 @@
 		const info = infoFor(media);
 		const app = api();
 		if (!app) return;
+		if (media.dataset.localifyGlobal === "1") {
+			app.dynaura.update("now-playing", {
+				type: "info",
+				title: info.title,
+				description: "Pausado",
+				duration: null,
+				trailing: undefined,
+				button: {
+					title: "Reproducir",
+					onClick: () => media.play().catch(() => {}),
+				},
+			});
+			return;
+		}
 		app.dynaura.update("now-playing", {
 			type: "live",
 			title: "Pausado",

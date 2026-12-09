@@ -365,3 +365,26 @@ body.lfic-island #lyrics-drawer.fullscreen {
 .dynaura-island.lfic-live .dynaura-bar {
 	display: none;
 }
+
+/* Respaldo del lente: canvas de vinilo, pequeño y estático. */
+.lfic-backdrop {
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	width: 100%;
+	height: 100%;
+	border-radius: inherit;
+	pointer-events: none;
+}
+
+/* Lente del reproductor: cúpula en toda la tarjeta y borde sin arcoíris. */
+.dynaura-island.lfic-live .inici-glisse-glass[data-variant="clear"] {
+	--lg-glass-depth: 0.55;
+	--lg-glass-bend: 1.7;
+	--lg-glass-dispersion: 0.12;
+	--lg-glass-zoom: 1.29;
+	--lg-rim-shine: 0.5;
+	--lg-saturate: 1;
+	--lg-glass-clear: rgb(255 255 255 / 0.04);
+	--lg-blur: 0px;
+}
