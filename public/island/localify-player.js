@@ -272,7 +272,13 @@
 		expanded.hidden = !open;
 		summary.setAttribute("aria-expanded", String(open));
 		summary.setAttribute("aria-label", open ? "Cerrar controles de música" : "Abrir controles de música");
+		const main = document.querySelector(".main");
+		if (main) {
+			if (open) main.setAttribute("data-glisse-backdrop", "");
+			else main.removeAttribute("data-glisse-backdrop");
+		}
 		if (open) syncExpanded();
+		else markHeader();
 	};
 
 	const syncSummary = () => {

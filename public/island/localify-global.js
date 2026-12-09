@@ -101,6 +101,10 @@
 		root.classList.toggle("is-open", open);
 		expanded.hidden = !open;
 		summary.setAttribute("aria-expanded", String(open));
+		// Al abrir, baja sobre el <main> marcado del proxy para que el lente
+		// tenga contenido que doblar también en la tarjeta expandida.
+		const island = document.querySelector(".dynaura-island");
+		if (island) island.style.top = open ? "60px" : "";
 	};
 
 	const setCover = (src) => {

@@ -236,6 +236,7 @@ ${topbar && !full ? '<script src="/vendor/gsap.min.js" defer></script><script sr
 <body class="${bodyClass}" data-usage-enabled="${usageOn ? "1" : "0"}">
 ${readOnly ? '<div class="readonly-banner" role="status"><strong>Modo solo lectura</strong><span>El almacenamiento compartido no está disponible. Puedes consultar la web, pero no se guardarán mensajes, favoritos ni cambios.</span></div>' : ""}
 <div id="page-progress" class="page-progress" hidden><i></i></div>
+<div class="app-glisse-surface" data-glisse-backdrop>
 ${topbar}
 ${full
   ? `<main class="wrap full" data-glisse-backdrop>${body}</main>`
@@ -246,6 +247,7 @@ ${topbar ? appSidebar(user) : ""}
 <footer class="app-footer" data-zone="footer">Proxy Web</footer>
 </div>
 </div>`}
+</div>
 ${topbar ? '<button type="button" class="nav-backdrop" id="nav-backdrop" aria-label="Cerrar menú" tabindex="-1"></button>' : ""}
 ${topbar ? '<form method="post" action="/api/panic" class="panic-button-form" data-zone="panic"><button class="panic-button" type="submit" title="Redirigir este dispositivo a Classroom durante 5 minutos" aria-label="Pánico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20Z"/><path d="M12 9v5M12 18h.01"/></svg><span>Pánico</span></button></form>' : ""}
 ${topbar && chatFab && getSettings().chatEnabled !== false ? `<a class="chat-fab" href="/chat" data-zone="fab" aria-label="Abrir chat" title="Abrir chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.6-.8L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg></a><script src="${asset("chat-notify.js")}" defer></script>` : ""}

@@ -2853,3 +2853,13 @@ pre.panel.file-preview {
 .game-controls .small[hidden] {
 	display: none;
 }
+
+
+/* Superficie completa del proxy para que cualquier isla Glisse tenga un
+   respaldo real en todas las páginas, no solo en el contenido. */
+.app-glisse-surface {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	min-height: 100vh;
+}
