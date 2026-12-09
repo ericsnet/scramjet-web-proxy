@@ -134,6 +134,7 @@ const NAV_ICON = {
 	layers: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/></svg>`,
 	calendar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>`,
 	gamepad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 6.9l-.8 2.2a2.4 2.4 0 0 1-4.1.8L15 16H9l-1.7 1.9a2.4 2.4 0 0 1-4.1-.8l-.8-2.2A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><path d="M16 11h.01M18 13h.01"/></svg>`,
+	music: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
 	megaphone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-6v14L3 13Z"/><path d="M11.5 16.8a3 3 0 0 1-5.7-1.6"/></svg>`,
 	pen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 	check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>`,
@@ -344,6 +345,7 @@ function appSidebar(user) {
 	if (features.chatEnabled !== false) principal.push(navLink("/chat", "Chat", NAV_ICON.chat));
 	if (features.featureAgenda !== false) principal.push(navLink("/agenda", "Agenda", NAV_ICON.calendar));
 	if (features.featureGames !== false) principal.push(navLink("/games", "Juegos", NAV_ICON.gamepad));
+	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
@@ -6845,4 +6847,46 @@ export function blockedPage({ title = "Cuenta bloqueada", message = "", user = n
 		hint: "Si crees que es un error, habla con el administrador del centro.",
 	});
 	return shell(`${esc(title)} · Proxy Web`, body);
+}
+
+// Localify se sirve como la app en sí: se inyectan el cristal de la isla y
+// sus scripts en el HTML original, sin iframe ni shell intermedio.
+export function localifyPage() {
+	let source = "";
+	try {
+		source = fs.readFileSync(path.join(__dirname, "localify", "index.html"), "utf8");
+	} catch {
+		return shell(
+			"Localify · Proxy Web",
+			`<div class="card"><h1>Localify no está instalado</h1><p class="muted">Falta el archivo localify/index.html.</p></div>`,
+		);
+	}
+	const head = `<link rel="stylesheet" href="${asset("island/styles.css")}">
+<link rel="stylesheet" href="${asset("css/island.css")}">
+<link rel="stylesheet" href="${asset("css/localify-page.css")}">
+<script type="module" src="${asset("island/boot.js")}"></script>
+<script src="${asset("island/localify-player.js")}" defer></script>`;
+	const sidebarLinks = `<a class="full lfic-back" href="/">
+  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path d="M8 12h12"/></svg>
+  <span class="btn-label">Volver a Proxy Web</span>
+</a>
+<form method="post" action="/api/panic" class="lfic-panic">
+  <button type="submit">Pánico</button>
+</form>`;
+	let html = source
+		.replace(
+			"<title>Localify: tu música, a tu manera</title>",
+			"<title>Localify · Proxy Web</title>",
+		)
+		.replace("</head>", `${head}</head>`)
+		.replace("<body>", '<body class="localify-page">')
+		.replace(
+			'if ("serviceWorker" in navigator && location.protocol !== "file:") {',
+			"if (false) {",
+		);
+	html = html.replace(
+		'<button class="full" id="side-import">',
+		`${sidebarLinks}<button class="full" id="side-import">`,
+	);
+	return html;
 }

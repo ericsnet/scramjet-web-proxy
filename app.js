@@ -127,6 +127,7 @@ import {
 	gamesPage,
 	gamePage,
 	gamesCreditsPage,
+	localifyPage,
 	announcementsPage,
 	bookmarksPage,
 	historyPage,
@@ -5183,6 +5184,12 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 			privateAccess: privateUserAllowed(req.user.username),
 		}),
 	);
+});
+
+app.get(["/localify", "/localify/"], requireAuth, (req, res) => {
+	if (req.path === "/localify") return res.redirect(301, "/localify/");
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(localifyPage());
 });
 
 app.get("/games/credits", requireAuth, requireFeature("games"), (req, res) => {
