@@ -388,3 +388,33 @@ body.lfic-island #lyrics-drawer.fullscreen {
 	--lg-glass-clear: rgb(255 255 255 / 0.04);
 	--lg-blur: 0px;
 }
+
+/* Modo proxy dentro de Localify: la música sigue en el padre y el proxy
+   navega en un iframe same-origin. */
+#lfic-proxy-frame {
+	position: fixed;
+	inset: 0;
+	z-index: 1;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: #0b0b0b;
+}
+
+#lfic-proxy-frame[hidden] {
+	display: none !important;
+}
+
+body.lfic-proxy {
+	overflow: hidden;
+}
+
+body.lfic-proxy .layout,
+body.lfic-proxy .player,
+body.lfic-proxy #floating-player {
+	display: none !important;
+}
+
+body.lfic-proxy .dynaura-root {
+	display: none !important;
+}

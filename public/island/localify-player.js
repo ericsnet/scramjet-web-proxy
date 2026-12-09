@@ -458,6 +458,38 @@
 		} catch {}
 	});
 
+	// Proxy dentro de la misma pestaña: el audio sigue en este documento y el
+	// proxy navega en un iframe; la isla remota del iframe controla este audio.
+	const proxyFrame = document.createElement("iframe");
+	proxyFrame.id = "lfic-proxy-frame";
+	proxyFrame.title = "Proxy Web";
+	proxyFrame.hidden = true;
+	document.body.append(proxyFrame);
+	let proxyOpen = false;
+	const openProxy = (event) => {
+		event?.preventDefault();
+		if (proxyOpen) return;
+		proxyOpen = true;
+		document.body.classList.add("lfic-proxy");
+		proxyFrame.hidden = false;
+		proxyFrame.src = "/";
+	};
+	const closeProxy = () => {
+		if (!proxyOpen) return;
+		proxyOpen = false;
+		proxyFrame.hidden = true;
+		proxyFrame.src = "about:blank";
+		document.body.classList.remove("lfic-proxy");
+	};
+	document.addEventListener("click", (event) => {
+		const link = event.target.closest(".lfic-back");
+		if (link) openProxy(event);
+	});
+	window.addEventListener("message", (event) => {
+		if (event.origin !== location.origin) return;
+		if (event.data?.type === "lfic:open-localify") closeProxy();
+	});
+
 	new MutationObserver(syncSummary).observe($("#now-title") || document.body, {
 		subtree: true,
 		childList: true,

@@ -4,6 +4,15 @@
 	window.__localifyRemoteLoaded = true;
 	if (!("BroadcastChannel" in window)) return;
 
+	if (window.top !== window.self) {
+		document.addEventListener("click", (event) => {
+			const link = event.target.closest('a[href="/localify/"], a[href="/localify"]');
+			if (!link) return;
+			event.preventDefault();
+			window.parent.postMessage({ type: "lfic:open-localify" }, location.origin);
+		});
+	}
+
 	const channel = new BroadcastChannel("localify-player");
 	const clock = (value) => {
 		const total = Math.max(0, Math.floor(Number(value) || 0));
