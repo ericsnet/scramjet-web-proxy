@@ -366,16 +366,8 @@ body.lfic-island #lyrics-drawer.fullscreen {
 	display: none;
 }
 
-/* Lente del reproductor: cúpula en toda la tarjeta y borde sin arcoíris. */
-.dynaura-island.lfic-live .inici-glisse-glass[data-variant="clear"] {
-	--lg-glass-depth: 1;
-	--lg-glass-bend: 3;
-	--lg-glass-dispersion: 0.15;
-	--lg-rim-shine: 0.6;
-	--lg-saturate: 1.1;
-	--lg-glass-clear: rgb(255 255 255 / 0.03);
-	--lg-blur: 0px;
-}
+/* Localify usa el mismo cristal que la notificación de guardado: no
+   sobrescribe las variables de Glisse y hereda las de island.css. */
 
 /* Debajo de la isla, el buscador se centra para que el lente doble texto real. */
 body.lfic-island .top #search {
