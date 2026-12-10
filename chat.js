@@ -209,6 +209,7 @@ function getOrCreateSupportChannel(username) {
 			type: "support",
 			owner: username,
 			members: [username],
+			staffOpenedBy: [],
 			createdBy: "sistema",
 			createdAt: new Date().toISOString(),
 			support: {
@@ -400,6 +401,31 @@ function escalateSupport(channel, username, area) {
 	dirty = true;
 	saveNow();
 	return ticket;
+}
+
+export function markSupportOpened(channelId, username) {
+	const channel = channels.find(
+		(item) => item.id === String(channelId || "") && item.type === "support",
+	);
+	if (!channel) return false;
+	const lower = String(username || "").toLowerCase();
+	if (!lower) return false;
+	if (String(channel.owner || "").toLowerCase() === lower) return false;
+	if (!canSeeChannel(username, channel)) return false;
+	channel.staffOpenedBy = Array.isArray(channel.staffOpenedBy)
+		? channel.staffOpenedBy
+		: [];
+	if (
+		channel.staffOpenedBy.some(
+			(name) => String(name || "").toLowerCase() === lower,
+		)
+	) {
+		return false;
+	}
+	channel.staffOpenedBy.push(username);
+	dirty = true;
+	saveNow();
+	return true;
 }
 
 export function startSupportChat(username) {
@@ -857,7 +883,14 @@ export function setChatAlias(owner, target, value) {
 export function listChatChannels(username) {
 	const lower = String(username || "").toLowerCase();
 	return channels
-		.filter((channel) => canSeeChannel(username, channel))
+		.filter((channel) => {
+			if (!canSeeChannel(username, channel)) return false;
+			if (channel.type !== "support") return true;
+			if (String(channel.owner || "").toLowerCase() === lower) return true;
+			return (Array.isArray(channel.staffOpenedBy) ? channel.staffOpenedBy : []).some(
+				(name) => String(name || "").toLowerCase() === lower,
+			);
+		})
 		.map((channel) => {
 			const channelMessages = messages.filter((message) => message.channelId === channel.id);
 			const last = channelMessages[channelMessages.length - 1];

@@ -394,6 +394,7 @@ import {
 	clearSupportChat,
 	getSupportTicket,
 	listSupportTickets,
+	markSupportOpened,
 	clearChat,
 	flushChat,
 	touchChat,
@@ -3881,6 +3882,9 @@ app.get("/chat", requireFeature("chat"), (req, res) => {
 								: friendNotices[req.query.ok] || "";
 	const error = CHAT_ERRORS[req.query.error] || FRIEND_ERRORS[req.query.error] || "";
 	const roles = chatUserMeta();
+	if (settings.chatEnabled && isStaffRole(req.user.role)) {
+		markSupportOpened(chatChannelOf(req), req.user.username);
+	}
 	const channels = settings.chatEnabled
 		? decorateChatChannels(listChatChannels(req.user.username), roles)
 		: [];
