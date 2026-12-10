@@ -1827,6 +1827,8 @@
 				String(channel.owner || "").toLowerCase() === currentUser.toLowerCase()
 			);
 		}
+		box.dataset.supportStatus =
+			channel.type === "support" ? channel.support?.status || "" : "";
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
 			channelMeta.textContent =

@@ -451,12 +451,16 @@ export function handleSupportMessage(channelId, username, { text = "", supportCh
 			owner: channel.owner || username,
 		};
 	}
-	if (channel.support.status === "escalated" && !supportChoice) {
-		postBotMessage(
-			channel.id,
-			"Tu ticket ya está enviado. Puedes seguir escribiendo aquí; el staff verá los detalles.",
-		);
-		return { messages: messages.slice(before) };
+	if (channel.support.status === "escalated") {
+		// El mensaje del usuario ya está publicado en el hilo y el staff puede
+		// leerlo. No repetimos el aviso de ticket enviado en cada mensaje.
+		const ticket = tickets[String(channel.support.ticketId || "")];
+		if (ticket) {
+			ticket.updatedAt = new Date().toISOString();
+			dirty = true;
+			scheduleSave();
+		}
+		return { messages: [] };
 	}
 	if (supportChoice) {
 		const node = SUPPORT_PRESETS[channel.support.node] || SUPPORT_PRESETS.root;

@@ -4595,3 +4595,8 @@ body.chat-body .chat-header-info.special #chat-channel-name::before {
 	vertical-align: 2px;
 	box-shadow: 0 0 0 4px color-mix(in srgb, var(--channel-accent) 14%, transparent);
 }
+
+/* Tras escalar, las opciones antiguas del bot ya no sirven. */
+.chat-messages[data-support-status="escalated"] .chat-support-options {
+	display: none;
+}

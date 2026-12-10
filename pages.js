@@ -3752,6 +3752,7 @@ export function chatPage({
     <button type="button" class="chat-load-older" id="chat-load-older"${hasMore ? "" : " hidden"}>Mensajes anteriores</button>
     <div class="chat-messages" id="chat-messages"
       data-channel="${esc(currentChannel)}"
+      data-support-status="${esc(currentInfo.support?.status || "")}"
       data-last-seq="${esc(latestSeq)}"
       data-read-seq="${esc(readSeq)}"
       data-read-seqs="${esc(JSON.stringify(readSeqs))}"
