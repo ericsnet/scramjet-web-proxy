@@ -306,7 +306,9 @@ function normalizeResult(data) {
 	if (!parsed || typeof parsed !== "object") {
 		const text = String(data || "").trim();
 		return {
-			reply: text.slice(0, MAX_REPLY) || "No he podido preparar una respuesta. ¿Puedes contarme un poco más?",
+			reply:
+				text.slice(0, MAX_REPLY) ||
+				"¿Qué mensaje o error aparece exactamente? ¿Falla solo en esa web o en todas?",
 			options: [],
 			action: "continue",
 			area: "admin",
@@ -413,7 +415,7 @@ export async function askSupportAi({
 					model: chosenModel,
 					messages: payloadMessages,
 					temperature: 0.3,
-					max_tokens: 1400,
+					max_tokens: 2200,
 					response_format: { type: "json_object" },
 				}),
 				signal: AbortSignal.timeout(timeout),
@@ -459,11 +461,21 @@ export async function askSupportAi({
 	let totalCost = 0;
 	let result = null;
 	let lookups = 0;
+	let emptyRetry = false;
 	while (true) {
 		const completion = await requestCompletion(messages);
 		totalInput += completion.usage.input;
 		totalOutput += completion.usage.output;
 		totalCost += completion.usage.cost;
+		if (!String(completion.content || "").trim() && !emptyRetry) {
+			emptyRetry = true;
+			messages.push({
+				role: "system",
+				content:
+					"La respuesta anterior llegó vacía. Responde ahora solo con el objeto JSON, sin razonamiento largo.",
+			});
+			continue;
+		}
 		result = normalizeResult(completion.content);
 		if (result.action === "lookup" && lookups < 2) {
 			lookups += 1;
