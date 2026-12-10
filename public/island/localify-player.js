@@ -304,6 +304,24 @@
 		syncIslandSize();
 	};
 
+	const lyricsDrawer = $("#lyrics-drawer");
+	const syncLyricsMode = () => {
+		const active = Boolean(
+			lyricsDrawer &&
+				!lyricsDrawer.hidden &&
+				lyricsDrawer.classList.contains("fullscreen"),
+		);
+		document.body.classList.toggle("lfic-lyrics-open", active);
+		if (active && open) setOpen(false, false);
+	};
+	if (lyricsDrawer) {
+		new MutationObserver(syncLyricsMode).observe(lyricsDrawer, {
+			attributes: true,
+			attributeFilter: ["class", "hidden"],
+		});
+		syncLyricsMode();
+	}
+
 	const syncSummary = () => {
 		if (!realTrack()) {
 			if (shown) hide();

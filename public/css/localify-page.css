@@ -16,10 +16,16 @@ body.lfic-island #floating-player {
 	display: none !important;
 }
 
-/* Las letras a pantalla completa empiezan debajo de la isla, para que su
-   cabecera y el botón de cerrar no queden tapados. */
-body.lfic-island #lyrics-drawer.fullscreen {
-	padding-top: calc(206px + env(safe-area-inset-top, 0px)) !important;
+/* Con las letras a pantalla completa la isla sobra: el panel ya tiene sus
+   propios controles y así las letras no quedan empujadas hacia abajo. */
+body.lfic-lyrics-open .dynaura-root {
+	display: none !important;
+}
+
+/* Sin línea activa no hay nada que centrar: que las letras empiecen arriba
+   en vez de a 45vh. Al activarse la primera línea, se centra sola. */
+#lyrics-drawer.fullscreen #lyrics-lines:not(:has(.lyric.active)) {
+	padding-top: 10vh !important;
 }
 
 /* Enlaces añadidos a la barra lateral de Localify. */
