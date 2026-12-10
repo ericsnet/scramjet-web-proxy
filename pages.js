@@ -3419,6 +3419,9 @@ export function chatPage({
 </a>`;
 	const currentInfo = channels.find((channel) => channel.id === currentChannel) || channels[0] || { name: "General", type: "public" };
 	const currentSpecial = ["support", "staff", "class", "group"].includes(currentInfo.type);
+	const canClearSupport =
+		currentInfo.type === "support" &&
+		String(currentInfo.owner || "").toLowerCase() === current.toLowerCase();
 	const channelMeta =
 		currentInfo.type === "public"
 			? "Canal público"
@@ -3712,6 +3715,9 @@ export function chatPage({
       <div class="chat-header-actions">
         <button class="chat-action chat-sidebar-open-btn" type="button" id="chat-sidebar-open" title="Canales" aria-label="Abrir canales">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Canales</span>
+        </button>
+        <button class="chat-action" type="button" id="chat-support-clear" title="Borrar esta conversación y empezar de cero"${canClearSupport ? "" : " hidden"}>
+          ${ICON.trash}<span>Limpiar</span>
         </button>
         <button class="chat-action" type="button" id="chat-alias-open" title="Poner un apodo privado"${currentInfo.type === "dm" ? "" : " hidden"}>
           ${ICON.edit}<span>Apodo</span>

@@ -593,6 +593,24 @@ export function closeSupportTicket(ticketId, username, { discard = false } = {})
 	};
 }
 
+export function clearSupportChat(username) {
+	const lower = String(username || "").toLowerCase();
+	const channel = channels.find(
+		(item) => item.type === "support" && String(item.owner || "").toLowerCase() === lower,
+	);
+	const deleted = channel ? deleteSupportChannel(channel, { status: "discarded" }) : null;
+	const fresh = startSupportChat(username);
+	dirty = true;
+	saveNow();
+	return {
+		channelId: fresh.id,
+		deletedChannelId: deleted?.channelId || "",
+		owner: username,
+		ticketIds: deleted?.ticketIds || [],
+		cardMessages: deleted?.cardMessages || [],
+	};
+}
+
 export function getChatChannel(id) {
 	const channel = channels.find((item) => item.id === String(id || ""));
 	if (!channel) return null;

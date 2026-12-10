@@ -391,6 +391,7 @@ import {
 	staffReplyToSupport,
 	claimSupportTicket,
 	closeSupportTicket,
+	clearSupportChat,
 	getSupportTicket,
 	clearChat,
 	flushChat,
@@ -3760,14 +3761,15 @@ function broadcastChatUpdate(message) {
 	}
 }
 
-function broadcastSupportRemoved(owner, channelId, reason) {
-	if (!owner || !channelId) return;
+function broadcastSupportRemoved(owner, channelId, reason, { skipOwner = false } = {}) {
+	if (!channelId) return;
 	const payload = {
 		channelId,
-		owner,
+		owner: owner || "",
 		reason: String(reason || "closed"),
 	};
-	const recipients = new Set([String(owner).toLowerCase()]);
+	const recipients = new Set();
+	if (!skipOwner && owner) recipients.add(String(owner).toLowerCase());
 	for (const entry of listUsers()) {
 		if (["creator", "admin", "moderator"].includes(entry.role)) {
 			recipients.add(String(entry.username || "").toLowerCase());
@@ -3871,7 +3873,9 @@ app.get("/chat", requireFeature("chat"), (req, res) => {
 					? "El caso de soporte se ha cerrado y su conversación se ha borrado."
 					: req.query.ok === "support_discarded"
 						? "El caso de soporte se ha descartado y su conversación se ha borrado."
-						: friendNotices[req.query.ok] || "";
+						: req.query.ok === "support_cleared"
+							? "Has limpiado la conversación de soporte. Empiezas de cero."
+							: friendNotices[req.query.ok] || "";
 	const error = CHAT_ERRORS[req.query.error] || FRIEND_ERRORS[req.query.error] || "";
 	const roles = chatUserMeta();
 	const channels = settings.chatEnabled
@@ -4261,6 +4265,17 @@ app.post("/api/chat/tickets/:id/close", sameOrigin, (req, res) => {
 
 app.post("/api/chat/tickets/:id/discard", sameOrigin, (req, res) => {
 	closeTicketRoute(req, res, true);
+});
+
+app.post("/api/chat/support/clear", sameOrigin, (req, res) => {
+	const result = clearSupportChat(req.user.username);
+	for (const message of result.cardMessages || []) {
+		broadcastChatUpdate(message);
+	}
+	broadcastSupportRemoved(result.owner, result.deletedChannelId, "discarded", {
+		skipOwner: true,
+	});
+	res.json({ ok: true, channelId: result.channelId });
 });
 
 app.post("/api/chat/messages/:id/edit", sameOrigin, (req, res) => {

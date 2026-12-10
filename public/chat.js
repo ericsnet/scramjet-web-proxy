@@ -40,6 +40,7 @@
 	const uploadProgress = document.getElementById("chat-upload-progress");
 	const uploadBar = document.getElementById("chat-upload-bar");
 	const searchOpen = document.getElementById("chat-search-open");
+	const supportClear = document.getElementById("chat-support-clear");
 	const searchDialog = document.getElementById("chat-search-dialog");
 	const searchInput = document.getElementById("chat-search-input");
 	const searchCurrent = document.getElementById("chat-search-current");
@@ -1820,6 +1821,12 @@
 			headerInfo.dataset.channelId = channel.id || "";
 			headerInfo.classList.toggle("special", special);
 		}
+		if (supportClear) {
+			supportClear.hidden = !(
+				channel.type === "support" &&
+				String(channel.owner || "").toLowerCase() === currentUser.toLowerCase()
+			);
+		}
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
 			channelMeta.textContent =
@@ -2952,6 +2959,17 @@
 	bindDialog("chat-new-poll", "chat-poll-dialog");
 	bindDialog("chat-friends", "chat-friends-dialog");
 	bindDialog("chat-alias-open", "chat-alias-dialog");
+	supportClear?.addEventListener("click", async () => {
+		if (!confirm("¿Borrar esta conversación de soporte y empezar de cero?")) return;
+		supportClear.disabled = true;
+		try {
+			const data = await request("/api/chat/support/clear", { method: "POST" });
+			location.href = `/chat?channel=${encodeURIComponent(data.channelId || "general")}&ok=support_cleared`;
+		} catch (error) {
+			supportClear.disabled = false;
+			showError(error.message);
+		}
+	});
 	document.querySelectorAll(".chat-new-list button").forEach((button) => {
 		button.addEventListener("click", () => button.closest("details")?.removeAttribute("open"));
 	});
