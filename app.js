@@ -393,6 +393,7 @@ import {
 	closeSupportTicket,
 	clearSupportChat,
 	getSupportTicket,
+	listSupportTickets,
 	clearChat,
 	flushChat,
 	touchChat,
@@ -4209,6 +4210,107 @@ app.get("/api/chat/tickets/:id", sameOrigin, (req, res) => {
 	if (!allowed) return res.status(403).json({ error: "forbidden" });
 	res.set("Cache-Control", "no-store");
 	res.json({ ticket });
+});
+
+app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
+	const channel = getChatChannel(req.params.channelId);
+	if (!channel || channel.type !== "support") {
+		return res.status(404).json({ error: "notfound" });
+	}
+	if (!isStaffRole(req.user.role) || !isChannelMember(req.user.username, channel.id)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	if (!channel.support?.escalatedTo) {
+		return res.status(403).json({ error: "not-escalated" });
+	}
+	const target = getUser(channel.owner);
+	if (!target) return res.status(404).json({ error: "notfound" });
+	if (target.role === "creator" && req.user.role !== "creator") {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const creators = creatorNameSet();
+	const creatorViewer = req.user.role === "creator";
+	const group = target.group ? getGroup(target.group) : null;
+	const online = chatOnlineUsers().some(
+		(name) => String(name).toLowerCase() === target.username.toLowerCase(),
+	);
+	const activity = getActivity({ username: target.username, limit: 12 });
+	const relevantAudit = listAudit({ limit: 600 }).filter((event) => {
+		if (
+			!creatorViewer &&
+			(creators.has(String(event.actor || "").toLowerCase()) ||
+				creators.has(String(event.target || "").toLowerCase()))
+		) {
+			return false;
+		}
+		const actor = String(event.actor || "").toLowerCase();
+		const eventTarget = String(event.target || "").toLowerCase();
+		const wanted = target.username.toLowerCase();
+		return actor === wanted || eventTarget === wanted;
+	});
+	const securityPrefixes = ["security.", "panic.", "login.failed", "mfa.", "user.block"];
+	const isSecurityEvent = (event) =>
+		securityPrefixes.some((prefix) =>
+			String(event.action || "").toLowerCase().startsWith(prefix),
+		);
+	const security = relevantAudit.filter(isSecurityEvent).slice(0, 8);
+	const auditEvents = relevantAudit
+		.filter(
+			(event) =>
+				!isSecurityEvent(event) &&
+				String(event.action || "").toLowerCase() !== "login.success",
+		)
+		.slice(0, 12);
+	const sessions = sessionsForUser(target.username)
+		.slice(0, 5)
+		.map((session) => ({
+			id: session.id,
+			createdAt: session.createdAt,
+			lastSeenAt: session.lastSeenAt,
+			lastActiveAt: session.lastActiveAt || session.lastSeenAt,
+			ip: session.ip,
+			userAgent: session.userAgent,
+		}));
+	const tickets = listSupportTickets(target.username, 8);
+	const ticket = channel.support?.ticketId
+		? getSupportTicket(channel.support.ticketId)
+		: null;
+	const canManage = canManageUser(req, target);
+	const canAdmin = isAdminRole(req.user.role);
+	res.set("Cache-Control", "no-store");
+	res.json({
+		user: {
+			username: target.username,
+			role: target.role,
+			roles: target.roles,
+			group: group ? group.name : "",
+			online,
+			createdAt: target.createdAt || "",
+			lastSeenAt: target.lastSeenAt || "",
+			blocked: !!target.effectivelyBlocked,
+			blockedUntil: target.blockedUntil || null,
+			icon: target.icon || null,
+		},
+		activity,
+		audit: auditEvents,
+		security,
+		sessions,
+		tickets,
+		ticket,
+		links: {
+			profile: `/u/${encodeURIComponent(target.username)}`,
+			activity: `/admin/activity?user=${encodeURIComponent(target.username)}`,
+			audit: `/admin/audit?actor=${encodeURIComponent(target.username)}`,
+			sessions: `/admin/sessions?user=${encodeURIComponent(target.username)}`,
+			admin: canAdmin ? "/admin" : "",
+			logs: canAdmin ? "/admin/logs" : "",
+		},
+		can: {
+			manage: canManage,
+			admin: canAdmin,
+			logs: canAdmin,
+		},
+	});
 });
 
 app.post("/api/chat/tickets/:id/reply", sameOrigin, (req, res) => {

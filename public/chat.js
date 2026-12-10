@@ -41,6 +41,10 @@
 	const uploadBar = document.getElementById("chat-upload-bar");
 	const searchOpen = document.getElementById("chat-search-open");
 	const supportClear = document.getElementById("chat-support-clear");
+	const staffContextOpen = document.getElementById("chat-staff-context");
+	const staffContextDialog = document.getElementById("chat-staff-context-dialog");
+	const staffContextTitle = document.getElementById("chat-staff-context-title");
+	const staffContextBody = document.getElementById("chat-staff-context-body");
 	const searchDialog = document.getElementById("chat-search-dialog");
 	const searchInput = document.getElementById("chat-search-input");
 	const searchCurrent = document.getElementById("chat-search-current");
@@ -1353,6 +1357,13 @@
 			open.href = `/chat?channel=${encodeURIComponent(ticket.supportChannelId)}`;
 			open.textContent = "Abrir hilo";
 			actions.appendChild(open);
+			const context = document.createElement("button");
+			context.type = "button";
+			context.className = "small";
+			context.dataset.ticketContext = "";
+			context.dataset.channelId = ticket.supportChannelId;
+			context.textContent = "Ficha";
+			actions.appendChild(context);
 		}
 		const claim = document.createElement("button");
 		claim.type = "button";
@@ -1389,6 +1400,355 @@
 			line.append(document.createTextNode(` · ${message.staffReply.area}`));
 		}
 		return line;
+	}
+
+	function staffContextSection(title) {
+		const section = document.createElement("section");
+		section.className = "chat-staff-context-section";
+		const heading = document.createElement("h3");
+		heading.textContent = title;
+		section.appendChild(heading);
+		return section;
+	}
+
+	function staffContextEmpty(text) {
+		const note = document.createElement("p");
+		note.className = "muted";
+		note.textContent = text;
+		return note;
+	}
+
+	function staffContextTime(value) {
+		const date = new Date(value);
+		if (!Number.isFinite(date.getTime())) return "—";
+		return date.toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
+	}
+
+	function staffContextUrl(entry) {
+		const raw = String(entry?.url || entry?.query || "");
+		if (!raw) return "—";
+		try {
+			const url = new URL(raw);
+			return `${url.pathname}${url.search}`;
+		} catch {
+			return raw;
+		}
+	}
+
+	function staffContextRole(role) {
+		return (
+			{
+				creator: "Creador",
+				admin: "Administrador",
+				moderator: "Moderador",
+				user: "Usuario",
+			}[role] || role || "Usuario"
+		);
+	}
+
+	function staffContextAuditLabel(action) {
+		const raw = String(action || "");
+		const prefix = raw.split(".")[0];
+		const labels = {
+			login: "Inicio de sesión",
+			logout: "Cierre de sesión",
+			user: "Usuario",
+			chat: "Chat",
+			security: "Seguridad",
+			session: "Sesión",
+			report: "Informe",
+			panic: "Pánico",
+			mfa: "MFA",
+			group: "Grupo",
+			activity: "Historial",
+			audit: "Auditoría",
+			settings: "Ajustes",
+			system: "Sistema",
+			invite: "Invitación",
+			request: "Solicitud",
+			friend: "Amistad",
+			bookmark: "Favorito",
+			agenda: "Agenda",
+			push: "Notificaciones",
+			backup: "Copia",
+			template: "Plantilla",
+			schedule: "Programación",
+		};
+		return labels[prefix] ? `${labels[prefix]} · ${raw}` : raw || "Acción";
+	}
+
+	function staffContextBrowser(userAgent) {
+		const value = String(userAgent || "");
+		if (/Edg\//.test(value)) return "Edge";
+		if (/Firefox\//.test(value)) return "Firefox";
+		if (/Chrome\//.test(value)) return "Chrome";
+		if (/Safari\//.test(value)) return "Safari";
+		return value ? value.slice(0, 48) : "Dispositivo";
+	}
+
+	function renderStaffContext(data) {
+		const user = data.user || {};
+		staffContextTitle.textContent = `Ficha de ${user.username || "usuario"}`;
+		staffContextBody.replaceChildren();
+
+		const summary = document.createElement("div");
+		summary.className = "chat-staff-context-summary";
+		const avatar = document.createElement("span");
+		avatar.className = "chat-staff-context-avatar";
+		if (user.icon?.url) {
+			const image = document.createElement("img");
+			image.src = user.icon.url;
+			image.alt = "";
+			image.loading = "lazy";
+			avatar.appendChild(image);
+		} else {
+			avatar.textContent = String(user.username || "?").slice(0, 1).toUpperCase();
+		}
+		const info = document.createElement("div");
+		info.className = "chat-staff-context-info";
+		const name = document.createElement("strong");
+		name.textContent = user.username || "";
+		const meta = document.createElement("p");
+		meta.className = "muted";
+		meta.textContent = [
+			staffContextRole(user.role),
+			user.group ? `Grupo: ${user.group}` : "",
+			user.online ? "En línea" : "Desconectado",
+		]
+			.filter(Boolean)
+			.join(" · ");
+		const dates = document.createElement("p");
+		dates.className = "muted";
+		dates.textContent = `Cuenta: ${staffContextTime(user.createdAt)} · Última vez: ${staffContextTime(user.lastSeenAt)}`;
+		info.append(name, meta, dates);
+		if (user.blocked) {
+			const blocked = document.createElement("span");
+			blocked.className = "badge blocked";
+			blocked.textContent = "Bloqueado";
+			info.appendChild(blocked);
+		}
+		summary.append(avatar, info);
+		staffContextBody.appendChild(summary);
+
+		const links = document.createElement("div");
+		links.className = "chat-staff-context-links";
+		const addLink = (label, href) => {
+			if (!href) return;
+			const anchor = document.createElement("a");
+			anchor.className = "small";
+			anchor.href = href;
+			anchor.textContent = label;
+			links.appendChild(anchor);
+		};
+		addLink("Perfil", data.links?.profile);
+		addLink("Historial", data.links?.activity);
+		addLink("Auditoría", data.links?.audit);
+		addLink("Sesiones", data.links?.sessions);
+		addLink("Panel de admin", data.links?.admin);
+		addLink("Logs", data.links?.logs);
+		if (links.childElementCount) staffContextBody.appendChild(links);
+
+		const activitySection = staffContextSection("Última actividad");
+		if (!Array.isArray(data.activity) || !data.activity.length) {
+			activitySection.appendChild(staffContextEmpty("Sin actividad registrada."));
+		} else {
+			const list = document.createElement("div");
+			list.className = "chat-staff-context-list";
+			for (const entry of data.activity) {
+				const row = document.createElement("div");
+				row.className = "chat-staff-context-row";
+				const time = document.createElement("span");
+				time.className = "chat-staff-context-time";
+				time.textContent = staffContextTime(entry.at);
+				const text = document.createElement("span");
+				text.textContent = staffContextUrl(entry);
+				row.append(time, text);
+				list.appendChild(row);
+			}
+			activitySection.appendChild(list);
+		}
+		staffContextBody.appendChild(activitySection);
+
+		const auditSection = staffContextSection("Acciones recientes");
+		if (!Array.isArray(data.audit) || !data.audit.length) {
+			auditSection.appendChild(staffContextEmpty("Sin acciones registradas."));
+		} else {
+			const list = document.createElement("div");
+			list.className = "chat-staff-context-list";
+			for (const event of data.audit) {
+				const row = document.createElement("div");
+				row.className = "chat-staff-context-row";
+				const time = document.createElement("span");
+				time.className = "chat-staff-context-time";
+				time.textContent = staffContextTime(event.at);
+				const body = document.createElement("div");
+				const title = document.createElement("strong");
+				title.textContent = staffContextAuditLabel(event.action);
+				const detail = document.createElement("small");
+				detail.textContent = [
+					event.actor ? `Actor: ${event.actor}` : "",
+					event.target ? `Objetivo: ${event.target}` : "",
+					event.detail || "",
+				]
+					.filter(Boolean)
+					.join(" · ");
+				body.append(title, detail);
+				row.append(time, body);
+				list.appendChild(row);
+			}
+			auditSection.appendChild(list);
+		}
+		staffContextBody.appendChild(auditSection);
+
+		const securitySection = staffContextSection("Seguridad y errores");
+		if (!Array.isArray(data.security) || !data.security.length) {
+			securitySection.appendChild(staffContextEmpty("Sin alertas de seguridad."));
+		} else {
+			const list = document.createElement("div");
+			list.className = "chat-staff-context-list";
+			for (const event of data.security) {
+				const row = document.createElement("div");
+				row.className = "chat-staff-context-row";
+				const time = document.createElement("span");
+				time.className = "chat-staff-context-time";
+				time.textContent = staffContextTime(event.at);
+				const body = document.createElement("div");
+				const title = document.createElement("strong");
+				title.textContent = staffContextAuditLabel(event.action);
+				const detail = document.createElement("small");
+				detail.textContent = [
+					event.actor ? `Actor: ${event.actor}` : "",
+					event.target ? `Objetivo: ${event.target}` : "",
+					event.detail || "",
+				]
+					.filter(Boolean)
+					.join(" · ");
+				body.append(title, detail);
+				row.append(time, body);
+				list.appendChild(row);
+			}
+			securitySection.appendChild(list);
+		}
+		staffContextBody.appendChild(securitySection);
+
+		const sessionsSection = staffContextSection("Sesiones activas");
+		if (!Array.isArray(data.sessions) || !data.sessions.length) {
+			sessionsSection.appendChild(staffContextEmpty("Sin sesiones activas."));
+		} else {
+			const list = document.createElement("div");
+			list.className = "chat-staff-context-list";
+			for (const session of data.sessions) {
+				const row = document.createElement("div");
+				row.className = "chat-staff-context-row";
+				const body = document.createElement("div");
+				const title = document.createElement("strong");
+				title.textContent = staffContextBrowser(session.userAgent);
+				const detail = document.createElement("small");
+				detail.textContent = [
+					session.ip || "",
+					`Última actividad: ${staffContextTime(session.lastActiveAt || session.lastSeenAt)}`,
+				]
+					.filter(Boolean)
+					.join(" · ");
+				body.append(title, detail);
+				row.appendChild(body);
+				list.appendChild(row);
+			}
+			sessionsSection.appendChild(list);
+		}
+		if (data.can?.manage) {
+			const logout = document.createElement("button");
+			logout.type = "button";
+			logout.className = "small danger";
+			logout.dataset.staffLogout = "";
+			logout.dataset.username = user.username || "";
+			logout.textContent = "Cerrar todas las sesiones";
+			sessionsSection.appendChild(logout);
+		}
+		staffContextBody.appendChild(sessionsSection);
+
+		const ticketsSection = staffContextSection("Tickets de soporte");
+		if (!Array.isArray(data.tickets) || !data.tickets.length) {
+			ticketsSection.appendChild(staffContextEmpty("Sin tickets de soporte."));
+		} else {
+			const list = document.createElement("div");
+			list.className = "chat-staff-context-list";
+			for (const ticket of data.tickets) {
+				const row = document.createElement("div");
+				row.className = "chat-staff-context-row";
+				const body = document.createElement("div");
+				const title = document.createElement("strong");
+				const status =
+					ticket.status === "in_progress"
+						? "en curso"
+						: ticket.status === "closed"
+							? "cerrado"
+							: ticket.status === "discarded"
+								? "descartado"
+								: "abierto";
+				title.textContent = `Ticket ${ticket.id || ""} · ${status}`;
+				const detail = document.createElement("small");
+				detail.textContent = [
+					ticket.area === "mod" ? "Moderación" : "Administración",
+					staffContextTime(ticket.createdAt),
+					ticket.summary || "",
+				]
+					.filter(Boolean)
+					.join(" · ");
+				body.append(title, detail);
+				if (
+					ticket.supportChannelId &&
+					ticket.status !== "closed" &&
+					ticket.status !== "discarded"
+				) {
+					const open = document.createElement("a");
+					open.className = "small";
+					open.href = `/chat?channel=${encodeURIComponent(ticket.supportChannelId)}`;
+					open.textContent = "Abrir";
+					body.appendChild(open);
+				}
+				row.appendChild(body);
+				list.appendChild(row);
+			}
+			ticketsSection.appendChild(list);
+		}
+		staffContextBody.appendChild(ticketsSection);
+
+		if (data.ticket && !["closed", "discarded"].includes(data.ticket.status)) {
+			const actions = document.createElement("div");
+			actions.className = "chat-staff-context-actions";
+			const makeAction = (action, label, danger = false) => {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.className = `small${danger ? " danger" : ""}`;
+				button.dataset.staffTicketAction = action;
+				button.dataset.ticketId = data.ticket.id || "";
+				button.dataset.ticketArea = data.ticket.area || "admin";
+				button.textContent = label;
+				return button;
+			};
+			actions.append(
+				makeAction("claim", "Marcar en curso"),
+				makeAction("close", "Cerrar ticket", true),
+				makeAction("discard", "Descartar", true),
+			);
+			staffContextBody.appendChild(actions);
+		}
+	}
+
+	async function openStaffContext(id) {
+		if (!staffContextDialog || !staffContextBody) return;
+		staffContextTitle.textContent = "Ficha del usuario";
+		staffContextBody.replaceChildren(staffContextEmpty("Cargando…"));
+		if (!staffContextDialog.open) staffContextDialog.showModal();
+		try {
+			const data = await request(`/api/chat/support/${encodeURIComponent(id)}/context`);
+			renderStaffContext(data);
+		} catch (error) {
+			staffContextBody.replaceChildren(
+				staffContextEmpty(error.message || "No se pudo cargar la ficha."),
+			);
+		}
 	}
 
 	function seenLabel(count, total) {
@@ -1825,6 +2185,13 @@
 			supportClear.hidden = !(
 				channel.type === "support" &&
 				String(channel.owner || "").toLowerCase() === currentUser.toLowerCase()
+			);
+		}
+		if (staffContextOpen) {
+			staffContextOpen.hidden = !(
+				box.dataset.canModerate === "1" &&
+				channel.type === "support" &&
+				channel.support?.escalatedTo
 			);
 		}
 		box.dataset.supportStatus =
@@ -2769,6 +3136,12 @@
 		});
 	}
 	box.addEventListener("click", async (event) => {
+		const contextButton = event.target.closest("[data-ticket-context]");
+		if (contextButton) {
+			event.preventDefault();
+			openStaffContext(String(contextButton.dataset.channelId || ""));
+			return;
+		}
 		const choiceButton = event.target.closest("[data-support-choice]");
 		if (choiceButton) {
 			event.preventDefault();
@@ -2961,6 +3334,7 @@
 	bindDialog("chat-new-poll", "chat-poll-dialog");
 	bindDialog("chat-friends", "chat-friends-dialog");
 	bindDialog("chat-alias-open", "chat-alias-dialog");
+	staffContextOpen?.addEventListener("click", () => openStaffContext(channelId));
 	supportClear?.addEventListener("click", async () => {
 		if (!confirm("¿Borrar esta conversación de soporte y empezar de cero?")) return;
 		supportClear.disabled = true;
@@ -3042,6 +3416,56 @@
 	}
 	document.querySelectorAll("[data-close-dialog]").forEach((button) => {
 		button.addEventListener("click", () => button.closest("dialog")?.close());
+	});
+	staffContextBody?.addEventListener("click", async (event) => {
+		const logout = event.target.closest("[data-staff-logout]");
+		if (logout) {
+			const username = String(logout.dataset.username || "");
+			if (!username || !confirm(`¿Cerrar todas las sesiones de ${username}?`)) return;
+			logout.disabled = true;
+			try {
+				const result = await request(
+					`/api/admin/users/${encodeURIComponent(username)}/logout`,
+					{ method: "POST" },
+				);
+				const note = document.createElement("p");
+				note.className = "muted";
+				note.textContent = `Sesiones cerradas: ${result.count || 0}.`;
+				logout.replaceWith(note);
+			} catch (error) {
+				showError(error.message);
+				logout.disabled = false;
+			}
+			return;
+		}
+		const actionButton = event.target.closest("[data-staff-ticket-action]");
+		if (!actionButton) return;
+		const action = String(actionButton.dataset.staffTicketAction || "");
+		const ticketId = String(actionButton.dataset.ticketId || "");
+		const area = String(actionButton.dataset.ticketArea || "admin");
+		if (!ticketId || !["claim", "close", "discard"].includes(action)) return;
+		const labels = {
+			claim: "¿Marcar este ticket como en curso?",
+			close: "¿Cerrar el ticket y borrar el chat de soporte?",
+			discard: "¿Descartar el ticket y borrar el chat de soporte?",
+		};
+		if (!confirm(labels[action])) return;
+		actionButton.disabled = true;
+		try {
+			await request(`/api/chat/tickets/${encodeURIComponent(ticketId)}/${action}`, {
+				method: "POST",
+			});
+			staffContextDialog?.close();
+			if (action === "claim") {
+				refresh();
+				refreshChannels();
+			} else {
+				location.href = `/chat?channel=${area === "mod" ? "staff-mod" : "staff-admin"}`;
+			}
+		} catch (error) {
+			showError(error.message);
+			actionButton.disabled = false;
+		}
 	});
 	contextCancel?.addEventListener("click", () => {
 		const wasEditing = !!editTarget;

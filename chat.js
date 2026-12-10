@@ -526,6 +526,15 @@ export function getSupportTicket(id) {
 	return ticket ? { ...ticket } : null;
 }
 
+export function listSupportTickets(username, limit = 10) {
+	const lower = String(username || "").toLowerCase();
+	return Object.values(tickets)
+		.filter((ticket) => String(ticket.owner || "").toLowerCase() === lower)
+		.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+		.slice(0, Math.max(1, Math.min(50, Number(limit) || 10)))
+		.map((ticket) => ({ ...ticket }));
+}
+
 function canHandleTicket(ticket, username) {
 	const role = roleOf(username);
 	if (role === "creator" || role === "admin") return true;

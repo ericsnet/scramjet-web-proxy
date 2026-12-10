@@ -4600,3 +4600,136 @@ body.chat-body .chat-header-info.special #chat-channel-name::before {
 .chat-messages[data-support-status="escalated"] .chat-support-options {
 	display: none;
 }
+
+/* ----------------------- ficha del usuario (staff) ----------------------- */
+
+body.chat-body .chat-staff-context-dialog {
+	width: min(760px, 94vw);
+	max-width: 760px;
+}
+
+.chat-staff-context-body {
+	display: grid;
+	gap: 14px;
+	max-height: min(70vh, 720px);
+	padding-right: 4px;
+	overflow-y: auto;
+}
+
+.chat-staff-context-summary {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.chat-staff-context-avatar {
+	display: grid;
+	place-items: center;
+	flex: 0 0 48px;
+	width: 48px;
+	height: 48px;
+	overflow: hidden;
+	border-radius: 12px;
+	background: var(--chat-raised);
+	color: var(--chat-secondary);
+	font-size: 18px;
+	font-weight: 700;
+}
+
+.chat-staff-context-avatar img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.chat-staff-context-info {
+	min-width: 0;
+}
+
+.chat-staff-context-info strong {
+	display: block;
+	color: var(--chat-text);
+	font-size: 16px;
+}
+
+.chat-staff-context-info p {
+	margin: 2px 0 0;
+	color: var(--chat-muted);
+	font-size: 11.5px;
+}
+
+.chat-staff-context-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.chat-staff-context-links a {
+	text-decoration: none;
+}
+
+.chat-staff-context-section {
+	padding-top: 10px;
+	border-top: 1px solid var(--chat-hairline);
+}
+
+.chat-staff-context-section h3 {
+	margin: 0 0 8px;
+	color: var(--chat-muted);
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.chat-staff-context-list {
+	display: grid;
+	gap: 6px;
+}
+
+.chat-staff-context-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 7px 9px;
+	border: 1px solid var(--chat-hairline);
+	border-radius: 8px;
+	background: var(--chat-raised);
+}
+
+.chat-staff-context-row > div {
+	min-width: 0;
+}
+
+.chat-staff-context-row strong {
+	display: block;
+	color: var(--chat-text);
+	font-size: 12px;
+}
+
+.chat-staff-context-row small {
+	display: block;
+	margin-top: 2px;
+	color: var(--chat-muted);
+	font-size: 10.5px;
+	overflow-wrap: anywhere;
+}
+
+.chat-staff-context-time {
+	flex: 0 0 92px;
+	color: var(--chat-muted);
+	font-size: 10px;
+}
+
+.chat-staff-context-row a {
+	display: inline-block;
+	margin-top: 4px;
+}
+
+.chat-staff-context-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-top: 10px;
+	border-top: 1px solid var(--chat-hairline);
+}

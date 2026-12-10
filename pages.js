@@ -3422,6 +3422,10 @@ export function chatPage({
 	const canClearSupport =
 		currentInfo.type === "support" &&
 		String(currentInfo.owner || "").toLowerCase() === current.toLowerCase();
+	const canStaffContext =
+		isStaffRole(current.role) &&
+		currentInfo.type === "support" &&
+		!!currentInfo.support?.escalatedTo;
 	const channelMeta =
 		currentInfo.type === "public"
 			? "Canal público"
@@ -3575,6 +3579,7 @@ export function chatPage({
 					? ""
 					: `<div class="chat-ticket-actions">
     ${m.ticket.supportChannelId ? `<a class="small" href="/chat?channel=${encodeURIComponent(m.ticket.supportChannelId)}">Abrir hilo</a>` : ""}
+    ${m.ticket.supportChannelId ? `<button type="button" class="small" data-ticket-context data-channel-id="${esc(m.ticket.supportChannelId)}">Ficha</button>` : ""}
     <button type="button" class="small" data-ticket-action="claim" data-ticket-id="${esc(m.ticket.id)}">En curso</button>
     <button type="button" class="small danger" data-ticket-action="close" data-ticket-id="${esc(m.ticket.id)}">Cerrar y borrar</button>
     <button type="button" class="small danger" data-ticket-action="discard" data-ticket-id="${esc(m.ticket.id)}">Descartar</button>
@@ -3715,6 +3720,9 @@ export function chatPage({
       <div class="chat-header-actions">
         <button class="chat-action chat-sidebar-open-btn" type="button" id="chat-sidebar-open" title="Canales" aria-label="Abrir canales">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>Canales</span>
+        </button>
+        <button class="chat-action" type="button" id="chat-staff-context" title="Historial y herramientas del usuario"${canStaffContext ? "" : " hidden"}>
+          ${ICON.users}<span>Ficha</span>
         </button>
         <button class="chat-action" type="button" id="chat-support-clear" title="Borrar esta conversación y empezar de cero"${canClearSupport ? "" : " hidden"}>
           ${ICON.trash}<span>Limpiar</span>
@@ -3897,6 +3905,15 @@ export function chatPage({
     </div>` : '<p class="muted">No hay usuarios disponibles para enviar solicitud.</p>'}
     <h3>Solicitudes enviadas (${outgoingEntries.length})</h3>
     <div class="friend-list">${outgoingRows || '<p class="muted">No tienes solicitudes enviadas.</p>'}</div>
+</dialog>
+<dialog id="chat-staff-context-dialog" class="chat-dialog chat-staff-context-dialog">
+  <form method="dialog">
+    <button type="button" class="dialog-x" data-close-dialog aria-label="Cerrar">×</button>
+    <h2 id="chat-staff-context-title">Ficha del usuario</h2>
+    <div id="chat-staff-context-body" class="chat-staff-context-body">
+      <p class="muted">Cargando…</p>
+    </div>
+  </form>
 </dialog>
 <dialog id="chat-search-dialog" class="chat-dialog chat-search-dialog">
   <form method="dialog">
