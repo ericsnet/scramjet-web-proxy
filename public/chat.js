@@ -1714,6 +1714,26 @@
 		}
 		staffContextBody.appendChild(ticketsSection);
 
+		if (data.ai) {
+			const aiSection = staffContextSection("IA de soporte");
+			const aiText = document.createElement("p");
+			aiText.className = "muted";
+			aiText.textContent = [
+				`Consultas: ${data.ai.calls || 0}`,
+				`Entrada: ${data.ai.input || 0} tokens`,
+				`Salida: ${data.ai.output || 0} tokens`,
+				`Coste: $${Number(data.ai.cost || 0).toFixed(4)}`,
+			].join(" · ");
+			aiSection.appendChild(aiText);
+			if (data.ai.lastError) {
+				const error = document.createElement("p");
+				error.className = "warn";
+				error.textContent = `Último error: ${data.ai.lastError.message} · ${staffContextTime(data.ai.lastError.at)}`;
+				aiSection.appendChild(error);
+			}
+			staffContextBody.appendChild(aiSection);
+		}
+
 		if (data.ticket && !["closed", "discarded"].includes(data.ticket.status)) {
 			const actions = document.createElement("div");
 			actions.className = "chat-staff-context-actions";
@@ -2167,6 +2187,14 @@
 			label.textContent = `Apodo para ${currentAliasTarget(channel)}`;
 		}
 	}
+	function syncSupportOptions(channel) {
+		if (!channel || channel.type !== "support") return;
+		const currentNode = String(channel.support?.node || "");
+		const escalated = channel.support?.status === "escalated";
+		for (const group of box.querySelectorAll(".chat-support-options")) {
+			group.hidden = escalated || (!!currentNode && group.dataset.supportNode !== currentNode);
+		}
+	}
 	function updateHeader() {
 		const channel = channelsCache.find((item) => item.id === channelId);
 		if (!channel) return;
@@ -2196,6 +2224,7 @@
 		}
 		box.dataset.supportStatus =
 			channel.type === "support" ? channel.support?.status || "" : "";
+		syncSupportOptions(channel);
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
 			channelMeta.textContent =
@@ -2510,6 +2539,20 @@
 				}
 			}
 		}
+		const supportAiPending =
+			currentChannel?.type === "support" &&
+			String(currentChannel.owner || "").toLowerCase() === currentUser.toLowerCase() &&
+			box.dataset.supportAi === "1" &&
+			currentChannel.support?.status !== "escalated" &&
+			currentChannel.support?.status !== "waiting" &&
+			currentChannel.support?.node !== "free_text" &&
+			!selectedFile &&
+			!songLink &&
+			String(text || "").trim().length > 0;
+		const supportAiId = `support-ai:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+		if (supportAiPending && island?.loading) {
+			island.loading({ id: supportAiId, title: "Soporte está pensando…" });
+		}
 		let data;
 		try {
 			data = await request("/api/chat/messages", {
@@ -2539,6 +2582,14 @@
 				island.update(linkIslandId, {
 					type: "error",
 					title: "No se pudo buscar la letra",
+					description: error.message,
+					duration: 6500,
+				});
+			}
+			if (supportAiPending) {
+				island.update(supportAiId, {
+					type: "error",
+					title: "No se pudo consultar el soporte",
 					description: error.message,
 					duration: 6500,
 				});
@@ -2573,6 +2624,7 @@
 				duration: 4000,
 			});
 		}
+		if (supportAiPending) island.dismiss(supportAiId, "done");
 		clearContext();
 		return data;
 	}
@@ -3146,6 +3198,13 @@
 		if (choiceButton) {
 			event.preventDefault();
 			const group = choiceButton.closest(".chat-support-options");
+			const choice = String(choiceButton.dataset.supportChoice || "");
+			const island = window.ProxyIsland;
+			const aiChoice = choice.startsWith("ai:") && choice !== "ai:human" && choice !== "ai:resolved";
+			const aiIslandId = `support-ai-choice:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+			if (aiChoice && island?.loading) {
+				island.loading({ id: aiIslandId, title: "Soporte está pensando…" });
+			}
 			group?.querySelectorAll("button").forEach((button) => {
 				button.disabled = true;
 			});
@@ -3156,9 +3215,13 @@
 					body: JSON.stringify({
 						channel: channelId,
 						text: choiceButton.dataset.supportLabel || choiceButton.textContent || "",
-						supportChoice: choiceButton.dataset.supportChoice || "",
+						supportChoice: choice,
 					}),
 				});
+				if (data.resolved || data.deletedChannelId) {
+					location.href = "/chat/soporte?closed=1";
+					return;
+				}
 				if (data.message) appendMessages([data.message]);
 				if (Array.isArray(data.supportMessages)) appendMessages(data.supportMessages);
 				await refreshChannels();
@@ -3168,6 +3231,8 @@
 				group?.querySelectorAll("button").forEach((button) => {
 					button.disabled = false;
 				});
+			} finally {
+				if (aiChoice) island?.dismiss?.(aiIslandId, "done");
 			}
 			return;
 		}

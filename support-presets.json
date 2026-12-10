@@ -102,10 +102,8 @@
   },
   "question_other": {
     "area": "admin",
-    "prompt": "Escribe tu pregunta y te la paso al staff si no puedo responderla.",
-    "options": [
-      { "value": "describe", "label": "Escribir pregunta", "next": "free_text" }
-    ]
+    "action": "ai",
+    "prompt": "Escribe tu pregunta y te la paso al staff si no puedo responderla."
   },
   "broken": {
     "prompt": "¿Qué síntoma tienes?",
@@ -205,17 +203,13 @@
   },
   "player_other": {
     "area": "mod",
-    "prompt": "Cuéntame qué ha pasado con el jugador.",
-    "options": [
-      { "value": "describe", "label": "Escribir detalle", "next": "free_text" }
-    ]
+    "action": "ai",
+    "prompt": "Cuéntame qué ha pasado con el jugador."
   },
   "other": {
     "area": "admin",
-    "prompt": "Cuéntame qué necesitas. Si no puedo resolverlo, lo enviaré al staff.",
-    "options": [
-      { "value": "describe", "label": "Escribir detalle", "next": "free_text" }
-    ]
+    "action": "ai",
+    "prompt": "Cuéntame qué necesitas. Si no puedo resolverlo, lo enviaré al staff."
   },
   "free_text": {
     "action": "free_text",

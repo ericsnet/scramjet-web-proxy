@@ -38,6 +38,11 @@ export const DEFAULTS = Object.freeze({
 	chatUploadMaxPerMinute: 6,
 	chatUploadMaxTotalMB: 256,
 	chatUploadMaxPerUserMB: 50,
+	supportAiEnabled: false,
+	supportAiModel: "hy4-flash",
+	supportAiMaxMessages: 12,
+	supportAiMaxPerHour: 30,
+	supportAiTimeoutMs: 15000,
 	activityEnabled: true,
 	activityPerUser: 500,
 	activityTotal: 3000,
@@ -102,6 +107,9 @@ const LIMITS = {
 	chatUploadMaxPerMinute: [1, 60],
 	chatUploadMaxTotalMB: [16, 4096],
 	chatUploadMaxPerUserMB: [8, 1024],
+	supportAiMaxMessages: [4, 24],
+	supportAiMaxPerHour: [1, 200],
+	supportAiTimeoutMs: [3000, 60000],
 	activityPerUser: [50, 2000],
 	activityTotal: [100, 10000],
 	proxyBandwidthPerUserKbps: [0, 100000],
@@ -292,6 +300,20 @@ function normalize(input, silent = false) {
 			input.chatShowOnline === true ||
 			input.chatShowOnline === "1" ||
 			input.chatShowOnline === "on";
+	}
+	if (input.supportAiEnabled !== undefined) {
+		next.supportAiEnabled =
+			input.supportAiEnabled === true ||
+			input.supportAiEnabled === "1" ||
+			input.supportAiEnabled === "on";
+	}
+	if (input.supportAiModel !== undefined) {
+		const value = String(input.supportAiModel).trim();
+		if (!["hy4-flash", "hy4"].includes(value)) {
+			errors.push("Modelo de IA de soporte no válido.");
+		} else {
+			next.supportAiModel = value;
+		}
 	}
 	if (input.chatTitle !== undefined) {
 		const value = String(input.chatTitle).trim();

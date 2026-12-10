@@ -3761,6 +3761,7 @@ export function chatPage({
     <div class="chat-messages" id="chat-messages"
       data-channel="${esc(currentChannel)}"
       data-support-status="${esc(currentInfo.support?.status || "")}"
+      data-support-ai="${settings.supportAiEnabled ? "1" : "0"}"
       data-last-seq="${esc(latestSeq)}"
       data-read-seq="${esc(readSeq)}"
       data-read-seqs="${esc(JSON.stringify(readSeqs))}"
@@ -5489,6 +5490,7 @@ export function settingsPage({
 	notice = "",
 	error = "",
 	adblock = adblockStats(),
+	supportAi = {},
 } = {}) {
 	const linkRows = settings.quickLinks
 		.map(
@@ -5521,6 +5523,7 @@ ${adminTabs("settings")}
     <a href="#settings-activity">Actividad</a>
     <a href="#settings-usage">Uso</a>
     <a href="#settings-chat">Chat</a>
+    <a href="#settings-support-ai">IA de soporte</a>
     <a href="#settings-maintenance">Mantenimiento</a>
     <a href="#settings-quarantine">Cuarentena</a>
     <a href="#settings-sites">Sitios</a>
@@ -5675,6 +5678,46 @@ ${adminTabs("settings")}
     <textarea id="chatWelcome" name="chatWelcome" maxlength="200" style="min-height:60px">${esc(settings.chatWelcome || "")}</textarea>
     <p class="hint">Los mensajes son texto plano: no se interpreta HTML ni Markdown. Los administradores y moderadores pueden borrar cualquier mensaje desde el chat.</p>
     <button class="small danger" type="submit" formaction="/api/admin/chat/clear" formmethod="post" onclick="return confirm('¿Vaciar todo el chat? Esta acción no se puede deshacer.')">Vaciar chat</button>
+  </div>
+
+  <div class="section settings-block" id="settings-support-ai" data-settings-search="ia soporte asistente opencode go hy4 flash modelo consumo tokens errores">
+    <h3>IA de soporte</h3>
+    <label class="check"><input type="checkbox" name="supportAiEnabled"${settings.supportAiEnabled ? " checked" : ""}> Activar la IA de soporte (Hy4 Flash)</label>
+    <p class="hint">Flujo: primero los presets, después la IA y, si no se resuelve, el staff. La IA no ejecuta acciones ni cierra el chat sin confirmación del usuario.</p>
+    <div class="field-grid">
+      <div>
+        <label for="supportAiModel">Modelo</label>
+        <select id="supportAiModel" name="supportAiModel">
+          <option value="hy4-flash"${settings.supportAiModel === "hy4-flash" ? " selected" : ""}>Hy4 Flash</option>
+          <option value="hy4"${settings.supportAiModel === "hy4" ? " selected" : ""}>Hy4</option>
+        </select>
+      </div>
+      <div>
+        <label for="supportAiMaxMessages">Mensajes de contexto</label>
+        <input id="supportAiMaxMessages" name="supportAiMaxMessages" type="number" min="4" max="24" value="${esc(settings.supportAiMaxMessages ?? 12)}" required>
+      </div>
+      <div>
+        <label for="supportAiMaxPerHour">Consultas por hora y usuario</label>
+        <input id="supportAiMaxPerHour" name="supportAiMaxPerHour" type="number" min="1" max="200" value="${esc(settings.supportAiMaxPerHour ?? 30)}" required>
+      </div>
+      <div>
+        <label for="supportAiTimeoutMs">Tiempo máximo (ms)</label>
+        <input id="supportAiTimeoutMs" name="supportAiTimeoutMs" type="number" min="3000" max="60000" step="1000" value="${esc(settings.supportAiTimeoutMs ?? 15000)}" required>
+      </div>
+    </div>
+    <p class="hint">Estado: <b>${supportAi.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</b> · Modelo: <b>${esc(supportAi.model || settings.supportAiModel || "hy4-flash")}</b></p>
+    <div class="field-grid">
+      <div><span class="muted">Consultas (7 días)</span><strong>${esc(supportAi.usage?.total?.requests || 0)}</strong></div>
+      <div><span class="muted">Tokens entrada</span><strong>${esc(supportAi.usage?.total?.input || 0)}</strong></div>
+      <div><span class="muted">Tokens salida</span><strong>${esc(supportAi.usage?.total?.output || 0)}</strong></div>
+      <div><span class="muted">Coste estimado</span><strong>$${esc(Number(supportAi.usage?.total?.cost || 0).toFixed(4))}</strong></div>
+      <div><span class="muted">Errores</span><strong>${esc(supportAi.usage?.total?.errors || 0)}</strong></div>
+    </div>
+    ${supportAi.usage?.lastError ? `<p class="warn">Último error: ${esc(supportAi.usage.lastError.message)} · ${esc(fmtDate(supportAi.usage.lastError.at))}</p>` : ""}
+    <div class="actions" style="margin-top:10px">
+      <button class="small" type="button" id="support-ai-test">Probar IA</button>
+      <span class="muted" id="support-ai-test-result" style="white-space:pre-wrap"></span>
+    </div>
   </div>
 
   <div class="section settings-block" id="settings-maintenance" data-settings-search="mantenimiento aviso acceso administradores">
@@ -5911,6 +5954,27 @@ if (settingsForm) {
     if (!dirty) return;
     event.preventDefault();
     event.returnValue = "";
+  });
+}
+const aiTest = document.getElementById("support-ai-test");
+if (aiTest) {
+  aiTest.addEventListener("click", async () => {
+    const out = document.getElementById("support-ai-test-result");
+    aiTest.disabled = true;
+    if (out) out.textContent = "Probando…";
+    try {
+      const response = await fetch("/api/admin/support-ai/test", {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) throw new Error(data.error || "La prueba falló.");
+      if (out) out.textContent = (data.model || "hy4-flash") + " · " + (data.action || "continue") + "\\n" + (data.reply || "");
+    } catch (error) {
+      if (out) out.textContent = error.message;
+    } finally {
+      aiTest.disabled = false;
+    }
   });
 }
 </script>`;

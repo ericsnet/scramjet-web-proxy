@@ -160,6 +160,7 @@ import {
 	flushAudit,
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
+import { askSupportAi, supportAiStatus } from "./support-ai.js";
 import {
 	allScores,
 	bestScore,
@@ -4178,7 +4179,7 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 	}
 	broadcastChatUpdate(result.message);
 	notifyChatMessage(result.message, req.user.username).catch(() => {});
-	const support = handleSupportMessage(requestedChannel, req.user.username, {
+	const support = await handleSupportMessage(requestedChannel, req.user.username, {
 		text: String(req.body.text || ""),
 		supportChoice,
 	});
@@ -4194,12 +4195,22 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 			"closed",
 		);
 	}
+	if (support.resolved) {
+		if (!json) return res.redirect(303, "/chat/soporte?closed=1");
+		return res.status(201).json({
+			ok: true,
+			resolved: true,
+			channelId: support.channelId || "",
+			deletedChannelId: support.deletedChannelId || "",
+		});
+	}
 	if (!json) return res.redirect(303, "/chat?ok=sent");
 	res.status(201).json({
 		message: enrichChatMessage(result.message, req.user, chatUserMeta()),
 		supportMessages: supportMessages.map((message) =>
 			enrichChatMessage(message, req.user, chatUserMeta()),
 		),
+		deletedChannelId: support.deletedChannelId || "",
 	});
 });
 
@@ -4279,6 +4290,16 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 	const ticket = channel.support?.ticketId
 		? getSupportTicket(channel.support.ticketId)
 		: null;
+	const ai = channel.support?.ai
+		? {
+				calls: channel.support.ai.usage?.requests || 0,
+				input: channel.support.ai.usage?.input || 0,
+				output: channel.support.ai.usage?.output || 0,
+				cost: channel.support.ai.usage?.cost || 0,
+				lastError: channel.support.ai.lastError || null,
+				lastAt: channel.support.ai.lastAt || null,
+			}
+		: null;
 	const canManage = canManageUser(req, target);
 	const canAdmin = isAdminRole(req.user.role);
 	res.set("Cache-Control", "no-store");
@@ -4301,6 +4322,7 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 		sessions,
 		tickets,
 		ticket,
+		ai,
 		links: {
 			profile: `/u/${encodeURIComponent(target.username)}`,
 			activity: `/admin/activity?user=${encodeURIComponent(target.username)}`,
@@ -7280,7 +7302,13 @@ app.get("/admin/settings", requireAdmin, (req, res) => {
 	const error = req.query.error ? String(req.query.error) : "";
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
-		settingsPage({ user: req.user, settings: getSettings(), notice, error }),
+		settingsPage({
+			user: req.user,
+			settings: getSettings(),
+			supportAi: supportAiStatus(),
+			notice,
+			error,
+		}),
 	);
 });
 
@@ -7352,6 +7380,11 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		chatUploadMaxPerMinute: req.body.chatUploadMaxPerMinute,
 		chatUploadMaxTotalMB: req.body.chatUploadMaxTotalMB,
 		chatUploadMaxPerUserMB: req.body.chatUploadMaxPerUserMB,
+		supportAiEnabled: flag("supportAiEnabled"),
+		supportAiModel: req.body.supportAiModel,
+		supportAiMaxMessages: req.body.supportAiMaxMessages,
+		supportAiMaxPerHour: req.body.supportAiMaxPerHour,
+		supportAiTimeoutMs: req.body.supportAiTimeoutMs,
 		maintenanceMode: flag("maintenanceMode"),
 		maintenanceMessage: req.body.maintenanceMessage,
 		quarantineMode: flag("quarantineMode"),
@@ -7389,6 +7422,7 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 			settingsPage({
 				user: req.user,
 				settings: getSettings(),
+				supportAi: supportAiStatus(),
 				error: result.stale
 					? "Los ajustes han cambiado en otra pestaña. Se muestran los valores actuales; revisa y vuelve a guardar."
 					: result.error,
@@ -7428,6 +7462,34 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 			? `/admin/settings?ok=saved&detail=${encodeURIComponent(changed)}`
 			: "/admin/settings?ok=saved",
 	);
+});
+
+app.post("/api/admin/support-ai/test", requireAdmin, sameOrigin, async (req, res) => {
+	const settings = getSettings();
+	try {
+		const result = await askSupportAi({
+			channelId: `admin-test-${req.user.username}`,
+			username: req.user.username,
+			text: "Responde solo con una frase: prueba correcta.",
+			history: [],
+			presetHistory: [],
+			summary: "Prueba manual desde Ajustes",
+			model: settings.supportAiModel,
+			timeoutMs: settings.supportAiTimeoutMs,
+			maxPerHour: 10,
+		});
+		audit(req, "support.ai.test", "", result.model || settings.supportAiModel);
+		res.json({
+			ok: true,
+			reply: result.reply,
+			action: result.action,
+			usage: result.usage,
+			model: result.model,
+		});
+	} catch (error) {
+		audit(req, "support.ai.test", "", String(error.message || error).slice(0, 200));
+		res.status(502).json({ ok: false, error: String(error.message || error) });
+	}
 });
 
 app.post("/api/admin/settings/reset", requireAdmin, sameOrigin, (req, res) => {
