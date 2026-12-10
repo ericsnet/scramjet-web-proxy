@@ -2927,7 +2927,9 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		if (saveStatus) saveStatus.textContent = "Recargando desde el servidor...";
 		saveIsland("info", "Recargando desde el servidor…", "", { duration: 4000 });
 		showSaveActions(false, false);
-		frame.src = frame.src;
+		const cloud = frame.contentWindow?.__eaglercraftCloud;
+		if (cloud && typeof cloud.reloadFromServer === "function") cloud.reloadFromServer();
+		else frame.src = frame.src;
 	});
 	const updatePrivateAccess = async (action) => {
 		const label = action === "share" ? "dar acceso" : "quitar acceso";

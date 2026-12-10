@@ -37,6 +37,22 @@
 		}
 	})();
 
+	let currentUser = "";
+	const syncedKey = (user) => "eaglercraft-cloud-synced:" + String(user || "").toLowerCase();
+	function readSyncedHash(user) {
+		try {
+			return localStorage.getItem(syncedKey(user)) || "";
+		} catch {
+			return "";
+		}
+	}
+	function writeSyncedHash(user, hash) {
+		try {
+			if (user && hash) localStorage.setItem(syncedKey(user), hash);
+			else if (user) localStorage.removeItem(syncedKey(user));
+		} catch {}
+	}
+
 	function base64(buffer) {
 		const bytes = new Uint8Array(buffer);
 		let binary = "";
@@ -566,6 +582,7 @@
 		const result = await fetchSnapshot();
 		if (!result) return false;
 		serverVersion = result.version || "";
+		currentUser = result.user || "";
 		conflict = false;
 		const ownerKey = "eaglercraft-cloud-owner";
 		let localOwner = null;
@@ -608,6 +625,7 @@
 				}
 				lastHash = serverDigest;
 				lastSyncedHash = serverDigest;
+				writeSyncedHash(currentUser, serverDigest);
 				await cleanupLegacyDbs();
 				console.info("[eaglercraft-cloud] mundo restaurado");
 				return true;
@@ -618,8 +636,55 @@
 				return false;
 			}
 		}
+		const localDigest = await versionOf(local);
+		if (localDigest === serverDigest) {
+			lastHash = localDigest;
+			lastSyncedHash = serverDigest;
+			writeSyncedHash(currentUser, serverDigest);
+			return true;
+		}
+		const synced = readSyncedHash(currentUser);
+		if (synced && localDigest === synced) {
+			// La copia local no ha cambiado desde la última sincronización:
+			// el servidor manda y se aplica en este dispositivo.
+			try {
+				const restored = await restore(server, DB_NAME);
+				if (!restored) {
+					conflict = true;
+					notify("conflict");
+					return false;
+				}
+				lastHash = serverDigest;
+				lastSyncedHash = serverDigest;
+				writeSyncedHash(currentUser, serverDigest);
+				await cleanupLegacyDbs();
+				console.info("[eaglercraft-cloud] cambios del servidor aplicados");
+				return true;
+			} catch (err) {
+				console.warn("[eaglercraft-cloud] no se pudo aplicar el servidor", err);
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+		}
+		if (synced && serverDigest === synced) {
+			// Solo ha cambiado la copia local: se conserva y se sube.
+			lastHash = "";
+			lastSyncedHash = serverDigest;
+			return false;
+		}
+		if (synced) {
+			// Cambiaron los dos lados desde la última sincronización.
+			conflict = true;
+			notify("conflict");
+			lastHash = localDigest;
+			lastSyncedHash = synced;
+			return false;
+		}
+		// Primera vez sin marca de sincronización: el servidor manda en los
+		// mundos duplicados, pero se conservan los que solo existen en local.
 		try {
-			const merged = await mergeSnapshots(server, local);
+			const merged = await mergeSnapshots(local, server);
 			if (!merged || !hasWorldFiles(merged)) {
 				conflict = true;
 				notify("conflict");
@@ -634,11 +699,12 @@
 			}
 			lastHash = mergedDigest === serverDigest ? mergedDigest : "";
 			lastSyncedHash = serverDigest;
+			if (mergedDigest === serverDigest) writeSyncedHash(currentUser, serverDigest);
 			await cleanupLegacyDbs();
 			console.info(
 				mergedDigest === serverDigest
 					? "[eaglercraft-cloud] mundo restaurado"
-					: "[eaglercraft-cloud] mundos locales fusionados; pendiente de subir",
+					: "[eaglercraft-cloud] mundos locales añadidos al servidor",
 			);
 			return true;
 		} catch (err) {
@@ -743,6 +809,7 @@
 				lastHash = digest;
 				lastSyncedHash = digest;
 				conflict = false;
+				writeSyncedHash(currentUser, digest);
 				notify("saved", { at: Date.now() });
 			} else {
 				if (response.status === 401 || response.status === 403) enabled = false;
@@ -793,6 +860,29 @@
 		window.addEventListener("pagehide", () => upload(true));
 	}
 
+	async function forceServer() {
+		const result = await fetchSnapshot();
+		if (!result || !result.data || !hasWorldFiles(result.data)) {
+			notify("empty");
+			return false;
+		}
+		const digest = await versionOf(result.data);
+		const restored = await restore(result.data, DB_NAME);
+		if (!restored) {
+			notify("error");
+			return false;
+		}
+		serverVersion = result.version || "";
+		currentUser = result.user || currentUser;
+		lastHash = digest;
+		lastSyncedHash = digest;
+		conflict = false;
+		writeSyncedHash(currentUser, digest);
+		await cleanupLegacyDbs();
+		notify("saved", { at: Date.now() });
+		return true;
+	}
+
 	window.__eaglercraftCloud = {
 		snapshot,
 		upload,
@@ -800,9 +890,10 @@
 		restore,
 		migrateOldWorlds,
 		checkRemote,
+		forceServer,
 		forceUpload: () => upload(true, { force: true }),
 		reloadFromServer: async () => {
-			await load();
+			await forceServer();
 			location.reload();
 		},
 		get dbName() {
