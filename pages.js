@@ -3403,13 +3403,14 @@ export function chatPage({
 					String(channel.owner || "").toLowerCase() === current.toLowerCase()
 				),
 		)
-		.map(
-			(channel) => `<button type="button" class="chat-channel-item${channel.id === currentChannel ? " active" : ""}" data-channel-id="${esc(channel.id)}">
+		.map((channel) => {
+			const special = ["support", "staff", "class", "group"].includes(channel.type);
+			return `<button type="button" class="chat-channel-item${special ? " special" : ""}${channel.id === currentChannel ? " active" : ""}" data-channel-id="${esc(channel.id)}" data-channel-type="${esc(channel.type)}">
   <span class="chat-channel-avatar">${channelAvatar(channel)}</span>
   <span class="chat-channel-text"><strong>${esc(channel.name)}</strong><small>${channel.type === "public" ? "Canal público" : channel.type === "class" ? "Grupo de clase" : channel.type === "group" ? "Grupo" : channel.type === "support" ? "Soporte privado" : channel.type === "staff" ? "Canal de staff" : "Privado"}${channelPresence(channel) ? ` · <span class="chat-channel-presence">${esc(channelPresence(channel))}</span>` : ""}</small></span>
   ${channel.unread ? `<span class="chat-unread">${channel.unread > 99 ? "99+" : channel.unread}</span>` : ""}
-</button>`,
-		)
+</button>`;
+		})
 		.join("");
 	const supportSpotlight = `<a class="chat-support-spotlight" href="/chat/soporte">
   ${botAvatar("chat-support-spotlight-icon")}
@@ -3417,6 +3418,7 @@ export function chatPage({
   <span class="chat-support-spotlight-badge">BOT</span>
 </a>`;
 	const currentInfo = channels.find((channel) => channel.id === currentChannel) || channels[0] || { name: "General", type: "public" };
+	const currentSpecial = ["support", "staff", "class", "group"].includes(currentInfo.type);
 	const channelMeta =
 		currentInfo.type === "public"
 			? "Canal público"
@@ -3699,8 +3701,8 @@ export function chatPage({
   </aside>
   <section class="chat-main">
     <header class="chat-header">
-      <div class="chat-header-info">
-        <span class="chat-channel-avatar large">${channelAvatar(currentInfo)}</span>
+      <div class="chat-header-info${currentSpecial ? " special" : ""}" data-channel-type="${esc(currentInfo.type)}" data-channel-id="${esc(currentInfo.id || "")}">
+        <span class="chat-channel-avatar large${currentSpecial ? " special" : ""}" data-channel-type="${esc(currentInfo.type)}" data-channel-id="${esc(currentInfo.id || "")}">${channelAvatar(currentInfo)}</span>
         <div>
           <h1 id="chat-channel-name">${esc(currentInfo.name)}</h1>
           <p><span id="chat-channel-meta">${esc(channelMeta)}</span></p>

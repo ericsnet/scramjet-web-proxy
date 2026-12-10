@@ -128,6 +128,10 @@
 
 	function renderChannelAvatar(channel, element) {
 		if (!element) return;
+		const special = ["support", "staff", "class", "group"].includes(channel.type);
+		element.dataset.channelType = channel.type || "";
+		element.dataset.channelId = channel.id || "";
+		element.classList.toggle("special", special);
 		element.replaceChildren();
 		if (channel.type === "dm" && channel.icon?.url) {
 			const image = document.createElement("img");
@@ -1809,6 +1813,13 @@
 			channel,
 			document.querySelector(".chat-header .chat-channel-avatar"),
 		);
+		const headerInfo = document.querySelector(".chat-header-info");
+		if (headerInfo) {
+			const special = ["support", "staff", "class", "group"].includes(channel.type);
+			headerInfo.dataset.channelType = channel.type || "";
+			headerInfo.dataset.channelId = channel.id || "";
+			headerInfo.classList.toggle("special", special);
+		}
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
 			channelMeta.textContent =
@@ -1875,8 +1886,10 @@
 			}
 			const button = document.createElement("button");
 			button.type = "button";
-			button.className = `chat-channel-item${channel.id === channelId ? " active" : ""}`;
+			const special = ["support", "staff", "class", "group"].includes(channel.type);
+			button.className = `chat-channel-item${special ? " special" : ""}${channel.id === channelId ? " active" : ""}`;
 			button.dataset.channelId = channel.id;
+			button.dataset.channelType = channel.type || "";
 			const avatar = document.createElement("span");
 			avatar.className = "chat-channel-avatar";
 			renderChannelAvatar(channel, avatar);
