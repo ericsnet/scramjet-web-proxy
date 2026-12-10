@@ -45,6 +45,7 @@
 	const staffContextDialog = document.getElementById("chat-staff-context-dialog");
 	const staffContextTitle = document.getElementById("chat-staff-context-title");
 	const staffContextBody = document.getElementById("chat-staff-context-body");
+	let staffContextChannelId = "";
 	const searchDialog = document.getElementById("chat-search-dialog");
 	const searchInput = document.getElementById("chat-search-input");
 	const searchCurrent = document.getElementById("chat-search-current");
@@ -149,6 +150,29 @@
 		element.textContent = channelIcon(channel);
 	}
 
+	function finishSupportAction(data) {
+		if (!data || (!data.resolved && !data.discarded)) return false;
+		const island = window.ProxyIsland;
+		const reply = String(data.reply || "").trim();
+		if (data.discarded) {
+			if (island?.warning) {
+				island.warning(reply || "Caso descartado por uso indebido.", {
+					duration: 3200,
+				});
+			}
+			setTimeout(() => {
+				location.href = "/chat?ok=support_discarded";
+			}, reply ? 2200 : 0);
+			return true;
+		}
+		if (island?.success) {
+			island.success(reply || "Caso cerrado.", { duration: 3200 });
+		}
+		setTimeout(() => {
+			location.href = "/chat/soporte?closed=1";
+		}, reply ? 2200 : 0);
+		return true;
+	}
 	function showError(text, { islandShown = false } = {}) {
 		if (islandShown) return;
 		if (window.ProxyIsland?.error) {
@@ -1731,6 +1755,17 @@
 				error.textContent = `Último error: ${data.ai.lastError.message} · ${staffContextTime(data.ai.lastError.at)}`;
 				aiSection.appendChild(error);
 			}
+			if (data.can?.aiContext) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.className = "small";
+				button.dataset.staffAiContext = "";
+				button.textContent = "Ver contexto IA";
+				const pre = document.createElement("pre");
+				pre.className = "chat-staff-context-pre";
+				pre.hidden = true;
+				aiSection.append(button, pre);
+			}
 			staffContextBody.appendChild(aiSection);
 		}
 
@@ -1758,6 +1793,7 @@
 
 	async function openStaffContext(id) {
 		if (!staffContextDialog || !staffContextBody) return;
+		staffContextChannelId = String(id || "");
 		staffContextTitle.textContent = "Ficha del usuario";
 		staffContextBody.replaceChildren(staffContextEmpty("Cargando…"));
 		if (!staffContextDialog.open) staffContextDialog.showModal();
@@ -2594,7 +2630,7 @@
 				});
 			}
 			if (supportAiPending) {
-				island.update(supportAiId, {
+				island?.update?.(supportAiId, {
 					type: "error",
 					title: "No se pudo consultar el soporte",
 					description: error.message,
@@ -2631,7 +2667,7 @@
 				duration: 4000,
 			});
 		}
-		if (supportAiPending) island.dismiss(supportAiId, "done");
+		if (supportAiPending) island?.dismiss?.(supportAiId, "done");
 		clearContext();
 		return data;
 	}
@@ -3168,6 +3204,7 @@
 			if (send) send.disabled = true;
 			try {
 				const data = await uploadAndSend(text);
+				if (finishSupportAction(data)) return;
 				input.value = "";
 				selectedFile = null;
 				if (fileInput) fileInput.value = "";
@@ -3226,7 +3263,8 @@
 						supportChoice: choice,
 					}),
 				});
-				if (data.resolved || data.deletedChannelId) {
+				if (finishSupportAction(data)) return;
+				if (data.deletedChannelId) {
 					location.href = "/chat/soporte?closed=1";
 					return;
 				}
@@ -3492,6 +3530,25 @@
 		button.addEventListener("click", () => button.closest("dialog")?.close());
 	});
 	staffContextBody?.addEventListener("click", async (event) => {
+		const aiContextButton = event.target.closest("[data-staff-ai-context]");
+		if (aiContextButton) {
+			const pre = aiContextButton.parentElement?.querySelector(".chat-staff-context-pre");
+			if (!pre) return;
+			pre.hidden = false;
+			pre.textContent = "Cargando…";
+			aiContextButton.disabled = true;
+			try {
+				const data = await request(
+					`/api/chat/support/${encodeURIComponent(staffContextChannelId)}/ai-context`,
+				);
+				pre.textContent = data.prompt || JSON.stringify(data.context || {}, null, 2);
+			} catch (error) {
+				pre.textContent = error.message;
+			} finally {
+				aiContextButton.disabled = false;
+			}
+			return;
+		}
 		const logout = event.target.closest("[data-staff-logout]");
 		if (logout) {
 			const username = String(logout.dataset.username || "");

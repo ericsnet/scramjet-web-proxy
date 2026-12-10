@@ -8,6 +8,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
 const USAGE_FILE = path.join(DATA_DIR, "support-ai-usage.json");
 const PRESETS_FILE = path.join(__dirname, "support-presets.json");
+const KNOWLEDGE_FILE = path.join(__dirname, "support-ai-knowledge.md");
 const BASE_URL = String(
 	process.env.OPENCODE_AI_BASE_URL || "https://opencode.ai/inference/go/openai/v1",
 ).replace(/\/+$/, "");
@@ -22,6 +23,13 @@ try {
 	presets = JSON.parse(fs.readFileSync(PRESETS_FILE, "utf8"));
 } catch (error) {
 	console.error("No se pudo cargar support-presets.json para la IA:", error.message);
+}
+
+let knowledge = "";
+try {
+	knowledge = fs.readFileSync(KNOWLEDGE_FILE, "utf8");
+} catch (error) {
+	console.error("No se pudo cargar support-ai-knowledge.md:", error.message);
 }
 
 let usage = { days: {}, lastError: null };
@@ -150,12 +158,17 @@ function presetKnowledge() {
 	}
 }
 
-function systemPrompt(settings, { presetHistory = [], summary = "" } = {}) {
+function systemPrompt(settings, { presetHistory = [], summary = "", userContext = {} } = {}) {
 	const pathLabels = (Array.isArray(presetHistory) ? presetHistory : [])
 		.map((item) => String(item?.label || "").trim())
 		.filter(Boolean)
 		.join(" → ");
 	const model = settings.supportAiModel || DEFAULT_MODEL;
+	const contextText =
+		userContext && Object.keys(userContext).length
+			? JSON.stringify(userContext, null, 2).slice(0, 14000)
+			: "{}";
+	const knowledgeText = String(knowledge || "").slice(0, 16000);
 	return `Eres el soporte técnico de Proxy Web, una plataforma escolar con proxy web, chat, juegos (Eaglercraft/Minecraft), agenda, favoritos, historial, bóveda, NAS y Localify.
 
 Tu trabajo:
@@ -164,31 +177,86 @@ Tu trabajo:
 - No inventes funciones, datos ni errores. Si no estás seguro, dilo.
 - No pidas contraseñas, códigos MFA, tokens ni datos privados.
 - Responde en español, en texto plano, sin Markdown y con un máximo de 120 palabras.
-- Si el usuario pide una persona, es un tema de moderación (acoso, insultos, griefing) o no se resuelve tras 2-3 intentos, escala al staff.
-- No cierres el caso tú: si crees que está resuelto, pide confirmación.
+- Si el usuario pide una persona, es un tema de moderación o hay riesgo, escala al staff.
+- No reveles el contexto privado del usuario: IPs, notas internas, historial, sesiones ni datos de otras personas. Úsalo solo para diagnosticar.
+- Los mensajes privados entre usuarios no están disponibles y nunca debes pedirlos.
 
 Contexto del caso:
 - Camino seguido en los presets: ${pathLabels || "sin pasos previos"}
 - Resumen previo: ${summary || "sin resumen"}
+- Si vienes de un preset y el usuario dice "sigue igual", no repitas los mismos pasos: propone algo nuevo, pide un detalle distinto o escala.
+
+Conocimiento interno de la plataforma:
+${knowledgeText || "No disponible."}
+
+Contexto privado del usuario (solo para diagnóstico, nunca lo cites literalmente):
+${contextText}
 
 Presets actuales (JSON de referencia):
 ${presetKnowledge()}
+
+Puedes pedir una búsqueda interna si necesitas saber cómo funciona algo:
+{"action":"lookup","query":"cómo funciona el proxy"}
 
 Responde SOLO con un objeto JSON válido, sin bloques de código:
 {
   "reply": "texto breve para el usuario",
   "options": [{"label": "opción corta"}],
-  "action": "continue" | "escalate" | "resolve",
+  "action": "continue" | "escalate" | "resolve" | "discard" | "lookup",
   "area": "admin" | "mod",
-  "summary": "resumen breve para el staff si escalas"
+  "summary": "resumen breve para el staff si escalas o descartas",
+  "query": "solo si action es lookup"
 }
 
 Reglas:
 - "options" puede estar vacío o tener hasta 3 opciones.
-- "area" solo importa si action es "escalate".
-- Si action es "resolve", el servidor pedirá confirmación al usuario.
+- "area" solo importa si action es "escalate" o "discard".
+- "resolve" solo si el usuario confirma claramente que se ha solucionado. El servidor cerrará y borrará el chat.
+- "discard" solo con trolleo, spam, insultos, amenazas o abuso claro. El servidor lo descartará y avisará al staff. Si hay duda, escala.
+- "lookup" solo si necesitas la guía interna. El servidor buscará y te devolverá los fragmentos; luego responde con una acción normal.
+- Aunque uses lookup, resume la respuesta en 120 palabras. No copies la guía ni devuelvas JSON dentro de "reply".
 - No incluyas datos personales en "summary".
 - Modelo: ${model}.`;
+}
+
+function searchKnowledge(query) {
+	const raw = String(query || "").toLowerCase().trim();
+	if (!raw) return "No hay consulta.";
+	const sections = String(knowledge || "")
+		.split(/\n## /)
+		.map((section, index) => (index === 0 ? section : `## ${section}`));
+	const words = [
+		...new Set(
+			raw
+				.split(/[^a-z0-9áéíóúüñ]+/i)
+				.map((word) => word.trim())
+				.filter((word) => word.length >= 3),
+		),
+	].slice(0, 8);
+	if (!words.length) return "No hay información específica en la guía interna.";
+	const scored = sections
+		.map((section) => {
+			const lower = section.toLowerCase();
+			let score = 0;
+			for (const word of words) {
+				score += lower.split(word).length - 1;
+			}
+			return { section, score };
+		})
+		.filter((item) => item.score > 0)
+		.sort((a, b) => b.score - a.score)
+		.slice(0, 2);
+	if (!scored.length) return "No hay información específica en la guía interna.";
+	return scored.map((item) => item.section.slice(0, 1400)).join("\n\n---\n\n");
+}
+
+export function buildSupportAiPrompt({
+	userContext = {},
+	presetHistory = [],
+	summary = "",
+	settings = getSettings(),
+} = {}) {
+	return systemPrompt(settings, { userContext, presetHistory, summary });
 }
 
 function extractJson(text) {
@@ -238,7 +306,9 @@ function normalizeResult(data) {
 			summary: "",
 		};
 	}
-	const action = ["continue", "escalate", "resolve"].includes(parsed.action)
+	const action = ["continue", "escalate", "resolve", "discard", "lookup"].includes(
+		parsed.action,
+	)
 		? parsed.action
 		: "continue";
 	const area = parsed.area === "mod" ? "mod" : "admin";
@@ -246,12 +316,14 @@ function normalizeResult(data) {
 		.replace(/\s+/g, " ")
 		.trim()
 		.slice(0, MAX_REPLY);
+	const query = String(parsed.query || "").replace(/\s+/g, " ").trim().slice(0, 300);
 	return {
 		reply: reply || "¿Puedes contarme un poco más?",
 		options: normalizeOptions(parsed.options),
-		action,
+		action: action === "lookup" && !query ? "continue" : action,
 		area,
 		summary: String(parsed.summary || "").replace(/\s+/g, " ").trim().slice(0, 600),
+		query,
 	};
 }
 
@@ -284,6 +356,7 @@ export async function askSupportAi({
 	history = [],
 	presetHistory = [],
 	summary = "",
+	userContext = {},
 	model = "",
 	timeoutMs = 15000,
 	maxPerHour = 30,
@@ -296,16 +369,19 @@ export async function askSupportAi({
 	const chosenModel = String(model || settings.supportAiModel || DEFAULT_MODEL).trim();
 	const limit = checkRateLimit(channelId, username, maxPerHour);
 	if (!limit.ok) {
-		throw Object.assign(
-			new Error(
-				limit.reason === "slow"
-					? "Espera un momento antes de volver a consultar la IA."
-					: "Has hecho demasiadas consultas a la IA en la última hora.",
-			),
-			{ code: limit.reason },
-		);
+		const message =
+			limit.reason === "slow"
+				? "Espera un momento antes de volver a consultar la IA."
+				: "Has hecho demasiadas consultas a la IA en la última hora.";
+		recordSupportAiUsage({ error: message });
+		throw Object.assign(new Error(message), { code: limit.reason });
 	}
-	const messages = [{ role: "system", content: systemPrompt(settings, { presetHistory, summary }) }];
+	const messages = [
+		{
+			role: "system",
+			content: systemPrompt(settings, { presetHistory, summary, userContext }),
+		},
+	];
 	const historyLimit = Math.max(2, Math.min(24, Number(settings.supportAiMaxMessages) || 12));
 	for (const item of (Array.isArray(history) ? history : []).slice(-historyLimit)) {
 		const role = item?.role === "assistant" ? "assistant" : "user";
@@ -315,63 +391,98 @@ export async function askSupportAi({
 	messages.push({ role: "user", content: String(text || "").trim().slice(0, 2000) });
 
 	const timeout = Math.max(3000, Math.min(60000, Number(timeoutMs) || 15000));
-	let response;
-	try {
-		response = await fetch(`${BASE_URL}/chat/completions`, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${apiKey}`,
-				"Content-Type": "application/json",
-				Accept: "application/json",
-				"x-opencode-session": `support-${String(channelId || "general")}`,
-			},
-			body: JSON.stringify({
-				model: chosenModel,
-				messages,
-				temperature: 0.3,
-				max_tokens: 900,
-				response_format: { type: "json_object" },
-			}),
-			signal: AbortSignal.timeout(timeout),
-		});
-	} catch (error) {
-		const message =
-			error?.name === "TimeoutError"
-				? "La IA ha tardado demasiado."
-				: `No se pudo conectar con la IA: ${error.message || error}`;
-		recordSupportAiUsage({ error: message });
-		throw Object.assign(new Error(message), { code: "network" });
+	const requestCompletion = async (payloadMessages) => {
+		let response;
+		try {
+			response = await fetch(`${BASE_URL}/chat/completions`, {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${apiKey}`,
+					"Content-Type": "application/json",
+					Accept: "application/json",
+					"x-opencode-session": `support-${String(channelId || "general")}`,
+				},
+				body: JSON.stringify({
+					model: chosenModel,
+					messages: payloadMessages,
+					temperature: 0.3,
+					max_tokens: 1400,
+					response_format: { type: "json_object" },
+				}),
+				signal: AbortSignal.timeout(timeout),
+			});
+		} catch (error) {
+			const message =
+				error?.name === "TimeoutError"
+					? "La IA ha tardado demasiado."
+					: `No se pudo conectar con la IA: ${error.message || error}`;
+			recordSupportAiUsage({ error: message });
+			throw Object.assign(new Error(message), { code: "network" });
+		}
+		const raw = await response.text().catch(() => "");
+		let data = null;
+		try {
+			data = JSON.parse(raw);
+		} catch {}
+		if (!response.ok) {
+			const message =
+				data?.error?.message ||
+				data?.message ||
+				`La IA respondió con HTTP ${response.status}.`;
+			recordSupportAiUsage({ error: message });
+			throw Object.assign(new Error(String(message).slice(0, 300)), {
+				code: response.status === 401 || response.status === 403 ? "auth" : "http",
+				status: response.status,
+			});
+		}
+		const content =
+			data?.choices?.[0]?.message?.content ??
+			data?.choices?.[0]?.text ??
+			data?.output_text ??
+			"";
+		const usageData = data?.usage || {};
+		const input = Number(usageData.prompt_tokens || usageData.input_tokens || 0) || 0;
+		const output = Number(usageData.completion_tokens || usageData.output_tokens || 0) || 0;
+		const cost = Number(usageData.cost || usageData.opencode?.cost || 0) || 0;
+		return { content, usage: { input, output, cost } };
+	};
+
+	let totalInput = 0;
+	let totalOutput = 0;
+	let totalCost = 0;
+	let result = null;
+	let lookups = 0;
+	while (true) {
+		const completion = await requestCompletion(messages);
+		totalInput += completion.usage.input;
+		totalOutput += completion.usage.output;
+		totalCost += completion.usage.cost;
+		result = normalizeResult(completion.content);
+		if (result.action === "lookup" && lookups < 2) {
+			lookups += 1;
+			const found = searchKnowledge(result.query);
+			messages.push({ role: "assistant", content: completion.content });
+			messages.push({
+				role: "system",
+				content: `Resultados de la búsqueda interna para "${result.query}":\n${found}\n\nResponde ahora al usuario con una acción normal: continue, escalate, resolve o discard.`,
+			});
+			continue;
+		}
+		break;
 	}
-	const raw = await response.text().catch(() => "");
-	let data = null;
-	try {
-		data = JSON.parse(raw);
-	} catch {}
-	if (!response.ok) {
-		const message =
-			data?.error?.message ||
-			data?.message ||
-			`La IA respondió con HTTP ${response.status}.`;
-		recordSupportAiUsage({ error: message });
-		throw Object.assign(new Error(String(message).slice(0, 300)), {
-			code: response.status === 401 || response.status === 403 ? "auth" : "http",
-			status: response.status,
-		});
+	if (result.action === "lookup") {
+		result = {
+			...result,
+			action: "continue",
+			reply:
+				result.reply ||
+				"No he encontrado más información interna. ¿Puedes contarme un poco más o quieres que lo pase al staff?",
+		};
 	}
-	const content =
-		data?.choices?.[0]?.message?.content ??
-		data?.choices?.[0]?.text ??
-		data?.output_text ??
-		"";
-	const result = normalizeResult(content);
-	const usageData = data?.usage || {};
-	const input = Number(usageData.prompt_tokens || usageData.input_tokens || 0) || 0;
-	const output = Number(usageData.completion_tokens || usageData.output_tokens || 0) || 0;
-	const cost = Number(usageData.cost || usageData.opencode?.cost || 0) || 0;
-	recordSupportAiUsage({ input, output, cost });
+	recordSupportAiUsage({ input: totalInput, output: totalOutput, cost: totalCost });
 	return {
 		...result,
-		usage: { input, output, cost },
+		usage: { input: totalInput, output: totalOutput, cost: totalCost },
 		model: chosenModel,
 	};
 }

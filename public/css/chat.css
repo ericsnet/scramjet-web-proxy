@@ -4733,3 +4733,17 @@ body.chat-body .chat-staff-context-dialog {
 	padding-top: 10px;
 	border-top: 1px solid var(--chat-hairline);
 }
+
+.chat-staff-context-pre {
+	max-height: 340px;
+	margin: 8px 0 0;
+	padding: 10px;
+	overflow: auto;
+	border: 1px solid var(--chat-hairline);
+	border-radius: 8px;
+	background: var(--chat-raised);
+	color: var(--chat-muted);
+	font: 10.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

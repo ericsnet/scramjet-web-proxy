@@ -7,6 +7,7 @@ import { getSettings } from "./settings.js";
 import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
 import { getUser } from "./auth.js";
 import { askSupportAi } from "./support-ai.js";
+import { buildUserContext } from "./support-ai-context.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -285,7 +286,7 @@ function supportSummary(channel) {
 }
 
 function supportAiOptions(result) {
-	if (result.action === "escalate") return [];
+	if (["escalate", "resolve", "discard"].includes(result.action)) return [];
 	const options = [];
 	const add = (value, label) => {
 		const clean = String(label || "").replace(/\s+/g, " ").trim().slice(0, 48);
@@ -293,11 +294,6 @@ function supportAiOptions(result) {
 		if (options.some((option) => option.label.toLowerCase() === clean.toLowerCase())) return;
 		options.push({ value, label: clean });
 	};
-	if (result.action === "resolve") {
-		add("ai:resolved", "Sí, ya está resuelto");
-		add("ai:continue", "No, sigue igual");
-		return options;
-	}
 	for (const option of result.options || []) {
 		if (options.length >= 3) break;
 		add(`ai:o${options.length + 1}`, option.label);
@@ -311,7 +307,24 @@ function supportAiHistory(channel) {
 	return Array.isArray(state?.messages) ? state.messages.slice(-12) : [];
 }
 
-async function runSupportAi(channel, username, text) {
+function supportAiReturn(channel, username, before, ai) {
+	return {
+		messages: messages.slice(before),
+		owner: channel.owner || username,
+		resolved: !!ai?.resolved,
+		discarded: !!ai?.discarded,
+		reply: ai?.reply || "",
+		channelId: ai?.channelId || "",
+		deletedChannelId: ai?.deletedChannelId || "",
+	};
+}
+
+async function runSupportAi(
+	channel,
+	username,
+	text,
+	{ fallbackArea = "", onError = "escalate" } = {},
+) {
 	const settings = getSettings();
 	const state = (channel.support.ai = channel.support.ai || {
 		messages: [],
@@ -319,6 +332,15 @@ async function runSupportAi(channel, username, text) {
 		usage: { requests: 0, input: 0, output: 0, cost: 0 },
 		lastError: null,
 	});
+	const userContext =
+		buildUserContext(username, {
+			tickets: listSupportTickets(username, 10),
+			support: {
+				path: (channel.support.history || []).map((item) => item.label),
+				detail: channel.support.answers?.detail || "",
+				ai: supportAiHistory(channel),
+			},
+		}) || {};
 	try {
 		const result = await askSupportAi({
 			channelId: channel.id,
@@ -327,6 +349,7 @@ async function runSupportAi(channel, username, text) {
 			history: supportAiHistory(channel),
 			presetHistory: channel.support.history || [],
 			summary: state.summary || "",
+			userContext,
 			model: settings.supportAiModel,
 			timeoutMs: settings.supportAiTimeoutMs,
 			maxPerHour: settings.supportAiMaxPerHour,
@@ -344,6 +367,33 @@ async function runSupportAi(channel, username, text) {
 		};
 		state.lastAt = new Date().toISOString();
 		state.lastError = null;
+		dirty = true;
+		scheduleSave();
+		if (result.action === "resolve") {
+			const resolved = resolveSupportChat(username);
+			return {
+				...result,
+				resolved: true,
+				channelId: resolved.channelId,
+				deletedChannelId: resolved.deletedChannelId,
+			};
+		}
+		if (result.action === "discard") {
+			const area = result.area || fallbackArea || channel.support.area || "admin";
+			recordDiscardedSupport(
+				channel,
+				username,
+				area,
+				result.summary || "Uso indebido detectado por la IA.",
+			);
+			const discarded = discardSupportChat(username);
+			return {
+				...result,
+				discarded: true,
+				channelId: discarded.channelId,
+				deletedChannelId: discarded.deletedChannelId,
+			};
+		}
 		channel.support.node = "ai";
 		channel.support.status = "ai";
 		dirty = true;
@@ -352,9 +402,12 @@ async function runSupportAi(channel, username, text) {
 			support: { node: "ai", kind: "prompt", options: supportAiOptions(result) },
 		});
 		if (result.action === "escalate") {
-			escalateSupport(channel, username, result.area, {
-				summary: result.summary || supportSummary(channel),
-			});
+			escalateSupport(
+				channel,
+				username,
+				result.area || fallbackArea || channel.support.area,
+				{ summary: result.summary || supportSummary(channel) },
+			);
 		}
 		return result;
 	} catch (error) {
@@ -379,18 +432,12 @@ async function runSupportAi(channel, username, text) {
 					},
 				},
 			);
-		} else {
-			postBotMessage(
-				channel.id,
-				"No he podido consultar la IA. Te paso con el staff para que lo revisen.",
-			);
-			escalateSupport(channel, username, channel.support.area || "admin", {
-				summary: supportSummary(channel),
-			});
+			return { action: "continue", error: true, rateLimited: true };
 		}
-		return { action: rateLimited ? "continue" : "escalate", error: true };
+		return { action: "error", error: true, message, onError };
 	}
 }
+
 
 function updateTicketCard(ticket) {
 	for (const message of messages) {
@@ -634,8 +681,19 @@ export async function handleSupportMessage(channelId, username, { text = "", sup
 		const aiText =
 			cleanText(text) ||
 			(supportChoice === "ai:continue" ? "No, sigue igual." : "Sigo sin resolverlo.");
-		await runSupportAi(channel, username, aiText);
-		return { messages: messages.slice(before), owner: channel.owner || username };
+		const ai = await runSupportAi(channel, username, aiText, {
+			fallbackArea: channel.support.area || "admin",
+		});
+		if (ai.action === "error") {
+			postBotMessage(
+				channel.id,
+				"No he podido consultar la IA. Te paso con el staff para que lo revisen.",
+			);
+			escalateSupport(channel, username, channel.support.area || "admin", {
+				summary: supportSummary(channel),
+			});
+		}
+		return supportAiReturn(channel, username, before, ai);
 	}
 	if (supportChoice) {
 		const node = SUPPORT_PRESETS[channel.support.node] || SUPPORT_PRESETS.root;
@@ -656,6 +714,24 @@ export async function handleSupportMessage(channelId, username, { text = "", sup
 		});
 		if (option.next === "#explain") {
 			const explanation = String(node.explain || "No tengo más detalle para este paso.");
+			if (getSettings().supportAiEnabled) {
+				const ai = await runSupportAi(
+					channel,
+					username,
+					`No he entendido esta explicación: "${explanation}". Explícamelo de otra forma.`,
+					{ fallbackArea: channel.support.area || "admin", onError: "explain" },
+				);
+				if (ai.action === "error") {
+					postBotMessage(channel.id, explanation);
+					const options = supportOptions(node);
+					if (node.prompt) {
+						postBotMessage(channel.id, node.prompt, {
+							support: { node: channel.support.node, kind: "prompt", options },
+						});
+					}
+				}
+				return supportAiReturn(channel, username, before, ai);
+			}
 			postBotMessage(channel.id, explanation);
 			const options = supportOptions(node);
 			if (node.prompt) {
@@ -664,6 +740,24 @@ export async function handleSupportMessage(channelId, username, { text = "", sup
 				});
 			}
 			return { messages: messages.slice(before) };
+		}
+		if (["escalate_admin", "escalate_mod", "escalate_auto"].includes(String(option.next || ""))) {
+			if (getSettings().supportAiEnabled) {
+				const fallbackArea =
+					option.next === "escalate_mod"
+						? "mod"
+						: channel.support.area || "admin";
+				const ai = await runSupportAi(
+					channel,
+					username,
+					"He seguido los pasos anteriores y sigo igual. Intenta ayudarme antes de pasarlo al staff.",
+					{ fallbackArea },
+				);
+				if (ai.action === "error") {
+					enterSupportNode(channel, String(option.next || "root"), username);
+				}
+				return supportAiReturn(channel, username, before, ai);
+			}
 		}
 		const entered = enterSupportNode(channel, String(option.next || "root"), username);
 		return {
@@ -689,8 +783,19 @@ export async function handleSupportMessage(channelId, username, { text = "", sup
 		return { messages: messages.slice(before) };
 	}
 	if (getSettings().supportAiEnabled) {
-		await runSupportAi(channel, username, detail);
-		return { messages: messages.slice(before), owner: channel.owner || username };
+		const ai = await runSupportAi(channel, username, detail, {
+			fallbackArea: channel.support.area || "admin",
+		});
+		if (ai.action === "error") {
+			postBotMessage(
+				channel.id,
+				"No he podido consultar la IA. Te paso con el staff para que lo revisen.",
+			);
+			escalateSupport(channel, username, channel.support.area || "admin", {
+				summary: supportSummary(channel),
+			});
+		}
+		return supportAiReturn(channel, username, before, ai);
 	}
 	const node = SUPPORT_PRESETS[channel.support.node] || SUPPORT_PRESETS.root;
 	const options = supportOptions(node);
@@ -805,6 +910,47 @@ export function clearSupportChat(username, { status = "discarded" } = {}) {
 
 export function resolveSupportChat(username) {
 	return clearSupportChat(username, { status: "closed" });
+}
+
+export function discardSupportChat(username) {
+	return clearSupportChat(username, { status: "discarded" });
+}
+
+function recordDiscardedSupport(channel, username, area, summary) {
+	const targetArea = area === "mod" ? "mod" : "admin";
+	const staffChannelId = targetArea === "mod" ? STAFF_MOD : STAFF_ADMIN;
+	ensureStaffChannels();
+	const staffChannel = channels.find((item) => item.id === staffChannelId);
+	const ticketId = `T-${Date.now().toString(36).toUpperCase()}-${crypto
+		.randomBytes(2)
+		.toString("hex")
+		.toUpperCase()}`;
+	const now = new Date().toISOString();
+	const ticketSummary = `Descartado por la IA: ${String(summary || "uso indebido").trim().slice(0, 1800)}`;
+	const ticket = {
+		id: ticketId,
+		owner: channel.owner || username,
+		area: targetArea,
+		status: "discarded",
+		claimedBy: "",
+		supportChannelId: "",
+		staffChannelId,
+		summary: ticketSummary,
+		createdAt: now,
+		updatedAt: now,
+		deletedAt: now,
+	};
+	tickets[ticketId] = ticket;
+	if (staffChannel) {
+		postBotMessage(
+			staffChannel.id,
+			`Ticket ${ticketId} descartado por la IA · ${targetArea === "mod" ? "Moderación" : "Administración"}\nUsuario: ${ticket.owner}\n${ticketSummary}`,
+			{ ticket: { ...ticket } },
+		);
+	}
+	dirty = true;
+	saveNow();
+	return ticket;
 }
 
 export function getChatChannel(id) {

@@ -160,7 +160,8 @@ import {
 	flushAudit,
 } from "./audit.js";
 import { getSettings, saveSettings, resetSettings } from "./settings.js";
-import { askSupportAi, supportAiStatus } from "./support-ai.js";
+import { askSupportAi, buildSupportAiPrompt, supportAiStatus } from "./support-ai.js";
+import { buildUserContext } from "./support-ai-context.js";
 import {
 	allScores,
 	bestScore,
@@ -4192,14 +4193,22 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 		broadcastSupportRemoved(
 			support.owner || req.user.username,
 			support.deletedChannelId,
-			"closed",
+			support.discarded ? "discarded" : "closed",
+			{ skipOwner: !!support.resolved || !!support.discarded },
 		);
 	}
-	if (support.resolved) {
-		if (!json) return res.redirect(303, "/chat/soporte?closed=1");
+	if (support.resolved || support.discarded) {
+		if (!json) {
+			return res.redirect(
+				303,
+				support.discarded ? "/chat?ok=support_discarded" : "/chat/soporte?closed=1",
+			);
+		}
 		return res.status(201).json({
 			ok: true,
-			resolved: true,
+			resolved: !!support.resolved,
+			discarded: !!support.discarded,
+			reply: support.reply || "",
 			channelId: support.channelId || "",
 			deletedChannelId: support.deletedChannelId || "",
 		});
@@ -4225,6 +4234,40 @@ app.get("/api/chat/tickets/:id", sameOrigin, (req, res) => {
 	if (!allowed) return res.status(403).json({ error: "forbidden" });
 	res.set("Cache-Control", "no-store");
 	res.json({ ticket });
+});
+
+app.get("/api/chat/support/:channelId/ai-context", sameOrigin, (req, res) => {
+	const channel = getChatChannel(req.params.channelId);
+	if (!channel || channel.type !== "support") {
+		return res.status(404).json({ error: "notfound" });
+	}
+	if (!isAdminRole(req.user.role) || !isChannelMember(req.user.username, channel.id)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	if (!channel.support?.escalatedTo) {
+		return res.status(403).json({ error: "not-escalated" });
+	}
+	const target = getUser(channel.owner);
+	if (!target) return res.status(404).json({ error: "notfound" });
+	if (target.role === "creator" && req.user.role !== "creator") {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const context = buildUserContext(target.username, {
+		tickets: listSupportTickets(target.username, 10),
+		support: {
+			path: (channel.support.history || []).map((item) => item.label),
+			detail: channel.support.answers?.detail || "",
+			ai: channel.support.ai?.messages || [],
+		},
+	});
+	const prompt = buildSupportAiPrompt({
+		userContext: context || {},
+		presetHistory: channel.support.history || [],
+		summary: channel.support.ai?.summary || "",
+		settings: getSettings(),
+	});
+	res.set("Cache-Control", "no-store");
+	res.json({ context, prompt });
 });
 
 app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
@@ -4335,6 +4378,7 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 			manage: canManage,
 			admin: canAdmin,
 			logs: canAdmin,
+			aiContext: canAdmin,
 		},
 	});
 });
