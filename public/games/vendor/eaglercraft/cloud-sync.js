@@ -18,6 +18,7 @@
 	let serverVersion = "";
 	let conflict = false;
 	let started = false;
+	let legacyMigrationAllowed = false;
 
 	const CLIENT_ID = (() => {
 		const key = "eaglercraft-cloud-client";
@@ -240,7 +241,7 @@
 		});
 	}
 
-	async function snapshot(name = DB_NAME) {
+	async function snapshotDb(name = DB_NAME) {
 		const db = await openExisting(name);
 		if (!db) return null;
 		const version = db.version;
@@ -287,8 +288,174 @@
 		};
 	}
 
+	const WORLD_LIST_KEY = "worlds_list.txt";
+
+	function recordId(record) {
+		return stableStringify(record?.key ?? null);
+	}
+
+	function recordPath(record) {
+		const key = record?.key;
+		if (Array.isArray(key) && key.length) return String(key[0] || "");
+		if (typeof key === "string") return key;
+		return "";
+	}
+
+	function isWorldListRecord(record) {
+		return recordPath(record) === WORLD_LIST_KEY;
+	}
+
+	function worldNameFromRecord(record) {
+		const match = /^worlds\/([^/]+)\//.exec(recordPath(record));
+		return match ? match[1] : "";
+	}
+
+	function decodeWorldList(record) {
+		const value = decode(record?.value);
+		const data = value?.data ?? value;
+		let text = "";
+		try {
+			if (typeof data === "string") text = data;
+			else if (data instanceof ArrayBuffer) text = new TextDecoder().decode(new Uint8Array(data));
+			else if (ArrayBuffer.isView(data)) {
+				text = new TextDecoder().decode(
+					new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+				);
+			}
+		} catch {}
+		return text
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter(Boolean);
+	}
+
+	function hasWorldFiles(data) {
+		return Boolean(
+			data &&
+				Array.isArray(data.stores) &&
+				data.stores.some((store) =>
+					(store.records || []).some((record) =>
+						/^worlds\/[^/]+\/level\.dat$/.test(recordPath(record)),
+					),
+				),
+		);
+	}
+
+	function countRecords(data) {
+		return (data?.stores || []).reduce(
+			(sum, store) => sum + (store.records?.length || 0),
+			0,
+		);
+	}
+
+	async function listWorldDbNames() {
+		const names = new Set([OLD_DB_NAME, DB_NAME]);
+		if (indexedDB.databases) {
+			try {
+				for (const entry of await indexedDB.databases()) {
+					if (entry && entry.name && /world/i.test(entry.name)) names.add(entry.name);
+				}
+			} catch {}
+		}
+		// Las bases antiguas van primero y la actual al final: al fusionar,
+		// los registros de la base actual tienen prioridad.
+		return [...names].filter((name) => name && name !== DB_NAME).concat(DB_NAME);
+	}
+
+	async function mergeSnapshots(...snapshots) {
+		const valid = snapshots.filter(
+			(snap) => snap && Array.isArray(snap.stores) && snap.stores.length,
+		);
+		if (!valid.length) return null;
+		const stores = new Map();
+		const listNames = [];
+		let schemaVersion = 1;
+		for (const snap of valid) {
+			schemaVersion = Math.max(schemaVersion, Number(snap.schemaVersion) || 1);
+			for (const store of snap.stores) {
+				if (!store || typeof store.name !== "string") continue;
+				let target = stores.get(store.name);
+				if (!target) {
+					target = {
+						name: store.name,
+						keyPath: store.keyPath,
+						autoIncrement: !!store.autoIncrement,
+						indexes: Array.isArray(store.indexes) ? store.indexes : [],
+						records: [],
+					};
+					stores.set(store.name, target);
+				}
+				const byKey = new Map(
+					target.records.map((record) => [recordId(record), record]),
+				);
+				for (const record of store.records || []) {
+					if (!record) continue;
+					if (isWorldListRecord(record)) {
+						listNames.push(...decodeWorldList(record));
+						continue;
+					}
+					byKey.set(recordId(record), record);
+				}
+				target.records = [...byKey.values()];
+			}
+		}
+		const filesystem = stores.get("filesystem");
+		if (filesystem) {
+			for (const record of filesystem.records) {
+				const name = worldNameFromRecord(record);
+				if (name) listNames.push(name);
+			}
+			const unique = [
+				...new Set(listNames.map((name) => String(name).trim()).filter(Boolean)),
+			];
+			if (unique.length) {
+				const listRecord = {
+					key: [WORLD_LIST_KEY],
+					value: await encode({
+						path: WORLD_LIST_KEY,
+						data: new TextEncoder().encode(unique.join("\n")).buffer,
+					}),
+				};
+				const index = filesystem.records.findIndex((record) =>
+					isWorldListRecord(record),
+				);
+				if (index >= 0) filesystem.records[index] = listRecord;
+				else filesystem.records.push(listRecord);
+			}
+		}
+		const merged = {
+			version: 1,
+			db: DB_NAME,
+			schemaVersion,
+			savedAt: new Date().toISOString(),
+			stores: [...stores.values()].filter((store) => store.records.length),
+		};
+		return merged.stores.length ? merged : null;
+	}
+
+	async function snapshot() {
+		const parts = [];
+		for (const name of await listWorldDbNames()) {
+			if (name !== DB_NAME && !legacyMigrationAllowed) continue;
+			const part = await snapshotDb(name);
+			if (part && looksLikeWorldDb(part) && hasWorldFiles(part)) parts.push(part);
+		}
+		return mergeSnapshots(...parts);
+	}
+
+	async function cleanupLegacyDbs() {
+		if (!legacyMigrationAllowed) return;
+		if (OLD_DB_NAME !== DB_NAME) await deleteDatabase(OLD_DB_NAME);
+	}
+
 	async function restore(data, name = DB_NAME) {
-		if (!data || data.version !== 1 || !Array.isArray(data.stores) || !data.stores.length) {
+		if (
+			!data ||
+			data.version !== 1 ||
+			!Array.isArray(data.stores) ||
+			!data.stores.length ||
+			!hasWorldFiles(data)
+		) {
 			return false;
 		}
 		// Decodificar todo antes de borrar la copia local: si el snapshot esta
@@ -367,8 +534,6 @@
 		}
 	}
 
-	let legacyMigrationAllowed = false;
-
 	function looksLikeWorldDb(data) {
 		return !!data && data.stores.some(
 			(store) =>
@@ -378,39 +543,17 @@
 		);
 	}
 
-	async function findLegacyWorldsDb() {
-		const names = new Set(["worlds"]);
-		if (indexedDB.databases) {
-			try {
-				for (const entry of await indexedDB.databases()) {
-					if (!entry || !entry.name || entry.name === DB_NAME) continue;
-					if (!/world/i.test(entry.name)) continue;
-					names.add(entry.name);
-				}
-			} catch {}
-		}
-		for (const name of names) {
-			const data = await snapshot(name);
-			if (looksLikeWorldDb(data) && data.stores.some((store) => store.records.length > 0)) {
-				return { name, data };
-			}
-		}
-		return null;
-	}
-
 	async function migrateOldWorlds() {
 		if (!legacyMigrationAllowed || DB_NAME === OLD_DB_NAME) return false;
-		// Si la base nueva ya tiene mundos, no tocarla. Si esta vacia, buscar
-		// una base antigua (worlds u otra con pinta de mundos) y copiarla.
-		const current = await snapshot(DB_NAME);
-		if (looksLikeWorldDb(current)) return false;
-		const legacy = await findLegacyWorldsDb();
-		if (!legacy) return false;
+		const current = await snapshotDb(DB_NAME);
+		const merged = await snapshot();
+		if (!merged || !hasWorldFiles(merged)) return false;
+		if (countRecords(merged) <= countRecords(current)) return false;
 		try {
-			const migrated = await restore(legacy.data, DB_NAME);
+			const migrated = await restore(merged, DB_NAME);
 			if (migrated) {
-				if (legacy.name !== DB_NAME) await deleteDatabase(legacy.name);
-				console.info("[eaglercraft-cloud] mundos antiguos migrados desde " + legacy.name);
+				await cleanupLegacyDbs();
+				console.info("[eaglercraft-cloud] mundos antiguos fusionados");
 			}
 			return migrated;
 		} catch (err) {
@@ -432,6 +575,7 @@
 		if (result.user && localOwner && localOwner !== result.user) {
 			// El mismo navegador lo ha usado otra cuenta: no mostrar sus mundos.
 			await deleteDatabase(DB_NAME);
+			await cleanupLegacyDbs();
 		}
 		if (result.user) {
 			try {
@@ -439,28 +583,66 @@
 			} catch {}
 		}
 		legacyMigrationAllowed = !result.user || !localOwner || localOwner === result.user;
-		if (!result.data) {
-			// Solo migrar la base antigua si este navegador no pertenece a otra
-			// cuenta. Si es otro usuario, no queremos ensenarle mundos ajenos.
-			if (legacyMigrationAllowed) await migrateOldWorlds();
+		let local = await snapshot();
+		const server = result.data && hasWorldFiles(result.data) ? result.data : null;
+		if (!server) {
+			// El servidor no tiene una copia utilizable. No borrar los mundos
+			// locales: se conservan y la autoguardado los subirá.
+			if (!local && legacyMigrationAllowed) {
+				await migrateOldWorlds();
+				local = await snapshot();
+			}
 			lastHash = "";
 			lastSyncedHash = "";
+			if (local) console.info("[eaglercraft-cloud] copia local conservada");
 			return false;
 		}
+		const serverDigest = await versionOf(server);
+		if (!local) {
+			try {
+				const restored = await restore(server, DB_NAME);
+				if (!restored) {
+					conflict = true;
+					notify("conflict");
+					return false;
+				}
+				lastHash = serverDigest;
+				lastSyncedHash = serverDigest;
+				await cleanupLegacyDbs();
+				console.info("[eaglercraft-cloud] mundo restaurado");
+				return true;
+			} catch (err) {
+				console.warn("[eaglercraft-cloud] no se pudo restaurar", err);
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+		}
 		try {
-			const restored = await restore(result.data);
+			const merged = await mergeSnapshots(server, local);
+			if (!merged || !hasWorldFiles(merged)) {
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+			const mergedDigest = await versionOf(merged);
+			const restored = await restore(merged, DB_NAME);
 			if (!restored) {
 				conflict = true;
 				notify("conflict");
 				return false;
 			}
-			const local = await snapshot();
-			lastHash = local ? await versionOf(local) : "";
-			lastSyncedHash = lastHash;
-			console.info("[eaglercraft-cloud] mundo restaurado");
+			lastHash = mergedDigest === serverDigest ? mergedDigest : "";
+			lastSyncedHash = serverDigest;
+			await cleanupLegacyDbs();
+			console.info(
+				mergedDigest === serverDigest
+					? "[eaglercraft-cloud] mundo restaurado"
+					: "[eaglercraft-cloud] mundos locales fusionados; pendiente de subir",
+			);
 			return true;
 		} catch (err) {
-			console.warn("[eaglercraft-cloud] no se pudo restaurar", err);
+			console.warn("[eaglercraft-cloud] no se pudo fusionar la copia local", err);
 			conflict = true;
 			notify("conflict");
 			return false;
@@ -525,7 +707,7 @@
 				const migrated = await migrateOldWorlds();
 				if (migrated) data = await snapshot();
 			}
-			if (!data) {
+			if (!data || !hasWorldFiles(data)) {
 				if (force) notify("empty");
 				return;
 			}
