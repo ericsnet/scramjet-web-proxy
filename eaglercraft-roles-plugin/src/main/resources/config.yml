@@ -1,11 +1,10 @@
 # Roles de Minecraft segun la cuenta del proxy.
 # El gateway Node envia X-Proxy-User y X-Proxy-Role al servidor Eaglercraft.
-# Estas listas se aplican con PermissionAttachment; anade aqui los nodos de
-# los plugins que instales (Essentials, etc.).
+# Estas listas se aplican con PermissionAttachment.
 #
-# creator: todos los nodos utiles de EssentialsX (incluye exempt y sudo).
-# admin: todos los nodos de EssentialsX menos exempt, sudo, reload, backup.
-# mod: set limitado de moderacion (kick, mute, tp, vanish, socialspy, invsee, jail...).
+# creator: todos los nodos utiles de EssentialsX + LogBlock completo.
+# admin: EssentialsX sin exempt/sudo/reload/backup + LogBlock sin clearlog/hide.
+# mod: moderacion limitada + consulta de LogBlock (sin rollback).
 default-role: user
 roles:
   user:
@@ -77,6 +76,12 @@ roles:
     - essentials.togglejail
     - essentials.jails
     - essentials.jailedplayers
+    - logblock.lookup
+    - logblock.me
+    - logblock.tp
+    - logblock.spawnTools
+    - logblock.tools.tool
+    - logblock.tools.toolblock
   admin:
     prefix: '&a[ADMIN] '
     short-prefix: '&a[A]'
@@ -573,6 +578,13 @@ roles:
     - essentials.playtime.others
     - essentials.teleport.cooldown.bypass.tpa
     - essentials.teleport.cooldown.bypass.back
+    - logblock.lookup
+    - logblock.rollback
+    - logblock.tp
+    - logblock.me
+    - logblock.spawnTools
+    - logblock.tools.tool
+    - logblock.tools.toolblock
   creator:
     prefix: '&9[creador] '
     short-prefix: '&9[cr]'
@@ -1083,3 +1095,13 @@ roles:
     - essentials.teleport.cooldown.bypass.tpa
     - essentials.teleport.cooldown.bypass.back
     - essentials.exempt
+    - logblock.lookup
+    - logblock.rollback
+    - logblock.clearlog
+    - logblock.hide
+    - logblock.tp
+    - logblock.me
+    - logblock.ignoreRestrictions
+    - logblock.spawnTools
+    - logblock.tools.tool
+    - logblock.tools.toolblock
