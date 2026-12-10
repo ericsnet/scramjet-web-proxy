@@ -344,6 +344,8 @@ async function runSupportAi(channel, username, text) {
 		};
 		state.lastAt = new Date().toISOString();
 		state.lastError = null;
+		channel.support.node = "ai";
+		channel.support.status = "ai";
 		dirty = true;
 		scheduleSave();
 		postBotMessage(channel.id, result.reply, {
@@ -362,6 +364,10 @@ async function runSupportAi(channel, username, text) {
 		scheduleSave();
 		const rateLimited = error?.code === "slow" || error?.code === "limit";
 		if (rateLimited) {
+			channel.support.node = "ai";
+			channel.support.status = "ai";
+			dirty = true;
+			scheduleSave();
 			postBotMessage(
 				channel.id,
 				"Espera un momento antes de volver a consultar la IA. Si tienes prisa, puedo pasarte con una persona.",

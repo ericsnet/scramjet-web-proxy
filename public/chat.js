@@ -2146,6 +2146,7 @@
 			if (Number(data.maxLength) > 0) maxLength = Number(data.maxLength);
 			if (input && Number(input.maxLength) !== maxLength) input.maxLength = maxLength;
 			if (counter) counter.textContent = String((input?.value || "").length);
+			syncCurrentSupportOptions();
 			if (rebuilt) insertUnreadDivider();
 			const shouldStick = forceScroll || stickToBottom;
 			forceScroll = false;
@@ -2195,6 +2196,10 @@
 			group.hidden = escalated || (!!currentNode && group.dataset.supportNode !== currentNode);
 		}
 	}
+	function syncCurrentSupportOptions() {
+		const channel = channelsCache.find((item) => item.id === channelId);
+		if (channel) syncSupportOptions(channel);
+	}
 	function updateHeader() {
 		const channel = channelsCache.find((item) => item.id === channelId);
 		if (!channel) return;
@@ -2224,6 +2229,8 @@
 		}
 		box.dataset.supportStatus =
 			channel.type === "support" ? channel.support?.status || "" : "";
+		box.dataset.supportNode =
+			channel.type === "support" ? channel.support?.node || "" : "";
 		syncSupportOptions(channel);
 		if (channelName) channelName.textContent = channel.name;
 		if (channelMeta) {
@@ -3170,6 +3177,7 @@
 				if (data.message) appendMessages([data.message]);
 				await refresh();
 				await refreshChannels();
+				syncCurrentSupportOptions();
 				scrollBottom(true);
 			} catch (error) {
 				showError(error.message, { islandShown: error.islandShown });
@@ -3225,6 +3233,7 @@
 				if (data.message) appendMessages([data.message]);
 				if (Array.isArray(data.supportMessages)) appendMessages(data.supportMessages);
 				await refreshChannels();
+				syncCurrentSupportOptions();
 				scrollBottom(true);
 			} catch (error) {
 				showError(error.message);
