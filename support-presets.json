@@ -36,9 +36,25 @@
     "explain": "El proxy puede fallar por caché del navegador o por una web externa caída. Recargar sin caché suele resolver lo primero.",
     "options": [
       { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
-      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "error_proxy_detail" },
       { "value": "explain", "label": "No entiendo", "next": "#explain" }
     ]
+  },
+  "error_proxy_detail": {
+    "area": "admin",
+    "prompt": "¿Qué parte del proxy falla?",
+    "options": [
+      { "value": "all", "label": "No carga ninguna web", "next": "error_proxy_ai" },
+      { "value": "one", "label": "Una web concreta", "next": "error_proxy_ai" },
+      { "value": "login", "label": "El login", "next": "error_proxy_ai" },
+      { "value": "chat", "label": "El chat", "next": "error_proxy_ai" },
+      { "value": "other", "label": "Otro", "next": "error_proxy_ai" }
+    ]
+  },
+  "error_proxy_ai": {
+    "area": "admin",
+    "action": "ai",
+    "prompt": "¿Qué mensaje o error aparece? Cuéntame también si falla solo en esa web o en todas."
   },
   "error_nas": {
     "area": "admin",

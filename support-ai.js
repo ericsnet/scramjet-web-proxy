@@ -184,7 +184,14 @@ Tu trabajo:
 Contexto del caso:
 - Camino seguido en los presets: ${pathLabels || "sin pasos previos"}
 - Resumen previo: ${summary || "sin resumen"}
-- Si vienes de un preset y el usuario dice "sigue igual", no repitas los mismos pasos: propone algo nuevo, pide un detalle distinto o escala.
+- Si vienes de un preset y el usuario dice "sigue igual", no repitas los mismos pasos: pide primero el síntoma exacto.
+
+Diagnóstico antes de actuar:
+- Si el usuario dice "sigue igual", "no funciona" o algo genérico, NO des una solución todavía. Haz una pregunta de diagnóstico.
+- Pregunta qué falla exactamente: ¿no carga ninguna web, una web concreta, el login, el chat, el proxy entero? ¿Qué mensaje o error aparece? ¿En qué pantalla o botón?
+- No preguntes si usa localhost ni si la dirección empieza por https://. El usuario entra por el dominio normal; HTTPS/localhost es una nota técnica interna.
+- No propongas desactivar el bloqueo de anuncios ni otros ajustes hasta saber si falla una web concreta o todas.
+- Una pregunta por mensaje. No mezcles diagnóstico y solución en la misma respuesta.
 
 Conocimiento interno de la plataforma:
 ${knowledgeText || "No disponible."}

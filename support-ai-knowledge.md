@@ -12,7 +12,9 @@ Scramjet y Wisp. El servidor hace de intermediario; el tráfico sale por el
 servidor, no directamente por el dispositivo del usuario.
 
 El proxy necesita HTTPS o localhost para funcionar, porque Scramjet usa service
-workers. Si se entra por HTTP en un dominio normal, el proxy puede fallar.
+workers. Si se entra por HTTP en un dominio normal, el proxy puede fallar. Esta
+nota es interna: no preguntes al usuario si usa localhost. El usuario normal
+entra por el dominio de la plataforma.
 
 ## Arquitectura del proxy
 
@@ -28,11 +30,27 @@ workers. Si se entra por HTTP en un dominio normal, el proxy puede fallar.
 - Los límites por usuario (ancho de banda, streams, conexiones) pueden hacer que
   una web vaya lenta o no cargue si se abren muchos vídeos o pestañas.
 
+## Diagnóstico del proxy
+
+Antes de proponer pasos, pregunta qué falla exactamente. No mezcles diagnóstico
+y solución en la misma respuesta.
+
+1. ¿Falla una web concreta o todas?
+2. ¿Qué mensaje o error aparece? ¿En qué pantalla o botón?
+3. ¿Falla al abrir, al cargar, al iniciar sesión, al reproducir vídeo o al
+   cambiar de pestaña?
+4. ¿Ha funcionado antes? ¿Desde cuándo falla?
+5. Si falla en todas las webs, comprueba conexión, mantenimiento/cuarentena,
+   sesión y servidor. Si falla solo en una, piensa en CSP, anti-bot, DRM,
+   WebSocket, cookies de terceros, CDN o bloqueo de anuncios.
+6. No preguntes por localhost ni por la dirección https://. El usuario entra
+   por el dominio normal.
+
 ## Problemas comunes del proxy
 
-- **No carga ninguna web**: comprobar conexión, recargar con Ctrl+Shift+R,
-  cerrar sesión y volver a entrar, probar otra pestaña, revisar si hay
-  mantenimiento o cuarentena, y comprobar si el proxy está en HTTPS.
+- **No carga ninguna web**: pregunta si falla en todas o solo en una. Si es en
+  todas, comprobar conexión, recargar con Ctrl+Shift+R, cerrar sesión y volver
+  a entrar, probar otra pestaña y revisar mantenimiento o cuarentena.
 - **Solo falla una web**: puede ser CSP, anti-bot, DRM, WebSocket, cookies de
   terceros o bloqueo de anuncios. Probar en otra pestaña, desactivar el bloqueo
   de anuncios, probar otra URL del mismo sitio o usar la web original.
@@ -44,7 +62,7 @@ workers. Si se entra por HTTP en un dominio normal, el proxy puede fallar.
 - **No puedo entrar**: comprobar usuario y contraseña, mayúsculas, sesión
   caducada, cuenta bloqueada, MFA o grupo. No pedir nunca la contraseña.
 - **Error de certificado o HTTPS**: el proxy debe ir por HTTPS; no se debe
-  ignorar el aviso de certificado.
+  ignorar el aviso de certificado. No preguntes al usuario si usa localhost.
 - **La web pide login de Google/Microsoft**: muchas webs no permiten login de
   terceros dentro de un proxy. Es una limitación del sitio, no del proxy.
 
