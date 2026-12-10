@@ -2964,7 +2964,8 @@
 		supportClear.disabled = true;
 		try {
 			const data = await request("/api/chat/support/clear", { method: "POST" });
-			location.href = `/chat?channel=${encodeURIComponent(data.channelId || "general")}&ok=support_cleared`;
+			const ok = data.ticketIds?.length ? "support_cleared_ticket" : "support_cleared";
+			location.href = `/chat?channel=${encodeURIComponent(data.channelId || "general")}&ok=${ok}`;
 		} catch (error) {
 			supportClear.disabled = false;
 			showError(error.message);

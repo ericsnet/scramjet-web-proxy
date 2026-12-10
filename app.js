@@ -3875,7 +3875,9 @@ app.get("/chat", requireFeature("chat"), (req, res) => {
 						? "El caso de soporte se ha descartado y su conversación se ha borrado."
 						: req.query.ok === "support_cleared"
 							? "Has limpiado la conversación de soporte. Empiezas de cero."
-							: friendNotices[req.query.ok] || "";
+							: req.query.ok === "support_cleared_ticket"
+								? "Has limpiado la conversación y cancelado el ticket de soporte. Empiezas de cero."
+								: friendNotices[req.query.ok] || "";
 	const error = CHAT_ERRORS[req.query.error] || FRIEND_ERRORS[req.query.error] || "";
 	const roles = chatUserMeta();
 	const channels = settings.chatEnabled
@@ -4275,7 +4277,7 @@ app.post("/api/chat/support/clear", sameOrigin, (req, res) => {
 	broadcastSupportRemoved(result.owner, result.deletedChannelId, "discarded", {
 		skipOwner: true,
 	});
-	res.json({ ok: true, channelId: result.channelId });
+	res.json({ ok: true, channelId: result.channelId, ticketIds: result.ticketIds || [] });
 });
 
 app.post("/api/chat/messages/:id/edit", sameOrigin, (req, res) => {
