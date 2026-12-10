@@ -75,8 +75,8 @@ body.lfic-island #lyrics-drawer.fullscreen {
 .lfic-player {
 	display: block;
 	box-sizing: border-box;
-	width: min(320px, 92vw);
-	max-width: min(340px, 92vw);
+	width: min(340px, 92vw);
+	max-width: min(380px, 92vw);
 	color: #fff;
 	font-family: var(--font-ui, sans-serif);
 	text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
@@ -85,7 +85,7 @@ body.lfic-island #lyrics-drawer.fullscreen {
 }
 
 .lfic-player.is-open {
-	width: min(340px, 92vw);
+	width: min(380px, 92vw);
 }
 
 .lfic-summary {
@@ -95,7 +95,8 @@ body.lfic-island #lyrics-drawer.fullscreen {
 	box-sizing: border-box;
 	width: 100%;
 	min-height: 44px;
-	padding: 9px 12px;
+	padding: 10px 12px;
+	padding-inline: 12px 20px;
 	border: 0;
 	border-radius: inherit;
 	background: transparent;
@@ -138,7 +139,24 @@ body.lfic-island #lyrics-drawer.fullscreen {
 
 /* Contenido completo, solo al expandir. */
 .lfic-expanded {
-	padding: 0 12px 10px;
+	padding: 2px 20px 20px;
+}
+
+.lfic-player.is-open .lfic-expanded {
+	animation: lfic-reveal 450ms 90ms var(--dynaura-spring, cubic-bezier(0.34, 1.45, 0.64, 1)) both;
+}
+
+@keyframes lfic-reveal {
+	from {
+		opacity: 0;
+		filter: blur(6px);
+		transform: translateY(-6px);
+	}
+	to {
+		opacity: 1;
+		filter: none;
+		transform: none;
+	}
 }
 
 .lfic-meta {
@@ -257,7 +275,7 @@ body.lfic-island #lyrics-drawer.fullscreen {
 }
 
 .lfic-btn[aria-pressed="true"] {
-	background: rgba(255, 255, 255, 0.2);
+	background: rgba(255, 255, 255, 0.15);
 }
 
 .lfic-play {
@@ -339,6 +357,7 @@ body.lfic-island #lyrics-drawer.fullscreen {
 	.lfic-summary {
 		min-height: 46px;
 		padding: 10px 12px;
+		padding-inline: 12px 20px;
 	}
 
 	.lfic-btn {

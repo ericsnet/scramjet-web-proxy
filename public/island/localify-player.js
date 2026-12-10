@@ -62,6 +62,8 @@
 
 	let shown = false;
 	let open = false;
+	let pinned = false;
+	let hoverTimer = 0;
 	let shownTitle = "";
 	let shownCover = "";
 	let shownArtist = "";
@@ -227,6 +229,7 @@
 		}
 		syncControls();
 		syncProgress();
+		syncIslandSize();
 	};
 
 	const markHeader = (force = false) => {
@@ -244,6 +247,7 @@
 
 	const show = () => {
 		if (shown && document.querySelector(".lfic-player")) return;
+		lastIslandSize = "";
 		const app = window.ProxyIsland;
 		if (!app?.dynaura?.custom) return;
 		shown = true;
@@ -260,16 +264,34 @@
 	const hide = () => {
 		if (!shown) return;
 		shown = false;
+		lastIslandSize = "";
 		document.body.classList.remove("lfic-island");
 		try {
 			window.ProxyIsland?.dynaura?.dismiss?.("localify-player");
 		} catch {}
 	};
 
-	const setOpen = (next) => {
+	let lastIslandSize = "";
+	const syncIslandSize = () => {
+		const island = root.closest(".dynaura-island");
+		if (!island) return;
+		const width = root.offsetWidth;
+		const height = summary.offsetHeight + (open ? expanded.offsetHeight : 0);
+		const key = `${width}x${height}`;
+		if (!width || !height || key === lastIslandSize) return;
+		lastIslandSize = key;
+		island.style.width = `${width}px`;
+		island.style.height = `${height}px`;
+		island.style.borderRadius = `${Math.min(height / 2, 32)}px`;
+	};
+
+	const setOpen = (next, pin = null) => {
 		open = Boolean(next);
-		root.classList.toggle("is-open", open);
+		if (pin !== null) pinned = Boolean(pin);
+		if (!open) pinned = false;
 		expanded.hidden = !open;
+		root.classList.toggle("is-open", open);
+		syncIslandSize();
 		summary.setAttribute("aria-expanded", String(open));
 		summary.setAttribute("aria-label", open ? "Cerrar controles de música" : "Abrir controles de música");
 		const main = document.querySelector(".main");
@@ -279,6 +301,7 @@
 		}
 		if (open) syncExpanded();
 		else markHeader();
+		syncIslandSize();
 	};
 
 	const syncSummary = () => {
@@ -303,10 +326,25 @@
 	summary.addEventListener("click", (event) => {
 		event.preventDefault();
 		event.stopPropagation();
-		setOpen(!open);
+		if (!open) setOpen(true, true);
+		else if (!pinned) pinned = true;
+		else setOpen(false, false);
 	});
 
+	root.addEventListener("pointerenter", (event) => {
+		if (event.pointerType !== "mouse" || open) return;
+		clearTimeout(hoverTimer);
+		hoverTimer = setTimeout(() => setOpen(true, false), 180);
+	});
+	root.addEventListener("pointerleave", (event) => {
+		if (event.pointerType !== "mouse") return;
+		clearTimeout(hoverTimer);
+		if (open && !pinned) setOpen(false, false);
+	});
 	root.addEventListener("pointerdown", (event) => {
+		if (event.pointerType === "mouse" && open && !event.target.closest(".lfic-summary")) {
+			pinned = true;
+		}
 		if (event.target.closest("button, input, .lfic-track")) event.stopPropagation();
 	});
 	root.addEventListener("keydown", (event) => {
