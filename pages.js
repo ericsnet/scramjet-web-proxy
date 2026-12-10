@@ -2397,7 +2397,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
           src="${esc(gamePath)}"
           title="${esc(game.title)}"
           tabindex="0"
-          allow="autoplay; fullscreen; gamepad; clipboard-write"
+          allow="autoplay; fullscreen; gamepad; clipboard-write; microphone"
           allowfullscreen
           referrerpolicy="no-referrer"
         ></iframe>
