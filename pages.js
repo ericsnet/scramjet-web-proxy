@@ -163,6 +163,10 @@ function userAvatar(name, icon, className = "user-avatar", role = "user") {
 	return `<span class="${esc(className)}" data-role="${roleKey}" style="background:var(--role-${roleKey})">${image}</span>`;
 }
 
+function botAvatar(className = "chat-msg-avatar chat-bot-avatar") {
+	return `<span class="${esc(className)}" data-role="bot" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/><path d="M2 13h2M20 13h2"/></svg></span>`;
+}
+
 function profileLink(name, className = "profile-link", label = name) {
 	return `<a class="${esc(className)}" href="/u/${encodeURIComponent(name)}" onclick="event.stopPropagation()">${esc(label)}</a>`;
 }
@@ -3385,19 +3389,33 @@ export function chatPage({
 			).length;
 			return `${count} en línea`;
 		}
+		if (channel.type === "support") return "bot";
+		if (channel.type === "staff") return "staff";
 		return onlineSet.has(String(channel.presenceName || channel.name).toLowerCase())
 			? "en línea"
 			: "desconectado";
 	};
 	const channelItems = channels
+		.filter(
+			(channel) =>
+				!(
+					channel.type === "support" &&
+					String(channel.owner || "").toLowerCase() === current.toLowerCase()
+				),
+		)
 		.map(
 			(channel) => `<button type="button" class="chat-channel-item${channel.id === currentChannel ? " active" : ""}" data-channel-id="${esc(channel.id)}">
   <span class="chat-channel-avatar">${channelAvatar(channel)}</span>
-  <span class="chat-channel-text"><strong>${esc(channel.name)}</strong><small>${channel.type === "public" ? "Canal público" : channel.type === "class" ? "Grupo de clase" : channel.type === "group" ? "Grupo" : "Privado"}${channelPresence(channel) ? ` · <span class="chat-channel-presence">${esc(channelPresence(channel))}</span>` : ""}</small></span>
+  <span class="chat-channel-text"><strong>${esc(channel.name)}</strong><small>${channel.type === "public" ? "Canal público" : channel.type === "class" ? "Grupo de clase" : channel.type === "group" ? "Grupo" : channel.type === "support" ? "Soporte privado" : channel.type === "staff" ? "Canal de staff" : "Privado"}${channelPresence(channel) ? ` · <span class="chat-channel-presence">${esc(channelPresence(channel))}</span>` : ""}</small></span>
   ${channel.unread ? `<span class="chat-unread">${channel.unread > 99 ? "99+" : channel.unread}</span>` : ""}
 </button>`,
 		)
 		.join("");
+	const supportSpotlight = `<a class="chat-support-spotlight" href="/chat/soporte">
+  ${botAvatar("chat-support-spotlight-icon")}
+  <span class="chat-support-spotlight-text"><strong>Soporte</strong><small>Privado · bot</small></span>
+  <span class="chat-support-spotlight-badge">BOT</span>
+</a>`;
 	const currentInfo = channels.find((channel) => channel.id === currentChannel) || channels[0] || { name: "General", type: "public" };
 	const channelMeta =
 		currentInfo.type === "public"
@@ -3406,7 +3424,11 @@ export function chatPage({
 				? `Grupo de clase · ${currentInfo.members?.length || 0} miembros`
 				: currentInfo.type === "group"
 					? `Grupo · ${currentInfo.members?.length || 0} miembros`
-					: "Chat privado";
+					: currentInfo.type === "support"
+						? "Soporte privado · bot"
+						: currentInfo.type === "staff"
+							? "Canal de staff"
+							: "Chat privado";
 	const currentAliasTarget =
 		currentInfo.type === "dm"
 			? currentInfo.aliasTarget ||
@@ -3495,12 +3517,15 @@ export function chatPage({
 		.map((m, index) => {
 			const role = String(m.role || "user");
 			const own = String(m.username).toLowerCase() === current.toLowerCase();
+			const bot =
+				!!m.bot || String(m.username || "").toLowerCase() === "soporte";
 			const previous = messages[index - 1];
 			const grouped =
 				!!previous &&
 				String(previous.username).toLowerCase() === String(m.username).toLowerCase() &&
 				new Date(m.at).getTime() - new Date(previous.at).getTime() < 5 * 60 * 1000;
 			const canDeleteMessage =
+				!bot &&
 				enabled &&
 				(canDelete || (!isStaffRole(user?.role) && allowDelete && own));
 			const attachment = m.attachment
@@ -3519,6 +3544,45 @@ export function chatPage({
 							return `<button type="button" class="chat-poll-option${mine ? " mine" : ""}" data-chat-vote="${index}"><span>${esc(option.text)}</span><b>${option.votes?.length || 0}</b></button>`;
 						})
 						.join("")}</div>`
+				: "";
+			const supportOptions =
+				Array.isArray(m.support?.options) && m.support.options.length
+					? `<div class="chat-support-options" data-support-node="${esc(m.support.node || "")}">${m.support.options
+							.map(
+								(option) =>
+									`<button type="button" class="chat-support-option" data-support-choice="${esc(option.value)}" data-support-label="${esc(option.label)}">${esc(option.label)}</button>`,
+							)
+							.join("")}</div>`
+					: "";
+			const ticketStatus = String(m.ticket?.status || "open");
+			const ticketFinished =
+				ticketStatus === "closed" || ticketStatus === "discarded";
+			const ticketStatusLabel =
+				ticketStatus === "in_progress"
+					? "en curso"
+					: ticketStatus === "closed"
+						? "cerrado"
+						: ticketStatus === "discarded"
+							? "descartado"
+							: "abierto";
+			const ticketActions =
+				!m.ticket || ticketFinished
+					? ""
+					: `<div class="chat-ticket-actions">
+    ${m.ticket.supportChannelId ? `<a class="small" href="/chat?channel=${encodeURIComponent(m.ticket.supportChannelId)}">Abrir hilo</a>` : ""}
+    <button type="button" class="small" data-ticket-action="claim" data-ticket-id="${esc(m.ticket.id)}">En curso</button>
+    <button type="button" class="small danger" data-ticket-action="close" data-ticket-id="${esc(m.ticket.id)}">Cerrar y borrar</button>
+    <button type="button" class="small danger" data-ticket-action="discard" data-ticket-id="${esc(m.ticket.id)}">Descartar</button>
+  </div>`;
+			const ticketCard = m.ticket
+				? `<div class="chat-ticket" data-ticket-id="${esc(m.ticket.id)}">
+  <div class="chat-ticket-head"><strong>Ticket ${esc(m.ticket.id)}</strong><span class="badge ticket-status-${esc(ticketStatus)}">${esc(ticketStatusLabel)}</span></div>
+  <p class="chat-ticket-summary">${esc(m.ticket.summary || "")}</p>
+  ${ticketActions}
+</div>`
+				: "";
+			const staffReply = m.staffReply
+				? `<div class="chat-staff-by">Respondido por <strong>${esc(m.staffReply.by || "")}</strong>${m.staffReply.area ? ` · ${esc(m.staffReply.area)}` : ""}</div>`
 				: "";
 			const reactions =
 				Object.entries(m.reactions || {})
@@ -3544,25 +3608,34 @@ export function chatPage({
 				? `<span class="chat-seen${m.seen.all ? "" : " unseen"}">${esc(seenText(m.seen))}</span>`
 				: "";
 			const pinBadge = m.pinned ? `<span class="chat-pin-badge" title="Mensaje fijado">${ICON.pin}</span>` : "";
-			const tools = `<div class="chat-msg-tools">
+			const tools = bot ? "" : `<div class="chat-msg-tools">
         <button type="button" class="chat-tool" data-chat-reply="${esc(m.id)}" title="Responder" aria-label="Responder">${ICON.reply}</button>
         ${m.canEdit ? `<button type="button" class="chat-tool" data-chat-edit="${esc(m.id)}" title="Editar" aria-label="Editar">${ICON.edit}</button>` : ""}
         ${m.canPin ? `<button type="button" class="chat-tool" data-chat-pin="${esc(m.id)}" data-pinned="${m.pinned ? "1" : "0"}" title="${m.pinned ? "Desfijar" : "Fijar"}" aria-label="${m.pinned ? "Desfijar" : "Fijar"}">${ICON.pin}</button>` : ""}
         ${canDeleteMessage ? `<button type="button" class="chat-tool danger" data-chat-delete="${esc(m.id)}" title="Eliminar" aria-label="Eliminar">${ICON.trash}</button>` : ""}
       </div>`;
-			return `<article class="chat-message${own ? " own" : ""}${grouped ? " grouped" : ""}${m.pinned ? " pinned" : ""}" data-chat-message data-chat-id="${esc(m.id)}" data-chat-seq="${esc(m.seq)}">
-  ${own ? "" : grouped ? '<span class="chat-msg-avatar-spacer"></span>' : userAvatar(m.displayName || m.username, m.icon, "chat-msg-avatar", m.role)}
+			const authorHtml =
+				own || grouped
+					? ""
+					: bot
+						? `<span class="chat-author chat-bot-author">${esc(m.displayName || "Soporte")}</span><span class="badge bot">BOT</span>`
+						: `<a class="chat-author profile-link" href="/u/${encodeURIComponent(m.username)}">${esc(m.displayName || m.username)}</a>`;
+			return `<article class="chat-message${own ? " own" : ""}${grouped ? " grouped" : ""}${m.pinned ? " pinned" : ""}${bot ? " bot" : ""}${m.ticket ? " ticket-message" : ""}" data-chat-message data-chat-id="${esc(m.id)}" data-chat-seq="${esc(m.seq)}">
+  ${own ? "" : grouped ? '<span class="chat-msg-avatar-spacer"></span>' : bot ? botAvatar() : userAvatar(m.displayName || m.username, m.icon, "chat-msg-avatar", m.role)}
   <div class="chat-bubble">
     ${replyQuote}
     <div class="chat-meta">
-      ${own || grouped ? "" : `<a class="chat-author profile-link" href="/u/${encodeURIComponent(m.username)}">${esc(m.displayName || m.username)}</a>`}
-      ${grouped ? "" : roleBadge(role, m.roles)}
+      ${authorHtml}
+      ${grouped || bot ? "" : roleBadge(role, m.roles)}
       ${pinBadge}
       <time datetime="${esc(m.at)}">${esc(fmtChatDate(m.at, settings.timezone))}</time>
       ${edited}
       ${seen}
     </div>
-    ${m.text ? `<p class="chat-text">${formatText(m.text)}</p>` : ""}
+    ${m.ticket ? "" : m.text ? `<p class="chat-text">${formatText(m.text)}</p>` : ""}
+    ${staffReply}
+    ${ticketCard}
+    ${supportOptions}
     ${attachment}
     ${m.song && !m.attachment?.song ? songPanelMarkup(m.song, m) : ""}
     ${poll}
@@ -3620,6 +3693,7 @@ export function chatPage({
       <div class="chat-sidebar-brand"><span class="chat-sidebar-mark">${ICON.chat}</span><div><strong>${esc(chatDisplayTitle)}</strong><small>Canales y mensajes</small></div></div>
       <button type="button" class="chat-sidebar-close" id="chat-sidebar-close" aria-label="Cerrar canales">×</button>
     </div>
+    ${supportSpotlight}
     <div class="chat-sidebar-label">Conversaciones</div>
     <div class="chat-channel-list" id="chat-channel-list">${channelItems}</div>
   </aside>

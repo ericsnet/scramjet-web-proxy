@@ -386,6 +386,12 @@ import {
 	getChatAlias,
 	setChatAlias,
 	getChatChannel,
+	startSupportChat,
+	handleSupportMessage,
+	staffReplyToSupport,
+	claimSupportTicket,
+	closeSupportTicket,
+	getSupportTicket,
 	clearChat,
 	flushChat,
 	touchChat,
@@ -1563,7 +1569,12 @@ function enrichChatMessage(message, user, meta) {
 	const ownAndRecent =
 		own && Date.now() - new Date(message.at).getTime() <= 15 * 60 * 1000;
 	const moderator = isChatModerator(user);
-	const displayName = getChatAlias(user?.username, message.username) || message.username;
+	const bot =
+		!!message.bot ||
+		String(message.username || "").toLowerCase() === "soporte";
+	const displayName =
+		message.displayName ||
+		(bot ? "Soporte" : getChatAlias(user?.username, message.username) || message.username);
 	const replyTo = message.replyTo
 		? {
 				...message.replyTo,
@@ -1576,17 +1587,19 @@ function enrichChatMessage(message, user, meta) {
 		...message,
 		displayName,
 		replyTo,
-		role: entry.role || "user",
-		roles: entry.roles || [entry.role || "user"],
+		role: bot ? "bot" : entry.role || "user",
+		roles: bot ? ["bot"] : entry.roles || [entry.role || "user"],
 		icon: entry.icon || null,
+		bot,
 		canDelete:
-			isAdminRole(user?.role) ||
-			(!isStaffRole(user?.role) &&
-				!!getSettings().chatAllowUserDelete &&
-				own),
-		canEdit: ownAndRecent,
-		canPin: moderator,
-		seen: getChatSeen(message, user?.username),
+			!bot &&
+			(isAdminRole(user?.role) ||
+				(!isStaffRole(user?.role) &&
+					!!getSettings().chatAllowUserDelete &&
+					own)),
+		canEdit: !bot && ownAndRecent,
+		canPin: !bot && moderator,
+		seen: bot ? null : getChatSeen(message, user?.username),
 	};
 }
 
@@ -3740,15 +3753,27 @@ function broadcastChatUpdate(message) {
 		username: message.username,
 		at: message.at,
 	};
-	if (channel.type === "public") {
-		for (const username of [...sessionStreams.keys()]) {
+	for (const username of [...sessionStreams.keys()]) {
+		if (isChannelMember(username, channel.id)) {
 			sendUserEvent(username, "chat-update", payload);
 		}
-		return;
 	}
-	for (const member of channel.members || []) {
-		sendUserEvent(member, "chat-update", payload);
+}
+
+function broadcastSupportRemoved(owner, channelId, reason) {
+	if (!owner || !channelId) return;
+	const payload = {
+		channelId,
+		owner,
+		reason: String(reason || "closed"),
+	};
+	const recipients = new Set([String(owner).toLowerCase()]);
+	for (const entry of listUsers()) {
+		if (["creator", "admin", "moderator"].includes(entry.role)) {
+			recipients.add(String(entry.username || "").toLowerCase());
+		}
 	}
+	for (const name of recipients) sendUserEvent(name, "chat-channel-removed", payload);
 }
 
 async function notifyChatMessage(message, sender) {
@@ -3817,6 +3842,16 @@ async function notifyChatMessage(message, sender) {
 	}
 }
 
+app.get(["/chat/soporte", "/chat/support"], requireFeature("chat"), (req, res) => {
+	const channel = startSupportChat(req.user.username);
+	const closed = req.query.closed
+		? req.query.discarded
+			? "&ok=support_discarded"
+			: "&ok=support_closed"
+		: "";
+	res.redirect(303, `/chat?channel=${encodeURIComponent(channel.id)}${closed}`);
+});
+
 app.get("/chat", requireFeature("chat"), (req, res) => {
 	const settings = getSettings();
 	const canModerate = isChatModerator(req.user);
@@ -3832,7 +3867,11 @@ app.get("/chat", requireFeature("chat"), (req, res) => {
 			? "Mensaje enviado."
 			: req.query.ok === "deleted"
 				? "Mensaje eliminado."
-				: friendNotices[req.query.ok] || "";
+				: req.query.ok === "support_closed"
+					? "El caso de soporte se ha cerrado y su conversación se ha borrado."
+					: req.query.ok === "support_discarded"
+						? "El caso de soporte se ha descartado y su conversación se ha borrado."
+						: friendNotices[req.query.ok] || "";
 	const error = CHAT_ERRORS[req.query.error] || FRIEND_ERRORS[req.query.error] || "";
 	const roles = chatUserMeta();
 	const channels = settings.chatEnabled
@@ -4098,6 +4137,7 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 			message: CHAT_ERRORS.channel_required,
 		});
 	}
+	const supportChoice = String(req.body.supportChoice || "").trim();
 	const result = postChatMessage(req.user.username, req.body.text, {
 		channelId: requestedChannel,
 		attachmentId: String(req.body.attachment || ""),
@@ -4127,8 +4167,100 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 	}
 	broadcastChatUpdate(result.message);
 	notifyChatMessage(result.message, req.user.username).catch(() => {});
+	const support = handleSupportMessage(requestedChannel, req.user.username, {
+		text: String(req.body.text || ""),
+		supportChoice,
+	});
+	const supportMessages = Array.isArray(support.messages) ? support.messages : [];
+	for (const supportMessage of supportMessages) {
+		broadcastChatUpdate(supportMessage);
+		notifyChatMessage(supportMessage, supportMessage.username).catch(() => {});
+	}
+	if (support.deletedChannelId) {
+		broadcastSupportRemoved(
+			support.owner || req.user.username,
+			support.deletedChannelId,
+			"closed",
+		);
+	}
 	if (!json) return res.redirect(303, "/chat?ok=sent");
-	res.status(201).json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
+	res.status(201).json({
+		message: enrichChatMessage(result.message, req.user, chatUserMeta()),
+		supportMessages: supportMessages.map((message) =>
+			enrichChatMessage(message, req.user, chatUserMeta()),
+		),
+	});
+});
+
+app.get("/api/chat/tickets/:id", sameOrigin, (req, res) => {
+	const ticket = getSupportTicket(req.params.id);
+	if (!ticket) return res.status(404).json({ error: "notfound" });
+	const role = req.user.role;
+	const allowed =
+		role === "creator" ||
+		role === "admin" ||
+		(role === "moderator" && ticket.area === "mod");
+	if (!allowed) return res.status(403).json({ error: "forbidden" });
+	res.set("Cache-Control", "no-store");
+	res.json({ ticket });
+});
+
+app.post("/api/chat/tickets/:id/reply", sameOrigin, (req, res) => {
+	const result = staffReplyToSupport(
+		req.params.id,
+		req.user.username,
+		String(req.body.text || ""),
+	);
+	if (result.error) {
+		return res
+			.status(result.error === "forbidden" ? 403 : result.error === "closed" ? 409 : 404)
+			.json({
+				error: result.error,
+				message:
+					result.error === "forbidden"
+						? "No tienes permisos para responder a este ticket."
+						: result.error === "closed"
+							? "El ticket ya está cerrado."
+							: "El ticket no existe.",
+			});
+	}
+	broadcastChatUpdate(result.message);
+	notifyChatMessage(result.message, result.message.username).catch(() => {});
+	res.json({
+		ok: true,
+		ticket: result.ticket,
+		message: enrichChatMessage(result.message, req.user, chatUserMeta()),
+	});
+});
+
+app.post("/api/chat/tickets/:id/claim", sameOrigin, (req, res) => {
+	const result = claimSupportTicket(req.params.id, req.user.username);
+	if (result.error) {
+		return res
+			.status(result.error === "forbidden" ? 403 : result.error === "closed" ? 409 : 404)
+			.json({ error: result.error });
+	}
+	res.json({ ok: true, ticket: result.ticket });
+});
+
+function closeTicketRoute(req, res, discard) {
+	const result = closeSupportTicket(req.params.id, req.user.username, { discard });
+	if (result.error) {
+		return res.status(result.error === "forbidden" ? 403 : 404).json({ error: result.error });
+	}
+	for (const message of result.cardMessages || []) {
+		broadcastChatUpdate(message);
+	}
+	broadcastSupportRemoved(result.owner, result.deletedChannelId, result.ticket.status);
+	res.json({ ok: true, ticket: result.ticket });
+}
+
+app.post("/api/chat/tickets/:id/close", sameOrigin, (req, res) => {
+	closeTicketRoute(req, res, false);
+});
+
+app.post("/api/chat/tickets/:id/discard", sameOrigin, (req, res) => {
+	closeTicketRoute(req, res, true);
 });
 
 app.post("/api/chat/messages/:id/edit", sameOrigin, (req, res) => {

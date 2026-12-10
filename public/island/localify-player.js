@@ -246,6 +246,7 @@
 	};
 
 	const show = () => {
+		if (notificationActive) return;
 		if (shown && document.querySelector(".lfic-player")) return;
 		lastIslandSize = "";
 		const app = window.ProxyIsland;
@@ -303,6 +304,39 @@
 		else markHeader();
 		syncIslandSize();
 	};
+
+	let notificationTimer = 0;
+	let notificationActive = false;
+	const suppressForNotification = () => {
+		if (!realTrack() || !shown) return;
+		notificationActive = true;
+		if (open) setOpen(false, false);
+		hide();
+		clearInterval(notificationTimer);
+		let tries = 0;
+		notificationTimer = setInterval(() => {
+			tries += 1;
+			const island = document.querySelector(".dynaura-island");
+			const active =
+				island &&
+				!island.hidden &&
+				island.dataset.open === "true" &&
+				!island.querySelector(".lfic-player");
+			if (active && tries <= 120) return;
+			clearInterval(notificationTimer);
+			notificationTimer = 0;
+			notificationActive = false;
+			if (realTrack()) {
+				shown = false;
+				show();
+			}
+		}, 250);
+	};
+	window.addEventListener("proxyisland:notify", (event) => {
+		const type = event.detail?.type;
+		if (!type || type === "custom") return;
+		suppressForNotification();
+	});
 
 	const lyricsDrawer = $("#lyrics-drawer");
 	const syncLyricsMode = () => {

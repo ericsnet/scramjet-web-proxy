@@ -67,6 +67,13 @@
 			} catch {}
 			window.dispatchEvent(new CustomEvent("inici:chat-update", { detail }));
 		});
+		source.addEventListener("chat-channel-removed", (event) => {
+			let detail = {};
+			try {
+				detail = JSON.parse(event.data) || {};
+			} catch {}
+			window.dispatchEvent(new CustomEvent("inici:chat-channel-removed", { detail }));
+		});
 	}
 
 	async function verify() {

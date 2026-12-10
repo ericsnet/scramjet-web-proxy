@@ -106,6 +106,7 @@
 		reply: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17 4 12l5-5"/><path d="M4 12h9a7 7 0 0 1 7 7"/></svg>`,
 		edit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 		trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m6 6 1 14h10l1-14"/></svg>`,
+		bot: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M12 3v4M9 12h.01M15 12h.01M9 16h6"/><path d="M2 13h2M20 13h2"/></svg>`,
 	};
 	const avatarColor = (name) => {
 		let hash = 0;
@@ -119,7 +120,11 @@
 				? "C"
 				: channel.type === "group"
 					? "G"
-					: String(channel.name || "?").slice(0, 1).toUpperCase();
+					: channel.type === "support"
+						? "S"
+						: channel.type === "staff"
+							? String(channel.name || "?").slice(0, 1).toUpperCase()
+							: String(channel.name || "?").slice(0, 1).toUpperCase();
 
 	function renderChannelAvatar(channel, element) {
 		if (!element) return;
@@ -1280,6 +1285,107 @@
 		}
 		return avatar;
 	}
+	function makeBotAvatar() {
+		const avatar = document.createElement("span");
+		avatar.className = "chat-msg-avatar chat-bot-avatar";
+		avatar.dataset.role = "bot";
+		avatar.innerHTML = ICON.bot;
+		return avatar;
+	}
+
+	function makeSupportOptions(message) {
+		const options = Array.isArray(message.support?.options) ? message.support.options : [];
+		if (!options.length) return null;
+		const wrap = document.createElement("div");
+		wrap.className = "chat-support-options";
+		wrap.dataset.supportNode = String(message.support?.node || "");
+		for (const option of options) {
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "chat-support-option";
+			button.dataset.supportChoice = String(option.value || "");
+			button.dataset.supportLabel = String(option.label || "");
+			button.textContent = String(option.label || "");
+			wrap.appendChild(button);
+		}
+		return wrap;
+	}
+
+	function makeTicketCard(message) {
+		if (!message.ticket) return null;
+		const ticket = message.ticket;
+		const status = String(ticket.status || "open");
+		const statusLabel =
+			status === "in_progress"
+				? "en curso"
+				: status === "closed"
+					? "cerrado"
+					: status === "discarded"
+						? "descartado"
+						: "abierto";
+		const finished = status === "closed" || status === "discarded";
+		const card = document.createElement("div");
+		card.className = "chat-ticket";
+		card.dataset.ticketId = String(ticket.id || "");
+		const head = document.createElement("div");
+		head.className = "chat-ticket-head";
+		const title = document.createElement("strong");
+		title.textContent = `Ticket ${ticket.id || ""}`;
+		const badge = document.createElement("span");
+		badge.className = `badge ticket-status-${status}`;
+		badge.textContent = statusLabel;
+		head.append(title, badge);
+		const summary = document.createElement("p");
+		summary.className = "chat-ticket-summary";
+		summary.textContent = String(ticket.summary || "");
+		card.append(head, summary);
+		if (finished) return card;
+		const actions = document.createElement("div");
+		actions.className = "chat-ticket-actions";
+		if (ticket.supportChannelId) {
+			const open = document.createElement("a");
+			open.className = "small";
+			open.href = `/chat?channel=${encodeURIComponent(ticket.supportChannelId)}`;
+			open.textContent = "Abrir hilo";
+			actions.appendChild(open);
+		}
+		const claim = document.createElement("button");
+		claim.type = "button";
+		claim.className = "small";
+		claim.dataset.ticketAction = "claim";
+		claim.dataset.ticketId = String(ticket.id || "");
+		claim.textContent = "En curso";
+		const close = document.createElement("button");
+		close.type = "button";
+		close.className = "small danger";
+		close.dataset.ticketAction = "close";
+		close.dataset.ticketId = String(ticket.id || "");
+		close.textContent = "Cerrar y borrar";
+		const discard = document.createElement("button");
+		discard.type = "button";
+		discard.className = "small danger";
+		discard.dataset.ticketAction = "discard";
+		discard.dataset.ticketId = String(ticket.id || "");
+		discard.textContent = "Descartar";
+		actions.append(claim, close, discard);
+		card.appendChild(actions);
+		return card;
+	}
+
+	function makeStaffReply(message) {
+		if (!message.staffReply) return null;
+		const line = document.createElement("div");
+		line.className = "chat-staff-by";
+		line.append(document.createTextNode("Respondido por "));
+		const strong = document.createElement("strong");
+		strong.textContent = String(message.staffReply.by || "");
+		line.appendChild(strong);
+		if (message.staffReply.area) {
+			line.append(document.createTextNode(` · ${message.staffReply.area}`));
+		}
+		return line;
+	}
+
 	function seenLabel(count, total) {
 		if (!total) return "";
 		if (total === 1) return count ? "Visto" : "No visto";
@@ -1319,7 +1425,9 @@
 	function makeMessage(message, grouped = false) {
 		const article = document.createElement("article");
 		const own = String(message.username).toLowerCase() === currentUser.toLowerCase();
-		article.className = `chat-message${own ? " own" : ""}${grouped ? " grouped" : ""}${message.pinned ? " pinned" : ""}`;
+		const bot =
+			!!message.bot || String(message.username || "").toLowerCase() === "soporte";
+		article.className = `chat-message${own ? " own" : ""}${grouped ? " grouped" : ""}${message.pinned ? " pinned" : ""}${bot ? " bot" : ""}${message.ticket ? " ticket-message" : ""}`;
 		article.dataset.chatMessage = "";
 		article.dataset.chatId = String(message.id);
 		article.dataset.chatSeq = String(message.seq);
@@ -1327,12 +1435,14 @@
 
 		if (!own && !grouped) {
 			article.appendChild(
-				makeUserAvatar(
-					message.displayName || message.username,
-					message.icon,
-					"chat-msg-avatar",
-					message.role,
-				),
+				bot
+					? makeBotAvatar()
+					: makeUserAvatar(
+							message.displayName || message.username,
+							message.icon,
+							"chat-msg-avatar",
+							message.role,
+						),
 			);
 		} else if (!own) {
 			const spacer = document.createElement("span");
@@ -1347,13 +1457,23 @@
 		const meta = document.createElement("div");
 		meta.className = "chat-meta";
 		if (!own && !grouped) {
-			const author = document.createElement("a");
-			author.className = "chat-author profile-link";
-			author.href = `/u/${encodeURIComponent(message.username)}`;
-			author.textContent = String(message.displayName || message.username);
-			meta.appendChild(author);
+			if (bot) {
+				const author = document.createElement("span");
+				author.className = "chat-author chat-bot-author";
+				author.textContent = String(message.displayName || "Soporte");
+				const botBadge = document.createElement("span");
+				botBadge.className = "badge bot";
+				botBadge.textContent = "BOT";
+				meta.append(author, botBadge);
+			} else {
+				const author = document.createElement("a");
+				author.className = "chat-author profile-link";
+				author.href = `/u/${encodeURIComponent(message.username)}`;
+				author.textContent = String(message.displayName || message.username);
+				meta.appendChild(author);
+			}
 		}
-		const badge = roleBadge(message.role, message.roles);
+		const badge = bot ? null : roleBadge(message.role, message.roles);
 		if (badge && !grouped) meta.appendChild(badge);
 		if (message.pinned) {
 			const pin = document.createElement("span");
@@ -1383,7 +1503,7 @@
 			meta.appendChild(seen);
 		}
 		bubble.appendChild(meta);
-		if (message.text) {
+		if (message.text && !message.ticket) {
 			const text = document.createElement("p");
 			text.className = "chat-text";
 			for (const part of String(message.text).split(/(@[A-Za-z0-9._-]{3,32})/g)) {
@@ -1399,6 +1519,12 @@
 			}
 			bubble.appendChild(text);
 		}
+		const staffReply = makeStaffReply(message);
+		if (staffReply) bubble.appendChild(staffReply);
+		const ticketCard = makeTicketCard(message);
+		if (ticketCard) bubble.appendChild(ticketCard);
+		const supportOptions = makeSupportOptions(message);
+		if (supportOptions) bubble.appendChild(supportOptions);
 		const attachment = makeAttachment(message.attachment, message);
 		if (attachment) bubble.appendChild(attachment);
 		if (message.song && !message.attachment?.song) {
@@ -1407,7 +1533,7 @@
 		const poll = makePoll(message);
 		if (poll) bubble.appendChild(poll);
 		bubble.appendChild(makeReactions(message));
-		bubble.appendChild(makeTools(message));
+		if (!bot) bubble.appendChild(makeTools(message));
 		article.appendChild(bubble);
 		return article;
 	}
@@ -1531,6 +1657,8 @@
 			).length;
 			return `${count} en línea`;
 		}
+		if (channel.type === "support") return "bot";
+		if (channel.type === "staff") return "staff";
 		return set.has(String(channel.presenceName || channel.name).toLowerCase())
 			? "en línea"
 			: "desconectado";
@@ -1690,7 +1818,24 @@
 						? `Grupo de clase · ${channel.members?.length || 0} miembros`
 						: channel.type === "group"
 							? `Grupo · ${channel.members?.length || 0} miembros`
-							: "Chat privado";
+							: channel.type === "support"
+								? "Soporte privado · bot"
+								: channel.type === "staff"
+									? "Canal de staff"
+									: "Chat privado";
+		}
+		if (input) {
+			const staffReply =
+				channel.type === "support" &&
+				String(channel.owner || "").toLowerCase() !== currentUser.toLowerCase() &&
+				channel.support?.ticketId;
+			input.placeholder = staffReply
+				? "Responder al usuario como Soporte…"
+				: channel.type === "support"
+					? "Escribe tu mensaje…"
+					: channel.type === "staff"
+						? "Mensaje para el staff…"
+						: "Mensaje";
 		}
 		syncAliasUi();
 	}
@@ -1722,6 +1867,12 @@
 		if (!channelList) return;
 		channelList.textContent = "";
 		for (const channel of orderedChannels()) {
+			if (
+				channel.type === "support" &&
+				String(channel.owner || "").toLowerCase() === currentUser.toLowerCase()
+			) {
+				continue;
+			}
 			const button = document.createElement("button");
 			button.type = "button";
 			button.className = `chat-channel-item${channel.id === channelId ? " active" : ""}`;
@@ -1741,7 +1892,11 @@
 						? "Grupo de clase"
 						: channel.type === "group"
 							? "Grupo"
-							: "Privado";
+							: channel.type === "support"
+								? "Soporte privado"
+								: channel.type === "staff"
+									? "Canal de staff"
+									: "Privado";
 			const presenceText = channelPresence(channel);
 			kind.textContent = `${baseKind}${presenceText ? ` · ${presenceText}` : ""}`;
 			if (presenceText) {
@@ -1841,6 +1996,25 @@
 		});
 	}
 	async function uploadAndSend(text) {
+		const currentChannel = channelsCache.find((item) => item.id === channelId);
+		if (
+			currentChannel?.type === "support" &&
+			String(currentChannel.owner || "").toLowerCase() !== currentUser.toLowerCase() &&
+			currentChannel.support?.ticketId
+		) {
+			if (selectedFile) {
+				throw new Error("En una respuesta de soporte, envía solo texto.");
+			}
+			const data = await request(
+				`/api/chat/tickets/${encodeURIComponent(currentChannel.support.ticketId)}/reply`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ text }),
+				},
+			);
+			return data;
+		}
 		if (editTarget) {
 			const data = await request(
 				`/api/chat/messages/${encodeURIComponent(editTarget.id)}/edit`,
@@ -2573,6 +2747,67 @@
 		});
 	}
 	box.addEventListener("click", async (event) => {
+		const choiceButton = event.target.closest("[data-support-choice]");
+		if (choiceButton) {
+			event.preventDefault();
+			const group = choiceButton.closest(".chat-support-options");
+			group?.querySelectorAll("button").forEach((button) => {
+				button.disabled = true;
+			});
+			try {
+				const data = await request("/api/chat/messages", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						channel: channelId,
+						text: choiceButton.dataset.supportLabel || choiceButton.textContent || "",
+						supportChoice: choiceButton.dataset.supportChoice || "",
+					}),
+				});
+				if (data.message) appendMessages([data.message]);
+				if (Array.isArray(data.supportMessages)) appendMessages(data.supportMessages);
+				await refreshChannels();
+				scrollBottom(true);
+			} catch (error) {
+				showError(error.message);
+				group?.querySelectorAll("button").forEach((button) => {
+					button.disabled = false;
+				});
+			}
+			return;
+		}
+		const ticketButton = event.target.closest("[data-ticket-action]");
+		if (ticketButton) {
+			event.preventDefault();
+			const ticketId = String(ticketButton.dataset.ticketId || "");
+			const action = String(ticketButton.dataset.ticketAction || "");
+			if (!ticketId || !["claim", "close", "discard"].includes(action)) return;
+			ticketButton.disabled = true;
+			try {
+				await request(
+					`/api/chat/tickets/${encodeURIComponent(ticketId)}/${action}`,
+					{ method: "POST" },
+				);
+				const card = ticketButton.closest(".chat-ticket");
+				const badge = card?.querySelector(".chat-ticket-head .badge");
+				const nextStatus =
+					action === "claim" ? "in_progress" : action === "discard" ? "discarded" : "closed";
+				if (badge) {
+					badge.className = `badge ticket-status-${nextStatus}`;
+					badge.textContent =
+						nextStatus === "in_progress"
+							? "en curso"
+							: nextStatus === "discarded"
+								? "descartado"
+								: "cerrado";
+				}
+				card?.querySelector(".chat-ticket-actions")?.remove();
+			} catch (error) {
+				showError(error.message);
+				ticketButton.disabled = false;
+			}
+			return;
+		}
 		const replyButton = event.target.closest("[data-chat-reply]");
 		if (replyButton) {
 			const article = replyButton.closest("[data-chat-message]");
@@ -3092,6 +3327,25 @@
 		realtimeChannelsTimer = setTimeout(() => {
 			refreshChannels();
 		}, 160);
+	});
+	window.addEventListener("inici:chat-channel-removed", (event) => {
+		const detail = event.detail || {};
+		if (!detail.channelId) return;
+		channelsCache = channelsCache.filter((item) => item.id !== detail.channelId);
+		if (detail.channelId === channelId) {
+			const isOwner =
+				String(detail.owner || "").toLowerCase() === currentUser.toLowerCase();
+			if (!isOwner) {
+				location.href = "/chat";
+				return;
+			}
+			location.href =
+				detail.reason === "discarded"
+					? "/chat/soporte?closed=1&discarded=1"
+					: "/chat/soporte?closed=1";
+			return;
+		}
+		refreshChannels();
 	});
 	hydrateSongPanels(box);
 	markChatPresence(true);

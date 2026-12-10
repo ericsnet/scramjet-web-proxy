@@ -241,6 +241,49 @@ if (!window.__proxyIslandBooted) {
 		cleanUrl();
 	}
 
+	// Avisos estándar: la isla de Localify se aparta mientras dura la
+	// notificación y vuelve después. Se avisa antes de mostrar el toast.
+	const notifyEvent = (type, options) => {
+		try {
+			window.dispatchEvent(
+				new CustomEvent("proxyisland:notify", {
+					detail: { type, options: options || {} },
+				}),
+			);
+		} catch {}
+	};
+	for (const name of ["success", "error", "warning", "info", "loading"]) {
+		const original = dynaura[name];
+		if (typeof original !== "function") continue;
+		dynaura[name] = (options) => {
+			notifyEvent(name, options);
+			return original.call(dynaura, options);
+		};
+	}
+	const originalUpdate = dynaura.update;
+	if (typeof originalUpdate === "function") {
+		dynaura.update = (id, patch) => {
+			// La isla de música estándar y la propia isla de Localify no son
+			// notificaciones: no deben apartar al reproductor.
+			if (id !== "now-playing" && id !== "localify-player") {
+				notifyEvent("update", { id, ...(patch || {}) });
+			}
+			return originalUpdate.call(dynaura, id, patch);
+		};
+	}
+	const originalDismiss = dynaura.dismiss;
+	if (typeof originalDismiss === "function") {
+		dynaura.dismiss = (id, reason) => {
+			const result = originalDismiss.call(dynaura, id, reason);
+			try {
+				window.dispatchEvent(
+					new CustomEvent("proxyisland:dismiss", { detail: { id, reason } }),
+				);
+			} catch {}
+			return result;
+		};
+	}
+
 	const api = {
 		toaster,
 		dynaura,

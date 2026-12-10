@@ -5,12 +5,33 @@ import { fileURLToPath } from "node:url";
 
 import { getSettings } from "./settings.js";
 import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
+import { getUser } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
 const FILE = path.join(DATA_DIR, "chat.json");
 const UPLOAD_DIR = path.join(DATA_DIR, "chat-uploads");
 const GENERAL = "general";
+const SUPPORT_BOT = "soporte";
+const STAFF_ADMIN = "staff-admin";
+const STAFF_MOD = "staff-mod";
+const SUPPORT_PRESETS = JSON.parse(
+	fs.readFileSync(path.join(__dirname, "support-presets.json"), "utf8"),
+);
+const STAFF_CHANNELS = [
+	{
+		id: STAFF_ADMIN,
+		name: "Administración",
+		type: "staff",
+		staffRoles: ["creator", "admin"],
+	},
+	{
+		id: STAFF_MOD,
+		name: "Moderación",
+		type: "staff",
+		staffRoles: ["creator", "admin", "moderator"],
+	},
+];
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_CHANNEL_MEMBERS = 50;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
@@ -36,6 +57,7 @@ let channels = [];
 let reads = {};
 let aliases = {};
 let uploads = {};
+let tickets = {};
 let nextSeq = 1;
 let generation = 1;
 let revision = 1;
@@ -62,7 +84,7 @@ function saveNow() {
 		fs.writeFileSync(
 			tmp,
 			JSON.stringify(
-				{ messages, channels, reads, aliases, uploads, nextSeq, generation, revision },
+				{ messages, channels, reads, aliases, uploads, tickets, nextSeq, generation, revision },
 				null,
 				2,
 			),
@@ -85,13 +107,490 @@ function scheduleSave() {
 	saveTimer.unref?.();
 }
 
+function roleOf(username) {
+	return getUser(username)?.role || "user";
+}
+
+function canSeeChannel(username, channel) {
+	if (!channel) return false;
+	const lower = String(username || "").toLowerCase();
+	if (channel.type === "public") return true;
+	if (channel.type === "staff") {
+		return (channel.staffRoles || []).includes(roleOf(username));
+	}
+	if (channel.type === "support") {
+		if (String(channel.owner || "").toLowerCase() === lower) return true;
+		const role = roleOf(username);
+		const area = channel.support?.escalatedTo;
+		if (!area) return false;
+		if (role === "creator" || role === "admin") return true;
+		return role === "moderator" && area === "mod";
+	}
+	return (channel.members || []).some(
+		(member) => String(member || "").toLowerCase() === lower,
+	);
+}
+
 function channelFor(username, channelId) {
 	const wanted = String(channelId || GENERAL);
 	const channel = channels.find((item) => item.id === wanted);
 	if (!channel) return null;
 	if (channel.type === "public") return channel;
+	if (channel.type === "staff") {
+		return (channel.staffRoles || []).includes(roleOf(username)) ? channel : null;
+	}
+	if (channel.type === "support") {
+		const lower = String(username || "").toLowerCase();
+		if (String(channel.owner || "").toLowerCase() === lower) return channel;
+		const role = roleOf(username);
+		if (!["creator", "admin", "moderator"].includes(role)) return null;
+		const area = channel.support?.escalatedTo;
+		if (!area) return null;
+		if (role === "creator" || role === "admin") return channel;
+		if (role === "moderator" && area === "mod") return channel;
+		return null;
+	}
 	const lower = String(username || "").toLowerCase();
-	return channel.members.some((member) => member.toLowerCase() === lower) ? channel : null;
+	return (channel.members || []).some(
+		(member) => String(member || "").toLowerCase() === lower,
+	) ? channel : null;
+}
+
+function ensureStaffChannels() {
+	let changed = false;
+	for (const definition of STAFF_CHANNELS) {
+		let channel = channels.find((item) => item.id === definition.id);
+		if (!channel) {
+			channel = {
+				...definition,
+				members: [],
+				createdBy: "sistema",
+				createdAt: new Date().toISOString(),
+			};
+			channels.push(channel);
+			changed = true;
+			continue;
+		}
+		if (channel.name !== definition.name) {
+			channel.name = definition.name;
+			changed = true;
+		}
+		if (channel.type !== "staff") {
+			channel.type = "staff";
+			changed = true;
+		}
+		if (JSON.stringify(channel.staffRoles || []) !== JSON.stringify(definition.staffRoles)) {
+			channel.staffRoles = [...definition.staffRoles];
+			changed = true;
+		}
+	}
+	if (changed) {
+		dirty = true;
+	}
+}
+
+function supportChannelId(username) {
+	return `support-${crypto
+		.createHash("sha1")
+		.update(String(username || "").toLowerCase())
+		.digest("hex")
+		.slice(0, 16)}`;
+}
+
+function getOrCreateSupportChannel(username) {
+	const lower = String(username || "").toLowerCase();
+	let channel = channels.find(
+		(item) => item.type === "support" && String(item.owner || "").toLowerCase() === lower,
+	);
+	if (!channel) {
+		channel = {
+			id: supportChannelId(username),
+			name: "Soporte",
+			type: "support",
+			owner: username,
+			members: [username],
+			createdBy: "sistema",
+			createdAt: new Date().toISOString(),
+			support: {
+				node: "root",
+				status: "open",
+				history: [],
+				answers: {},
+				area: "admin",
+				ticketId: null,
+				updatedAt: new Date().toISOString(),
+			},
+		};
+		channels.push(channel);
+		dirty = true;
+		saveNow();
+	}
+	channel.support = channel.support || {
+		node: "root",
+		status: "open",
+		history: [],
+		answers: {},
+		area: "admin",
+		ticketId: null,
+		updatedAt: new Date().toISOString(),
+	};
+	return channel;
+}
+
+
+function postBotMessage(channelId, text, extra = {}) {
+	const message = {
+		id: crypto.randomBytes(8).toString("hex"),
+		seq: nextSeq++,
+		channelId,
+		username: SUPPORT_BOT,
+		displayName: extra.displayName || "Soporte",
+		bot: true,
+		text: cleanText(text),
+		at: new Date().toISOString(),
+		reactions: {},
+		attachment: null,
+		poll: null,
+		mentions: [],
+		support: extra.support || null,
+		ticket: extra.ticket || null,
+		staffReply: extra.staffReply || null,
+	};
+	messages.push(message);
+	dirty = true;
+	scheduleSave();
+	return message;
+}
+
+function supportOptions(node) {
+	return (node?.options || [])
+		.map((option) => ({
+			value: String(option.value || ""),
+			label: String(option.label || ""),
+		}))
+		.filter((option) => option.value && option.label);
+}
+
+function supportSummary(channel) {
+	const labels = (channel.support?.history || [])
+		.map((item) => String(item.label || "").trim())
+		.filter(Boolean);
+	const detail = String(channel.support?.answers?.detail || "").trim();
+	const parts = [];
+	if (labels.length) parts.push(labels.join(" → "));
+	if (detail) parts.push(`Detalle: ${detail}`);
+	return parts.length ? parts.join("\n") : "Sin detalle adicional.";
+}
+
+function updateTicketCard(ticket) {
+	for (const message of messages) {
+		if (message.ticket?.id !== ticket.id) continue;
+		message.ticket = {
+			...message.ticket,
+			status: ticket.status,
+			claimedBy: ticket.claimedBy || "",
+			supportChannelId: ticket.supportChannelId || "",
+			updatedAt: ticket.updatedAt || new Date().toISOString(),
+		};
+		dirty = true;
+		scheduleSave();
+		return message;
+	}
+	return null;
+}
+
+// Un chat de soporte no se conserva: al resolverse o descartarse se borra
+// junto con sus mensajes. El ticket queda como registro en el canal de staff.
+function deleteSupportChannel(channel, { status = "closed" } = {}) {
+	if (!channel) return null;
+	const now = new Date().toISOString();
+	const cardMessages = [];
+	const ticketIds = [];
+	for (const ticket of Object.values(tickets)) {
+		if (ticket.supportChannelId !== channel.id) continue;
+		ticket.status = status;
+		ticket.updatedAt = now;
+		ticket.deletedAt = now;
+		ticket.supportChannelId = "";
+		ticketIds.push(ticket.id);
+		const card = updateTicketCard(ticket);
+		if (card) cardMessages.push(card);
+	}
+	removeChannelMessages(channel.id);
+	channels = channels.filter((item) => item.id !== channel.id);
+	dirty = true;
+	saveNow();
+	return {
+		channelId: channel.id,
+		owner: channel.owner || "",
+		ticketIds,
+		cardMessages,
+	};
+}
+
+function enterSupportNode(channel, nodeId, username) {
+	const node = SUPPORT_PRESETS[nodeId] || SUPPORT_PRESETS.root;
+	if (node.area) channel.support.area = node.area;
+	channel.support.node = nodeId;
+	channel.support.updatedAt = new Date().toISOString();
+	if (node.solution) postBotMessage(channel.id, node.solution);
+	if (node.action === "close") {
+		channel.support.status = "closed";
+		const message = postBotMessage(channel.id, node.prompt || "Caso cerrado.");
+		const deleted = deleteSupportChannel(channel, { status: "closed" });
+		return { message, deleted };
+	}
+	if (node.action === "free_text") {
+		channel.support.status = "waiting";
+		postBotMessage(channel.id, node.prompt || "Cuéntame el detalle.");
+		return;
+	}
+	if (node.action === "escalate") {
+		postBotMessage(channel.id, node.prompt || "Lo envío al staff.");
+		escalateSupport(channel, username, node.area || channel.support.area);
+		return;
+	}
+	const options = supportOptions(node);
+	if (node.prompt) {
+		postBotMessage(channel.id, node.prompt, {
+			support: { node: nodeId, kind: "prompt", options },
+		});
+	}
+}
+
+function escalateSupport(channel, username, area) {
+	const targetArea = area === "mod" ? "mod" : "admin";
+	const staffChannelId = targetArea === "mod" ? STAFF_MOD : STAFF_ADMIN;
+	ensureStaffChannels();
+	const staffChannel = channels.find((item) => item.id === staffChannelId);
+	const ticketId = `T-${Date.now().toString(36).toUpperCase()}-${crypto
+		.randomBytes(2)
+		.toString("hex")
+		.toUpperCase()}`;
+	const now = new Date().toISOString();
+	const summary = supportSummary(channel);
+	const ticket = {
+		id: ticketId,
+		owner: channel.owner || username,
+		area: targetArea,
+		status: "open",
+		claimedBy: "",
+		supportChannelId: channel.id,
+		staffChannelId,
+		summary,
+		createdAt: now,
+		updatedAt: now,
+	};
+	tickets[ticketId] = ticket;
+	channel.support.status = "escalated";
+	channel.support.escalatedTo = targetArea;
+	channel.support.ticketId = ticketId;
+	channel.support.updatedAt = now;
+	if (staffChannel) {
+		postBotMessage(
+			staffChannel.id,
+			`Nuevo ticket ${ticketId} · ${targetArea === "mod" ? "Moderación" : "Administración"}\nUsuario: ${ticket.owner}\n${summary}`,
+			{ ticket: { ...ticket } },
+		);
+	}
+	postBotMessage(
+		channel.id,
+		`He enviado tu caso a ${targetArea === "mod" ? "Moderación" : "Administración"}. Ticket ${ticketId}. Te responderán aquí.`,
+	);
+	dirty = true;
+	saveNow();
+	return ticket;
+}
+
+export function startSupportChat(username) {
+	const channel = getOrCreateSupportChannel(username);
+	const hasBotMessage = messages.some(
+		(message) => message.channelId === channel.id && message.username === SUPPORT_BOT,
+	);
+	if (!hasBotMessage || channel.support.status === "closed") {
+		if (channel.support.status === "closed") removeChannelMessages(channel.id);
+		channel.support.status = "open";
+		channel.support.node = "root";
+		channel.support.history = [];
+		channel.support.answers = {};
+		channel.support.area = "admin";
+		channel.support.ticketId = null;
+		channel.support.escalatedTo = null;
+		enterSupportNode(channel, "root", username);
+	}
+	return channel;
+}
+
+export function handleSupportMessage(channelId, username, { text = "", supportChoice = "" } = {}) {
+	const channel = channels.find((item) => item.id === String(channelId || ""));
+	if (!channel || channel.type !== "support") return { error: "not-support" };
+	if (String(channel.owner || "").toLowerCase() !== String(username || "").toLowerCase()) {
+		return { error: "forbidden" };
+	}
+	channel.support = channel.support || {
+		node: "root",
+		status: "open",
+		history: [],
+		answers: {},
+		area: "admin",
+		ticketId: null,
+		updatedAt: new Date().toISOString(),
+	};
+	const before = messages.length;
+	if (channel.support.status === "closed") {
+		channel.support.status = "open";
+		channel.support.node = "root";
+		channel.support.history = [];
+		channel.support.answers = {};
+		channel.support.ticketId = null;
+		channel.support.escalatedTo = null;
+		const entered = enterSupportNode(channel, "root", username);
+		return {
+			messages: messages.slice(before),
+			deletedChannelId: entered?.deleted?.channelId || "",
+			owner: channel.owner || username,
+		};
+	}
+	if (channel.support.status === "escalated" && !supportChoice) {
+		postBotMessage(
+			channel.id,
+			"Tu ticket ya está enviado. Puedes seguir escribiendo aquí; el staff verá los detalles.",
+		);
+		return { messages: messages.slice(before) };
+	}
+	if (supportChoice) {
+		const node = SUPPORT_PRESETS[channel.support.node] || SUPPORT_PRESETS.root;
+		const option = (node.options || []).find(
+			(item) => String(item.value || "") === String(supportChoice),
+		);
+		if (!option) {
+			const options = supportOptions(node);
+			postBotMessage(channel.id, "Esa opción ya no está disponible. Elige una de estas:", {
+				support: { node: channel.support.node, kind: "prompt", options },
+			});
+			return { messages: messages.slice(before) };
+		}
+		channel.support.history.push({
+			value: String(option.value || ""),
+			label: String(option.label || ""),
+			at: new Date().toISOString(),
+		});
+		if (option.next === "#explain") {
+			const explanation = String(node.explain || "No tengo más detalle para este paso.");
+			postBotMessage(channel.id, explanation);
+			const options = supportOptions(node);
+			if (node.prompt) {
+				postBotMessage(channel.id, node.prompt, {
+					support: { node: channel.support.node, kind: "prompt", options },
+				});
+			}
+			return { messages: messages.slice(before) };
+		}
+		const entered = enterSupportNode(channel, String(option.next || "root"), username);
+		return {
+			messages: messages.slice(before),
+			deletedChannelId: entered?.deleted?.channelId || "",
+			owner: channel.owner || username,
+		};
+	}
+	const detail = cleanText(text);
+	if (channel.support.status === "waiting" || channel.support.node === "free_text") {
+		channel.support.answers.detail = detail.slice(0, 2000);
+		channel.support.status = "open";
+		channel.support.node = "free_text_confirm";
+		channel.support.updatedAt = new Date().toISOString();
+		postBotMessage(channel.id, `Esto es lo que he entendido:\n${supportSummary(channel)}`);
+		postBotMessage(channel.id, "¿A quién lo envío?", {
+			support: {
+				node: "free_text_confirm",
+				kind: "prompt",
+				options: supportOptions(SUPPORT_PRESETS.free_text_confirm),
+			},
+		});
+		return { messages: messages.slice(before) };
+	}
+	const node = SUPPORT_PRESETS[channel.support.node] || SUPPORT_PRESETS.root;
+	const options = supportOptions(node);
+	postBotMessage(channel.id, "No te he entendido. Elige una de estas opciones:", {
+		support: { node: channel.support.node, kind: "prompt", options },
+	});
+	return { messages: messages.slice(before) };
+}
+
+export function getSupportTicket(id) {
+	const ticket = tickets[String(id || "")];
+	return ticket ? { ...ticket } : null;
+}
+
+function canHandleTicket(ticket, username) {
+	const role = roleOf(username);
+	if (role === "creator" || role === "admin") return true;
+	return role === "moderator" && ticket.area === "mod";
+}
+
+export function staffReplyToSupport(ticketId, username, text) {
+	const ticket = tickets[String(ticketId || "")];
+	if (!ticket) return { error: "notfound" };
+	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	if (ticket.status === "closed" || ticket.status === "discarded") {
+		return { error: "closed" };
+	}
+	const channel = channels.find((item) => item.id === ticket.supportChannelId);
+	if (!channel) return { error: "notfound" };
+	const areaLabel = ticket.area === "mod" ? "Moderación" : "Administración";
+	const message = postBotMessage(channel.id, text, {
+		displayName: `Soporte · ${areaLabel}`,
+		staffReply: { by: username, area: areaLabel },
+	});
+	ticket.status = ticket.status === "open" ? "in_progress" : ticket.status;
+	ticket.updatedAt = new Date().toISOString();
+	updateTicketCard(ticket);
+	dirty = true;
+	saveNow();
+	return { message, ticket: { ...ticket } };
+}
+
+export function claimSupportTicket(ticketId, username) {
+	const ticket = tickets[String(ticketId || "")];
+	if (!ticket) return { error: "notfound" };
+	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	if (ticket.status === "closed" || ticket.status === "discarded") {
+		return { error: "closed" };
+	}
+	ticket.status = "in_progress";
+	ticket.claimedBy = username;
+	ticket.updatedAt = new Date().toISOString();
+	updateTicketCard(ticket);
+	dirty = true;
+	saveNow();
+	return { ticket: { ...ticket } };
+}
+
+export function closeSupportTicket(ticketId, username, { discard = false } = {}) {
+	const ticket = tickets[String(ticketId || "")];
+	if (!ticket) return { error: "notfound" };
+	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	const channel = channels.find((item) => item.id === ticket.supportChannelId);
+	const status = discard ? "discarded" : "closed";
+	ticket.status = status;
+	ticket.updatedAt = new Date().toISOString();
+	let deleted = null;
+	if (channel) {
+		channel.support.status = "closed";
+		channel.support.updatedAt = ticket.updatedAt;
+		deleted = deleteSupportChannel(channel, { status });
+	} else {
+		ticket.deletedAt = ticket.updatedAt;
+		updateTicketCard(ticket);
+		dirty = true;
+		saveNow();
+	}
+	return {
+		ticket: { ...ticket },
+		deletedChannelId: deleted?.channelId || "",
+		owner: ticket.owner || "",
+		cardMessages: deleted?.cardMessages || [],
+	};
 }
 
 export function getChatChannel(id) {
@@ -170,6 +669,8 @@ function load() {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 		if (!fs.existsSync(FILE)) {
 			channels = [generalChannel()];
+			ensureStaffChannels();
+			if (dirty) saveNow();
 			return;
 		}
 		const data = JSON.parse(fs.readFileSync(FILE, "utf8"));
@@ -177,6 +678,7 @@ function load() {
 		revision = Math.max(1, Number(data.revision) || 1);
 		channels = Array.isArray(data.channels) ? data.channels : [];
 		if (!channels.some((channel) => channel.id === GENERAL)) channels.unshift(generalChannel());
+		ensureStaffChannels();
 		messages = (Array.isArray(data.messages) ? data.messages : [])
 			.filter(
 				(message) =>
@@ -199,6 +701,23 @@ function load() {
 				attachment: message.attachment || null,
 				poll: message.poll || null,
 				mentions: Array.isArray(message.mentions) ? message.mentions.slice(0, 20) : [],
+				bot: !!message.bot,
+				displayName:
+					typeof message.displayName === "string"
+						? message.displayName.slice(0, 64)
+						: "",
+				support:
+					message.support && typeof message.support === "object"
+						? message.support
+						: null,
+				ticket:
+					message.ticket && typeof message.ticket === "object"
+						? message.ticket
+						: null,
+				staffReply:
+					message.staffReply && typeof message.staffReply === "object"
+						? message.staffReply
+						: null,
 			}))
 			.sort((a, b) => a.seq - b.seq);
 		reads = {};
@@ -223,21 +742,31 @@ function load() {
 			}
 		}
 		uploads = data.uploads && typeof data.uploads === "object" ? data.uploads : {};
+		tickets = data.tickets && typeof data.tickets === "object" ? data.tickets : {};
+		// Los chats de soporte cerrados no se conservan: se limpian al cargar.
+		for (const channel of [...channels]) {
+			if (channel.type !== "support" || channel.support?.status !== "closed") continue;
+			deleteSupportChannel(channel, { status: "closed" });
+		}
 		nextSeq = Math.max(
 			Number(data.nextSeq) || 1,
 			messages.length ? messages[messages.length - 1].seq + 1 : 1,
 		);
 		if (trimMessages()) dirty = true;
+		if (dirty) saveNow();
 	} catch (err) {
 		console.error("No se pudo cargar chat.json:", err.message);
 		messages = [];
 		channels = [generalChannel()];
+		ensureStaffChannels();
 		reads = {};
 		aliases = {};
 		uploads = {};
+		tickets = {};
 		nextSeq = 1;
 		generation = 1;
 		revision = 1;
+		if (dirty) saveNow();
 	}
 }
 
@@ -297,11 +826,7 @@ export function setChatAlias(owner, target, value) {
 export function listChatChannels(username) {
 	const lower = String(username || "").toLowerCase();
 	return channels
-		.filter(
-			(channel) =>
-				channel.type === "public" ||
-				channel.members.some((member) => member.toLowerCase() === lower),
-		)
+		.filter((channel) => canSeeChannel(username, channel))
 		.map((channel) => {
 			const channelMessages = messages.filter((message) => message.channelId === channel.id);
 			const last = channelMessages[channelMessages.length - 1];
@@ -320,8 +845,17 @@ export function listChatChannels(username) {
 			const alias = channel.type === "dm" ? getChatAlias(username, other) : "";
 			return {
 				id: channel.id,
-				name: channel.type === "dm" ? alias || other : channel.name,
+				name:
+					channel.type === "support" &&
+					String(channel.owner || "").toLowerCase() !== lower
+						? `Soporte · ${channel.owner}`
+						: channel.type === "dm"
+							? alias || other
+							: channel.name,
 				type: channel.type,
+				owner: channel.owner || "",
+				staffRoles: channel.staffRoles || [],
+				support: channel.support ? { ...channel.support } : null,
 				members: channel.members,
 				presenceName: channel.type === "dm" ? other : channel.name,
 				alias,
@@ -484,6 +1018,12 @@ export function postChatMessage(
 	if (!settings.chatEnabled) return { error: "disabled" };
 	const channel = channelFor(username, channelId);
 	if (!channel) return { error: "channel" };
+	if (
+		channel.type === "support" &&
+		String(channel.owner || "").toLowerCase() !== String(username || "").toLowerCase()
+	) {
+		return { error: "forbidden" };
+	}
 	const text = cleanText(value);
 	if (typeof value !== "string" && value) return { error: "empty" };
 	if (!text && !attachmentId) return { error: "empty" };
@@ -708,14 +1248,7 @@ export function searchChat(
 	if (needle.length < 2) return { messages: [] };
 	const visible = new Set(
 		channels
-			.filter(
-				(channel) =>
-					channel.type === "public" ||
-					channel.members.some(
-						(member) =>
-							member.toLowerCase() === String(username || "").toLowerCase(),
-					),
-			)
+			.filter((channel) => canSeeChannel(username, channel))
 			.map((channel) => channel.id),
 	);
 	if (channelId && !visible.has(channelId)) return { error: "forbidden" };
@@ -921,11 +1454,7 @@ export function listChatNotifications(username, { after = 0, limit = 10 } = {}) 
 	const lower = String(username || "").toLowerCase();
 	const visible = new Set(
 		channels
-			.filter(
-				(channel) =>
-					channel.type === "public" ||
-					channel.members.some((member) => member.toLowerCase() === lower),
-			)
+			.filter((channel) => canSeeChannel(username, channel))
 			.map((channel) => channel.id),
 	);
 	const afterSeq = Math.max(0, Number.parseInt(after, 10) || 0);

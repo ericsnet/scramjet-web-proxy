@@ -1,0 +1,250 @@
+{
+  "root": {
+    "prompt": "Hola, soy el soporte de máquinas. ¿Qué te pasa?",
+    "options": [
+      { "value": "error", "label": "Error", "next": "error" },
+      { "value": "question", "label": "Pregunta", "next": "question" },
+      { "value": "broken", "label": "No me funciona", "next": "broken" },
+      { "value": "player", "label": "Un jugador", "next": "player" },
+      { "value": "other", "label": "Otra cosa", "next": "other" }
+    ]
+  },
+  "error": {
+    "prompt": "¿Dónde ocurre?",
+    "options": [
+      { "value": "minecraft", "label": "Minecraft", "next": "error_minecraft" },
+      { "value": "proxy", "label": "Proxy web", "next": "error_proxy" },
+      { "value": "nas", "label": "NAS / archivos", "next": "error_nas" },
+      { "value": "other", "label": "Otro sitio", "next": "error_other" }
+    ]
+  },
+  "error_minecraft": {
+    "area": "admin",
+    "prompt": "¿Qué te ocurre en Minecraft?",
+    "solution": "Prueba esto: cierra el juego, vuelve a entrar desde Juegos → Eaglercraft → Servidor comunitario y comprueba que usas la cuenta correcta del proxy.",
+    "explain": "El servidor comunitario se abre desde el proxy, no desde la dirección directa. Si el juego se queda cargando, prueba a recargar la página y volver a entrar.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "error_proxy": {
+    "area": "admin",
+    "prompt": "¿Qué falla en el proxy?",
+    "solution": "Prueba a recargar con Ctrl+Shift+R, cerrar sesión y volver a entrar. Si el problema es solo en una web, prueba otra pestaña o revisa si esa web está caída.",
+    "explain": "El proxy puede fallar por caché del navegador o por una web externa caída. Recargar sin caché suele resolver lo primero.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "error_nas": {
+    "area": "admin",
+    "prompt": "¿Qué pasa con los archivos o el NAS?",
+    "solution": "Comprueba que el NAS está encendido y que la carpeta compartida está montada. Si estás en Localify, vuelve a importar la carpeta si no aparecen las canciones.",
+    "explain": "Los archivos viven en el NAS. Si el NAS está apagado o el montaje no está activo, el proxy entra en modo solo lectura y no se pueden guardar cambios.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "error_other": {
+    "area": "admin",
+    "prompt": "Cuéntame qué error tienes y dónde ocurre.",
+    "options": [
+      { "value": "describe", "label": "Escribir detalle", "next": "free_text" }
+    ]
+  },
+  "question": {
+    "prompt": "¿Sobre qué es la pregunta?",
+    "options": [
+      { "value": "account", "label": "Cuenta / permisos", "next": "question_account" },
+      { "value": "games", "label": "Juegos", "next": "question_games" },
+      { "value": "proxy", "label": "Proxy / navegación", "next": "question_proxy" },
+      { "value": "other", "label": "Otra", "next": "question_other" }
+    ]
+  },
+  "question_account": {
+    "area": "admin",
+    "prompt": "Sobre la cuenta o los permisos:",
+    "solution": "Puedes cambiar tu contraseña y revisar tus sesiones desde Mi cuenta. Si necesitas un rol o un grupo, tiene que asignarlo un administrador o el creador.",
+    "explain": "Los roles y los grupos los gestiona el staff. Desde Mi cuenta solo puedes cambiar tus datos y cerrar sesiones.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Necesito algo más", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "question_games": {
+    "area": "admin",
+    "prompt": "Sobre los juegos:",
+    "solution": "Los juegos están en /games. Eaglercraft guarda los mundos por usuario; si no ves tus mundos, recarga la página y comprueba que estás con tu cuenta.",
+    "explain": "Cada usuario tiene sus propios mundos de Eaglercraft. Si entras con otra cuenta, verás otros mundos.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Necesito algo más", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "question_proxy": {
+    "area": "admin",
+    "prompt": "Sobre el proxy:",
+    "solution": "El proxy abre webs dentro de la sesión. Algunas webs con login o DRM pueden no funcionar. Prueba en otra pestaña o usa el navegador normal si la web lo permite.",
+    "explain": "El proxy no puede garantizar todas las webs: algunas bloquean iframes, login o contenido protegido.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Necesito algo más", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "question_other": {
+    "area": "admin",
+    "prompt": "Escribe tu pregunta y te la paso al staff si no puedo responderla.",
+    "options": [
+      { "value": "describe", "label": "Escribir pregunta", "next": "free_text" }
+    ]
+  },
+  "broken": {
+    "prompt": "¿Qué síntoma tienes?",
+    "options": [
+      { "value": "load", "label": "No carga", "next": "broken_load" },
+      { "value": "slow", "label": "Va lento", "next": "broken_slow" },
+      { "value": "close", "label": "Se cierra", "next": "broken_close" },
+      { "value": "enter", "label": "No puedo entrar", "next": "broken_enter" }
+    ]
+  },
+  "broken_load": {
+    "area": "admin",
+    "prompt": "Si no carga:",
+    "solution": "Recarga con Ctrl+Shift+R, prueba otra pestaña y comprueba que el servicio está activo. Si es una web concreta, puede estar caída.",
+    "explain": "Una recarga forzada descarta la caché. Si solo falla una web, el problema puede ser de esa web.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "broken_slow": {
+    "area": "admin",
+    "prompt": "Si va lento:",
+    "solution": "Cierra pestañas y juegos que no uses, comprueba la conexión y prueba otra red. Si solo pasa en el proxy, puede ser la web de destino.",
+    "explain": "El proxy comparte CPU y red con el resto de servicios. Una pestaña con vídeo o un juego 3D consume más.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "broken_close": {
+    "area": "admin",
+    "prompt": "Si se cierra:",
+    "solution": "Vuelve a abrir la página y revisa si el navegador se queda sin memoria. Si es Eaglercraft, cierra el mundo y vuelve a entrar.",
+    "explain": "Los juegos 3D y muchas pestañas pueden agotar la memoria del navegador.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "broken_enter": {
+    "area": "admin",
+    "prompt": "Si no puedes entrar:",
+    "solution": "Comprueba que estás usando tu cuenta del proxy y que la sesión sigue abierta. Si te echaron, vuelve a iniciar sesión.",
+    "explain": "El servidor usa la sesión del proxy para identificar tu rol. Si la sesión caduca, no puedes entrar.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Sigue igual", "next": "escalate_auto" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "player": {
+    "area": "mod",
+    "prompt": "¿Qué ha pasado con el jugador?",
+    "options": [
+      { "value": "harass", "label": "Me molesta", "next": "player_harass" },
+      { "value": "grief", "label": "Ha roto o robado algo", "next": "player_grief" },
+      { "value": "insult", "label": "Insultos o chat", "next": "player_insult" },
+      { "value": "other", "label": "Otra cosa", "next": "player_other" }
+    ]
+  },
+  "player_harass": {
+    "area": "mod",
+    "prompt": "Sobre el acoso:",
+    "solution": "Puedes silenciar o bloquear al jugador desde el chat. Si sigue, envía el caso a moderación con una captura y la hora aproximada.",
+    "explain": "Moderación puede revisar el historial y actuar, pero necesita saber quién es y cuándo ocurrió.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Enviar a moderación", "next": "escalate_mod" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "player_grief": {
+    "area": "mod",
+    "prompt": "Sobre griefing:",
+    "solution": "No repares ni toques la zona todavía: LogBlock puede revisar quién rompió o colocó cada bloque. Envía el caso a moderación con las coordenadas.",
+    "explain": "Moderación puede usar /lb tool y los registros para saber qué pasó y revertirlo.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Enviar a moderación", "next": "escalate_mod" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "player_insult": {
+    "area": "mod",
+    "prompt": "Sobre el chat:",
+    "solution": "Si es en el chat del proxy, puedes ignorar al usuario. Si es grave, envía el caso a moderación con una captura.",
+    "explain": "Moderación puede revisar los mensajes y aplicar medidas si corresponde.",
+    "options": [
+      { "value": "fixed", "label": "Me ha servido", "next": "fixed" },
+      { "value": "not_fixed", "label": "Enviar a moderación", "next": "escalate_mod" },
+      { "value": "explain", "label": "No entiendo", "next": "#explain" }
+    ]
+  },
+  "player_other": {
+    "area": "mod",
+    "prompt": "Cuéntame qué ha pasado con el jugador.",
+    "options": [
+      { "value": "describe", "label": "Escribir detalle", "next": "free_text" }
+    ]
+  },
+  "other": {
+    "area": "admin",
+    "prompt": "Cuéntame qué necesitas. Si no puedo resolverlo, lo enviaré al staff.",
+    "options": [
+      { "value": "describe", "label": "Escribir detalle", "next": "free_text" }
+    ]
+  },
+  "free_text": {
+    "action": "free_text",
+    "prompt": "Escribe el detalle. Puedes adjuntar una captura en el siguiente mensaje."
+  },
+  "free_text_confirm": {
+    "prompt": "¿A quién lo envío?",
+    "options": [
+      { "value": "admin", "label": "Enviar a administración", "next": "escalate_admin" },
+      { "value": "mod", "label": "Enviar a moderación", "next": "escalate_mod" },
+      { "value": "cancel", "label": "Cancelar", "next": "root" }
+    ]
+  },
+  "fixed": {
+    "action": "close",
+    "prompt": "Me alegro de que se haya resuelto. Si vuelve a pasar, abre otra vez el soporte."
+  },
+  "escalate_auto": {
+    "action": "escalate",
+    "prompt": "No he podido resolverlo con las opciones disponibles. Lo envío al staff."
+  },
+  "escalate_admin": {
+    "action": "escalate",
+    "area": "admin",
+    "prompt": "Lo envío a administración."
+  },
+  "escalate_mod": {
+    "action": "escalate",
+    "area": "mod",
+    "prompt": "Lo envío a moderación."
+  }
+}
