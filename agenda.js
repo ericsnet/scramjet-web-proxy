@@ -619,6 +619,9 @@ export function restoreAgendaEntry({ id, viewer, role = "user", viewerGroup = ""
 	const restored = { ...entry };
 	delete restored.deletedAt;
 	delete restored.deletedBy;
+	if (db.entries.some((item) => item.slug && item.slug === restored.slug)) {
+		restored.slug = uniqueSlug(`${restored.subject}-${restored.title}`, restored.id);
+	}
 	restored.updatedAt = new Date().toISOString();
 	db.entries.push(restored);
 	save();
