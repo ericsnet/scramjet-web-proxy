@@ -7424,11 +7424,17 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		chatUploadMaxPerMinute: req.body.chatUploadMaxPerMinute,
 		chatUploadMaxTotalMB: req.body.chatUploadMaxTotalMB,
 		chatUploadMaxPerUserMB: req.body.chatUploadMaxPerUserMB,
-		supportAiEnabled: flag("supportAiEnabled"),
-		supportAiModel: req.body.supportAiModel,
-		supportAiMaxMessages: req.body.supportAiMaxMessages,
-		supportAiMaxPerHour: req.body.supportAiMaxPerHour,
-		supportAiTimeoutMs: req.body.supportAiTimeoutMs,
+		supportAiEnabled: has("supportAiEnabled") ? flag("supportAiEnabled") : undefined,
+		supportAiModel: has("supportAiModel") ? req.body.supportAiModel : undefined,
+		supportAiMaxMessages: has("supportAiMaxMessages")
+			? req.body.supportAiMaxMessages
+			: undefined,
+		supportAiMaxPerHour: has("supportAiMaxPerHour")
+			? req.body.supportAiMaxPerHour
+			: undefined,
+		supportAiTimeoutMs: has("supportAiTimeoutMs")
+			? req.body.supportAiTimeoutMs
+			: undefined,
 		maintenanceMode: flag("maintenanceMode"),
 		maintenanceMessage: req.body.maintenanceMessage,
 		quarantineMode: flag("quarantineMode"),
