@@ -49,6 +49,10 @@
 	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 	const filePath = (file) => String(file?.webkitRelativePath || file?.name || "");
 	const fileKeyOf = (file) => `${file.name}|${file.size}|${file.lastModified}`;
+	const badArtist = (value) => {
+		const text = String(value || "").trim();
+		return !text || text === "Artista desconocido" || /^\d+$/.test(text);
+	};
 	const sortFiles = (files) =>
 		[...files].sort((a, b) => collator.compare(filePath(a), filePath(b)));
 	const sortTracks = (tracks) =>
@@ -620,6 +624,9 @@
 				local.serverOwner = server.owner;
 				local.localOwned = true;
 				local.hasServerLyrics = !!server.hasLyrics;
+				if (server.artist && (!local.artist || badArtist(local.artist))) local.artist = server.artist;
+				if (!local.album && server.album) local.album = server.album;
+				if (!(Number(local.duration) > 0) && Number(server.duration) > 0) local.duration = server.duration;
 				local.serverFailed = failed;
 				local.serverError = failed ? server.error || "" : "";
 				local.folder = failed
