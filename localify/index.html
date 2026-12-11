@@ -618,9 +618,21 @@ async function chooseFolder(){if(typeof window.showDirectoryPicker==='function')
  setFolderStatus('Este navegador no permite guardar el acceso directo a carpetas. Podrás importar la música, pero tendrás que volver a elegir la carpeta al abrir Localify.');
  $('#folder').click();
 }}
-function visible(){let a=S.tracks;if(S.view==='favorites')a=a.filter(t=>S.favs.has(t.id));if(S.search){let q=S.search.toLowerCase();a=a.filter(t=>(t.title+' '+t.artist+' '+t.folder).toLowerCase().includes(q))}return a}
+function visible(){let a=S.tracks;if(S.view==='favorites')a=a.filter(t=>S.favs.has(t.id));else if(S.view==='shared')a=a.filter(t=>t.sharedWithMe||t.moderation);else a=a.filter(t=>!t.sharedWithMe&&!t.moderation||t.localOwned);if(S.search){let q=S.search.toLowerCase();a=a.filter(t=>(t.title+' '+t.artist+' '+t.folder).toLowerCase().includes(q))}return a}
 function coverContent(t){return t?.cover?'<img src="'+t.cover+'" alt="Portada de '+esc(t.title)+'" onerror="this.onerror=null;this.remove();this.parentElement.classList.add(\'no-cover\')">':'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3Zm12-2a3 3 0 1 1-3-3 3 3 0 0 1 3 3Z"/></svg>'}
-function render(){let list=visible();$('#count').textContent=list.length+' canciones';$('#list-title').textContent=S.view==='favorites'?'Tus favoritos':S.search?'Resultados de búsqueda':'Tu biblioteca musical';$('#tracks').innerHTML=list.length?list.map((t,i)=>'<tr data-track="'+t.id+'" class="'+(t.id===S.current?'playing':'')+'"><td>'+(t.id===S.current?ICON('note','icon icon--sm'):i+1)+'</td><td><div class="track"><div class="cover">'+coverContent(t)+'</div><div><div class="title">'+esc(t.title)+'</div><div class="artist">'+esc(t.artist)+'</div></div></div></td><td>'+esc(t.folder)+'</td><td>'+time(t.duration)+'</td><td><button class="mini" data-fav="'+t.id+'" aria-label="Favorito">'+ICON(S.favs.has(t.id)?'heart-filled':'heart')+'</button></td></tr>').join(''):'<tr><td colspan="5" class="empty">No hay canciones para mostrar.</td></tr>';$$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view));updatePlayer();renderQueue()}
+function render(){
+ let list=visible();
+ $('#count').textContent=list.length+' canciones';
+ $('#list-title').textContent=S.view==='favorites'?'Tus favoritos':S.view==='shared'?'Compartidas':S.search?'Resultados de búsqueda':'Tu biblioteca musical';
+ $('#tracks').innerHTML=list.length?list.map((t,i)=>{
+  let actions='<button class="mini" data-fav="'+t.id+'" aria-label="Favorito">'+ICON(S.favs.has(t.id)?'heart-filled':'heart')+'</button>';
+  if(t.mine&&t.serverId)actions+='<button class="mini" data-share="'+t.id+'" title="Compartir" aria-label="Compartir">'+ICON('folder')+'</button>';
+  if((t.mine&&t.serverId)||t.moderation)actions+='<button class="mini" data-delete="'+t.id+'" title="Borrar" aria-label="Borrar">&times;</button>';
+  return '<tr data-track="'+t.id+'" class="'+(t.id===S.current?'playing':'')+'"><td>'+(t.id===S.current?ICON('note','icon icon--sm'):i+1)+'</td><td><div class="track"><div class="cover">'+coverContent(t)+'</div><div><div class="title">'+esc(t.title)+'</div><div class="artist">'+esc(t.artist)+'</div></div></div></td><td>'+esc(t.folder)+'</td><td>'+time(t.duration)+'</td><td>'+actions+'</td></tr>';
+ }).join(''):'<tr><td colspan="5" class="empty">No hay canciones para mostrar.</td></tr>';
+ $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view));
+ updatePlayer();renderQueue();
+}
 function syncLyricsTransport(){
  const play=$('#lyrics-play'),prev=$('#lyrics-prev'),nextButton=$('#lyrics-next');
  if(!play)return;
@@ -1516,7 +1528,7 @@ $('#lyrics-toggle').addEventListener('click',e=>{e.preventDefault();e.stopPropag
 $('#lyrics-play').addEventListener('click',()=>$('#play').click());
 $('#lyrics-prev').addEventListener('click',()=>$('#prev').click());
 $('#lyrics-next').addEventListener('click',()=>$('#next').click());$$('[data-close]').forEach(button=>button.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(button.dataset.close==='lyrics-drawer')toggleLyricsDrawer(false);else if(button.dataset.close==='queue-drawer')setQueueDrawerOpen(false)}));document.addEventListener('keydown',e=>{if(e.key==='Escape'){toggleLyricsDrawer(false);setQueueDrawerOpen(false);$('.right').classList.remove('volume-open');$('#volume-toggle').setAttribute('aria-expanded','false')}});document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#search').focus()}if(e.code==='Space'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('#play').click()}});
-try{S.favs=new Set(JSON.parse(localStorage.getItem('localify-favs')||'[]'))}catch{}if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});void restoreSavedFolder().then(()=>restorePlaybackState());
+window.LocalifyServer={getTracks:()=>S.tracks,render,importFiles,readMetadata:readId3Lyrics,playTrack,current};try{S.favs=new Set(JSON.parse(localStorage.getItem('localify-favs')||'[]'))}catch{}if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});void restoreSavedFolder().then(()=>restorePlaybackState());
 })();
 </script>
 

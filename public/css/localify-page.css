@@ -428,3 +428,213 @@ body.lfic-proxy #floating-player {
 body.lfic-proxy .dynaura-root {
 	display: none !important;
 }
+
+/* ------------------------- Localify: servidor ------------------------- */
+.lf-server-panel {
+	margin: 0 0 28px;
+	padding: 18px;
+	border: 1px solid #30302b;
+	border-radius: 14px;
+	background: linear-gradient(135deg, #1c1e18, #171815);
+}
+
+.lf-server-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	margin-bottom: 14px;
+}
+
+.lf-server-head > div {
+	display: grid;
+	gap: 3px;
+}
+
+.lf-server-eyebrow {
+	color: #8f9187;
+	font: 9px 'DM Mono', monospace;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.lf-server-head strong {
+	color: var(--text);
+	font-size: 14px;
+}
+
+.lf-server-quota {
+	color: var(--accent);
+	font: 10px 'DM Mono', monospace;
+	white-space: nowrap;
+}
+
+.lf-server-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.lf-server-actions .btn {
+	padding: 9px 12px;
+	font-size: 11px;
+}
+
+.lf-server-actions .btn:nth-child(2),
+.lf-server-actions .btn:nth-child(3) {
+	background: transparent;
+	border: 1px solid #45453e;
+	color: #c9cbbf;
+}
+
+.lf-server-actions .btn:nth-child(2):hover,
+.lf-server-actions .btn:nth-child(3):hover {
+	border-color: var(--accent);
+	color: var(--accent);
+	background: transparent;
+}
+
+.lf-server-progress {
+	margin-top: 14px;
+}
+
+.lf-server-bar {
+	height: 5px;
+	overflow: hidden;
+	border-radius: 99px;
+	background: #2a2c25;
+}
+
+.lf-server-bar i {
+	display: block;
+	width: 0;
+	height: 100%;
+	border-radius: inherit;
+	background: var(--accent);
+	transition: width 180ms ease;
+}
+
+.lf-server-progress p {
+	margin: 7px 0 0;
+	color: #9fa196;
+	font-size: 10.5px;
+	line-height: 1.5;
+}
+
+.lf-server-progress .lf-server-error {
+	color: #f0a3a3;
+}
+
+.lf-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	display: grid;
+	place-items: center;
+	padding: 20px;
+	background: rgba(5, 5, 4, 0.72);
+	backdrop-filter: blur(8px);
+}
+
+.lf-modal {
+	width: min(520px, 100%);
+	max-height: min(78vh, 720px);
+	overflow: auto;
+	padding: 20px;
+	border: 1px solid #3a3a33;
+	border-radius: 16px;
+	background: #191a16;
+	box-shadow: 0 24px 70px #000a;
+}
+
+.lf-modal-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.lf-modal-head h2 {
+	margin: 0;
+	color: var(--text);
+	font-size: 18px;
+	letter-spacing: -0.4px;
+}
+
+.lf-modal-x {
+	border: 0;
+	background: none;
+	color: #aaa;
+	font-size: 22px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.lf-modal h3 {
+	margin: 18px 0 8px;
+	color: #8f9187;
+	font: 10px 'DM Mono', monospace;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+.lf-share-global,
+.lf-share-check {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 9px;
+	border: 1px solid #2e2f28;
+	border-radius: 8px;
+	background: #20211c;
+	color: #d8d9ce;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.lf-share-global {
+	margin-top: 16px;
+}
+
+.lf-share-list {
+	display: grid;
+	gap: 6px;
+	max-height: 190px;
+	overflow: auto;
+}
+
+.lf-share-check input,
+.lf-share-global input {
+	accent-color: var(--accent);
+}
+
+.lf-modal-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 20px;
+}
+
+.lf-modal-actions .full {
+	flex: 1 1 140px;
+}
+
+.lf-share-status {
+	min-height: 18px;
+	margin: 10px 0 0;
+	color: var(--accent);
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+
+@media (max-width: 800px) {
+	.lf-server-panel {
+		padding: 14px;
+	}
+	.lf-server-actions .btn {
+		flex: 1 1 auto;
+	}
+	.lf-modal {
+		padding: 16px;
+	}
+}

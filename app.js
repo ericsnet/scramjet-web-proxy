@@ -163,6 +163,21 @@ import { getSettings, saveSettings, resetSettings } from "./settings.js";
 import { askSupportAi, buildSupportAiPrompt, supportAiStatus } from "./support-ai.js";
 import { buildUserContext } from "./support-ai-context.js";
 import {
+	createTrack as createLocalifyTrack,
+	listTracks as listLocalifyTracks,
+	getTrack as getLocalifyTrack,
+	publicTrack as publicLocalifyTrack,
+	updateTrack as updateLocalifyTrack,
+	deleteTrack as deleteLocalifyTrack,
+	retryTrack as retryLocalifyTrack,
+	quota as localifyQuota,
+	shareOptions as localifyShareOptions,
+	LOCALIFY_MAX_FILE,
+	INCOMING_DIR as LOCALIFY_INCOMING_DIR,
+	AUDIO_DIR as LOCALIFY_AUDIO_DIR,
+	COVERS_DIR as LOCALIFY_COVERS_DIR,
+} from "./localify.js";
+import {
 	allScores,
 	bestScore,
 	getGame,
@@ -460,6 +475,25 @@ const announcementUpload = multer({
 	limits: { fileSize: 8 * 1024 * 1024, files: 1 },
 	fileFilter: (req, file, callback) => {
 		callback(null, !!ANNOUNCEMENT_UPLOAD_TYPES[file.mimetype]);
+	},
+});
+
+try {
+	fs.mkdirSync(LOCALIFY_INCOMING_DIR, { recursive: true, mode: 0o700 });
+} catch (error) {
+	console.error("No se pudo preparar la carpeta de subida de Localify:", error.message);
+}
+const localifyUpload = multer({
+	storage: multer.diskStorage({
+		destination: (req, file, callback) => callback(null, LOCALIFY_INCOMING_DIR),
+		filename: (req, file, callback) =>
+			callback(null, `${Date.now()}-${crypto.randomBytes(6).toString("hex")}`),
+	}),
+	limits: {
+		fileSize: LOCALIFY_MAX_FILE,
+		files: 1,
+		fields: 20,
+		fieldSize: 4 * 1024 * 1024,
 	},
 });
 
@@ -5507,10 +5541,152 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 	);
 });
 
+app.get("/localify/track/:id", requireAuth, (req, res) => {
+	res.redirect(303, `/localify/?track=${encodeURIComponent(req.params.id)}`);
+});
+
+app.get("/api/localify/tracks", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({
+		tracks: listLocalifyTracks(req.user),
+		quota: localifyQuota(req.user),
+	});
+});
+
+app.get("/api/localify/quota", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json(localifyQuota(req.user));
+});
+
+app.get("/api/localify/share-options", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json(localifyShareOptions(req.user));
+});
+
+app.get("/api/localify/tracks/:id/stream", requireAuth, (req, res) => {
+	const track = getLocalifyTrack(req.params.id, req.user);
+	if (!track) return res.status(404).json({ error: "notfound" });
+	if (track.status !== "ready") {
+		return res.status(409).json({ error: "processing", message: "La canción todavía se está procesando." });
+	}
+	const root = path.resolve(LOCALIFY_AUDIO_DIR);
+	const file = path.resolve(root, track.audioFile || "");
+	if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Accept-Ranges", "bytes");
+	res.set("Cache-Control", "private, max-age=3600");
+	res.type("audio/mp4");
+	res.sendFile(file);
+});
+
+app.get("/api/localify/tracks/:id/cover", requireAuth, (req, res) => {
+	const track = getLocalifyTrack(req.params.id, req.user);
+	if (!track || !track.coverFile) return res.status(404).json({ error: "notfound" });
+	const root = path.resolve(LOCALIFY_COVERS_DIR);
+	const file = path.resolve(root, track.coverFile);
+	if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Cache-Control", "private, max-age=3600");
+	res.sendFile(file);
+});
+
+app.get("/api/localify/tracks/:id", requireAuth, (req, res) => {
+	const track = getLocalifyTrack(req.params.id, req.user);
+	if (!track) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "no-store");
+	res.json({ track: publicLocalifyTrack(track, req.user) });
+});
+
+app.patch("/api/localify/tracks/:id", requireAuth, sameOrigin, (req, res) => {
+	const result = updateLocalifyTrack(req.params.id, req.user, req.body || {});
+	if (result.error) {
+		return res
+			.status(result.error === "forbidden" ? 403 : 404)
+			.json({ error: result.error });
+	}
+	res.json({ ok: true, track: publicLocalifyTrack(result.track, req.user) });
+});
+
+app.delete("/api/localify/tracks/:id", requireAuth, sameOrigin, (req, res) => {
+	const result = deleteLocalifyTrack(req.params.id, req.user);
+	if (result.error) {
+		return res
+			.status(result.error === "forbidden" ? 403 : 404)
+			.json({ error: result.error });
+	}
+	res.json({ ok: true, quota: localifyQuota(req.user) });
+});
+
+app.post("/api/localify/tracks/:id/retry", requireAuth, sameOrigin, (req, res) => {
+	const result = retryLocalifyTrack(req.params.id, req.user);
+	if (result.error) {
+		return res
+			.status(result.error === "forbidden" ? 403 : result.error === "original" ? 409 : 404)
+			.json({ error: result.error });
+	}
+	res.json({ ok: true, track: publicLocalifyTrack(result.track, req.user) });
+});
+
+app.post(
+	"/api/localify/upload",
+	requireAuth,
+	sameOrigin,
+	(req, res, next) => {
+		localifyUpload.single("audio")(req, res, (error) => {
+			if (!error) return next();
+			const message =
+				error.code === "LIMIT_FILE_SIZE"
+					? "El archivo supera 250 MB."
+					: "No se pudo recibir el audio.";
+			res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({
+				error: "upload",
+				message,
+			});
+		});
+	},
+	(req, res) => {
+		if (!req.file) {
+			return res.status(400).json({ error: "file", message: "Falta el audio." });
+		}
+		let result;
+		try {
+			result = createLocalifyTrack(req.user, req.body || {}, req.file);
+		} catch (error) {
+			console.error("Localify: no se pudo guardar la subida:", error.message);
+			return res.status(503).json({
+				error: "store",
+				message: "No se pudo guardar la canción. Inténtalo más tarde.",
+			});
+		}
+		if (result.error) {
+			const messages = {
+				quota: "Has alcanzado el límite de 5 GB.",
+				size: "El archivo supera 250 MB.",
+				type: "El archivo no es de audio.",
+				store: "No se pudo guardar el audio.",
+				file: "Falta el audio.",
+				auth: "Sesión no válida.",
+			};
+			return res.status(result.error === "quota" ? 413 : 400).json({
+				error: result.error,
+				message: messages[result.error] || "No se pudo subir la canción.",
+				quota: localifyQuota(req.user),
+			});
+		}
+		res.status(201).json({
+			ok: true,
+			track: publicLocalifyTrack(result.track, req.user),
+			quota: localifyQuota(req.user),
+		});
+	},
+);
+
 app.get(["/localify", "/localify/"], requireAuth, (req, res) => {
 	if (req.path === "/localify") return res.redirect(301, "/localify/");
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(localifyPage());
+	res.type("html").send(localifyPage(req.user));
 });
 
 app.get("/games/credits", requireAuth, requireFeature("games"), (req, res) => {

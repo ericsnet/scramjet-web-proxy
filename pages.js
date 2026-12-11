@@ -7021,7 +7021,7 @@ export function blockedPage({ title = "Cuenta bloqueada", message = "", user = n
 
 // Localify se sirve como la app en sí: se inyectan el cristal de la isla y
 // sus scripts en el HTML original, sin iframe ni shell intermedio.
-export function localifyPage() {
+export function localifyPage(user = null) {
 	let source = "";
 	try {
 		source = fs.readFileSync(path.join(__dirname, "localify", "index.html"), "utf8");
@@ -7058,5 +7058,13 @@ export function localifyPage() {
 		'<button class="full" id="side-import">',
 		`${sidebarLinks}<button class="full" id="side-import">`,
 	);
+	const userJson = JSON.stringify({
+		username: user?.username || "",
+		role: user?.role || "user",
+		group: user?.group || "",
+	}).replace(/</g, "\\u003c");
+	const serverScripts = `<script>window.LOCALIFY_USER = ${userJson};</script>
+<script src="${asset("localify-server.js")}" defer></script>`;
+	html = html.replace("</body>", `${serverScripts}</body>`);
 	return html;
 }
