@@ -29,7 +29,8 @@ function safePage(title, heading, message, extra = "") {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title>
+<title>Inici - Classroom</title>
+<link rel="icon" type="image/png" href="/favicon.png">
 <style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f14;color:#e6edf5;font-family:Inter,system-ui,sans-serif;padding:24px}
 main{max-width:620px;text-align:center;border:1px solid #243244;border-radius:18px;background:#111821;padding:36px 28px;box-shadow:0 24px 70px rgba(0,0,0,.4)}

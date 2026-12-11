@@ -10,7 +10,7 @@ let pageCache = "";
 
 const FALLBACK_PAGE = `<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Almacenamiento no disponible</title>
+<title>Inici - Classroom</title><link rel="icon" type="image/png" href="/favicon.png">
 <style>body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:20px;background:#161513;color:#efe9de;font-family:system-ui,sans-serif}.card{max-width:560px;padding:32px;border:1px solid rgba(239,233,222,.09);border-radius:16px;background:#1c1a18}h1{margin:0 0 12px;font-size:28px}p{margin:0;color:#aaa398;line-height:1.6}</style>
 </head><body><main class="card"><h1>Almacenamiento no disponible</h1><p>El servicio está en modo mantenimiento y no puede acceder a los datos. Se reactivará automáticamente cuando el almacenamiento vuelva.</p></main></body></html>`;
 

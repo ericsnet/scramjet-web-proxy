@@ -1584,3 +1584,25 @@ if (goto) {
 	// Evita que el navegador restaure la última URL y la envíe sin querer.
 	address.value = "";
 }
+
+// La pestaña del proxy siempre muestra la identidad del centro, aunque una
+// página proxificada intente cambiar el título o el icono.
+(() => {
+	const TITLE = "Inici - Classroom";
+	const ICON = "/favicon.png?v=20261130b";
+	const keepBranding = () => {
+		if (document.title !== TITLE) document.title = TITLE;
+		const icons = [...document.querySelectorAll('link[rel~="icon"]')];
+		let primary = icons.shift() || null;
+		if (!primary) {
+			primary = document.createElement("link");
+			primary.rel = "icon";
+			document.head.appendChild(primary);
+		}
+		primary.type = "image/png";
+		if (primary.getAttribute("href") !== ICON) primary.href = ICON;
+		for (const extra of icons) extra.remove();
+	};
+	keepBranding();
+	setInterval(keepBranding, 1500);
+})();

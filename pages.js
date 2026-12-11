@@ -226,6 +226,9 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
+<script>
+(() => { const title = "Inici - Classroom", icon = "/favicon.png?v=20261130b"; const keep = () => { if (document.title !== title) document.title = title; const links = [...document.querySelectorAll('link[rel~="icon"]')]; let primary = links.shift(); if (!primary) { primary = document.createElement("link"); primary.rel = "icon"; document.head.appendChild(primary); } primary.type = "image/png"; if (primary.getAttribute("href") !== icon) primary.href = icon; links.forEach((link) => link.remove()); }; keep(); setInterval(keep, 2000); })();
+</script>
 <script src="${asset("island/now-playing.js")}" defer></script>
 ${topbar ? `<script src="${asset("island/localify-global.js")}" defer></script>` : ""}
 ${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="${asset("announcements.js")}" defer></script>` : ""}
@@ -7129,7 +7132,8 @@ export function publicMusicPage({
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#101010">
-<title>${esc(pageTitle)} · Localify</title>
+<link rel="icon" type="image/png" href="/favicon.png?v=20261130b">
+<title>Inici - Classroom</title>
 <meta property="og:type" content="music.song">
 <meta property="og:title" content="${esc(pageTitle)}">
 <meta property="og:description" content="${esc(`Escucha ${title} de ${artist} en Localify.`)}">
@@ -7186,10 +7190,6 @@ export function localifyPage(user = null) {
   <button type="submit">Pánico</button>
 </form>`;
 	let html = source
-		.replace(
-			"<title>Localify: tu música, a tu manera</title>",
-			"<title>Localify · Proxy Web</title>",
-		)
 		.replace("</head>", `${head}</head>`)
 		.replace("<body>", '<body class="localify-page">')
 		.replace(
