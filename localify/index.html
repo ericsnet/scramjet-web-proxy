@@ -632,6 +632,7 @@ function render(){
   return '<tr data-track="'+t.id+'" class="'+(t.id===S.current?'playing':'')+'"><td>'+(t.id===S.current?ICON('note','icon icon--sm'):i+1)+'</td><td><div class="track"><div class="cover">'+coverContent(t)+'</div><div><div class="title">'+esc(t.title)+'</div><div class="artist">'+esc(t.artist)+'</div></div></div></td><td>'+esc(t.folder)+'</td><td>'+(t.serverFailed?'<span class="lf-failed">Error</span>':time(t.duration))+'</td><td>'+actions+'</td></tr>';
  }).join(''):'<tr><td colspan="5" class="empty">No hay canciones para mostrar.</td></tr>';
  $$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===S.view));
+ const hasTracks=S.tracks.length>0;$('#library-section').classList.toggle('hide',!hasTracks);if(hasTracks){$('#welcome').classList.add('hide');$('#features').classList.add('hide')}
  updatePlayer();renderQueue();
 }
 function syncLyricsTransport(){
@@ -868,7 +869,7 @@ function formatPlainLyrics(value){
 }
 function setLyricsSource(name,state='searching'){
  const el=$('#lyrics-source');if(!el)return;
- const labels={searching:'Consultando',found:'Fuente utilizada',local:'Archivo local',error:'Error de conexión','not-found':'Sin resultados'};
+ const labels={searching:'Consultando',found:'Fuente utilizada',local:'Archivo local',server:'Guardado en el servidor',error:'Error de conexión','not-found':'Sin resultados'};
  el.hidden=false;el.className='lyrics-source is-'+state;
  el.innerHTML='<span class="source-state">'+esc(labels[state]||labels.searching)+'</span> <strong>'+esc(name)+'</strong>';
 }
@@ -1058,8 +1059,14 @@ async function loadLyrics(t){
   const storedRemote=await readStoredLyrics(cacheKey);
   const memoryRemote=lyricsCache.get(cacheKey)||null;
   let lines=[],plain='',remote=null;
-  // La búsqueda actual siempre tiene prioridad; la caché solo sirve como respaldo.
-  try{
+  // Las letras propias (.LRC, metadatos o las guardadas en el servidor) mandan:
+  // se muestran al instante y sin esperar a ningún proveedor externo.
+  const ownPlain=String(t.lrc||t.embeddedLyrics||'');
+  lines=parseLrc(ownPlain);
+  if(!lines.length&&Array.isArray(t.embeddedSynced)&&t.embeddedSynced.length)lines=t.embeddedSynced;
+  plain=ownPlain;
+  if(lines.length||plain.trim())setLyricsSource(t.lrc?'Archivo .LRC':'Metadatos del archivo',t.file?'local':'server');
+  if(!lines.length&&!plain.trim())try{
    $('#lyrics-lines').innerHTML='<p class=\"muted\">Buscando letras en fuentes externas…</p>';
    remote=await fetchSyncedLyrics(t,signal);
    if(signal.aborted||S.current!==t.id){finish(false);return;}   lyricsCache.set(cacheKey,remote||null);
