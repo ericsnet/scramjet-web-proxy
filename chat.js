@@ -354,6 +354,26 @@ async function runSupportAi(
 			timeoutMs: settings.supportAiTimeoutMs,
 			maxPerHour: settings.supportAiMaxPerHour,
 		});
+		const priorAssistant = state.messages.some((message) => message.role === "assistant");
+		if (!priorAssistant && result.action === "escalate") {
+			const reply = String(result.reply || "").trim();
+			const generic = /paso con|pasar con|staff|administraci[oó]n|moderaci[oó]n/i.test(
+				reply,
+			);
+			result.action = "continue";
+			result.reply =
+				generic || !reply
+					? "Antes de pasarlo al staff, intentemos una cosa más. ¿Qué mensaje o error aparece exactamente? ¿Falla solo en esa web o en todas?"
+					: reply;
+			if (!Array.isArray(result.options) || !result.options.length) {
+				result.options = [
+					{ label: "No aparece nada" },
+					{ label: "Sí, aparece un error" },
+					{ label: "Hablar con una persona" },
+				];
+			}
+			result.summary = "";
+		}
 		state.messages.push({ role: "user", content: String(text || "").slice(0, 2000) });
 		state.messages.push({ role: "assistant", content: result.reply });
 		const maxMessages = Math.max(4, Math.min(24, Number(settings.supportAiMaxMessages) || 12));
