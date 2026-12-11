@@ -5633,7 +5633,9 @@ app.get("/api/localify/tracks/:id/stream", requireAuth, (req, res) => {
 		return res.status(404).json({ error: "notfound" });
 	}
 	res.set("Accept-Ranges", "bytes");
-	res.set("Cache-Control", "private, max-age=3600");
+	// No guardar audio en la caché del navegador: las copias locales ya están
+	// en el dispositivo y así no se llena el almacenamiento con GB de streaming.
+	res.set("Cache-Control", "private, no-store");
 	res.type("audio/mp4");
 	res.sendFile(file);
 });

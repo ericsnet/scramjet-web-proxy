@@ -719,3 +719,14 @@ body.lfic-proxy .dynaura-root {
 	color: #f0a3a3;
 	background: transparent;
 }
+
+#purge-local-cache {
+	margin-top: 8px;
+	font-size: 10px;
+	color: #b8b3a7;
+}
+
+#purge-local-cache:hover {
+	color: var(--accent);
+	border-color: #4b5731;
+}
