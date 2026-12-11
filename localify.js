@@ -171,6 +171,13 @@ function isShared(track) {
 	);
 }
 
+function orderPath(track) {
+	const explicit = String(track?.path || "").trim();
+	if (explicit) return explicit;
+	const source = String(track?.sourceKey || "").split("|")[0].trim();
+	return source || track?.title || "";
+}
+
 function sanitized(track, user, { withLyrics = false } = {}) {
 	const username = String(user?.username || "").toLowerCase();
 	const mine = String(track.owner || "").toLowerCase() === username;
@@ -187,7 +194,7 @@ function sanitized(track, user, { withLyrics = false } = {}) {
 		artist: track.artist || "",
 		album: track.album || "",
 		folder: track.folder || "",
-		path: track.path || "",
+		path: orderPath(track),
 		duration: Number(track.duration) || 0,
 		size: Number(track.size) || 0,
 		estimatedSize: Number(track.estimatedSize) || 0,
@@ -234,7 +241,7 @@ export function listTracks(user) {
 	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 	return out.sort(
 		(a, b) =>
-			collator.compare(a.path || a.title || "", b.path || b.title || "") ||
+			collator.compare(orderPath(a), orderPath(b)) ||
 			collator.compare(a.title || "", b.title || "") ||
 			String(a.id).localeCompare(String(b.id)),
 	);
@@ -326,6 +333,15 @@ export function createTrack(user, input = {}, file = {}) {
 			);
 		});
 		if (existing) {
+			const path = clean(input.path, 500);
+			const folder = clean(input.folder, 160);
+			if (path && (!existing.path || !existing.folder)) {
+				existing.path = path;
+				if (folder) existing.folder = folder;
+				existing.updatedAt = new Date().toISOString();
+				dirty = true;
+				scheduleSave();
+			}
 			try { fs.rmSync(file.path, { force: true }); } catch {}
 			return { duplicate: true, track: { ...existing } };
 		}
