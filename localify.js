@@ -129,6 +129,63 @@ function usedBytes(username) {
 	}, 0);
 }
 
+function isBadArtist(value) {
+	const text = String(value || "").trim();
+	return !text || /^\d+$/.test(text) || /^artista desconocido$/i.test(text);
+}
+
+function tagMap(tags) {
+	const out = {};
+	for (const [key, value] of Object.entries(tags || {})) {
+		out[String(key).toLowerCase()] = String(value || "");
+	}
+	return out;
+}
+
+async function probeMetadata(input) {
+	try {
+		const probe = await execFileAsync(
+			"ffprobe",
+			["-v", "error", "-show_entries", "format=duration:format_tags", "-of", "json", input],
+			{ timeout: 20000, maxBuffer: 4 * 1024 * 1024 },
+		);
+		const data = JSON.parse(probe.stdout || "{}");
+		const tags = tagMap(data.format?.tags);
+		const duration = Number(data.format?.duration);
+		return {
+			duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+			title: clean(tags.title, 200),
+			artist: clean(tags.artist || tags.album_artist || tags.albumartist, 200),
+			album: clean(tags.album, 200),
+			lyrics: cleanMultiline(tags.lyrics || tags.unsyncedlyrics, 20000),
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function extractCover(input, id) {
+	const output = path.join(COVERS_DIR, `${id}.jpg`);
+	try {
+		await execFileAsync(
+			"nice",
+			[
+				"-n", "10",
+				"ffmpeg", "-y", "-i", input,
+				"-an", "-map", "0:v:0", "-frames:v", "1",
+				"-vf", "scale=512:512:force_original_aspect_ratio=decrease",
+				"-c:v", "mjpeg", "-q:v", "4",
+				output,
+			],
+			{ timeout: 30000, maxBuffer: 2 * 1024 * 1024 },
+		);
+		const stat = fs.statSync(output);
+		if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) return `${id}.jpg`;
+	} catch {}
+	try { fs.rmSync(output, { force: true }); } catch {}
+	return "";
+}
+
 function isCreator(user) {
 	return String(user?.role || "").toLowerCase() === "creator";
 }
@@ -385,6 +442,7 @@ export function createTrack(user, input = {}, file = {}) {
 		title,
 		artist,
 		album,
+		originalName: clean(input.originalName, 300),
 		folder: clean(input.folder, 160),
 		path: clean(input.path, 500),
 		duration,
@@ -433,6 +491,61 @@ export function updateTrack(id, user, patch = {}) {
 	track.updatedAt = new Date().toISOString();
 	dirty = true;
 	scheduleSave();
+	return { track: { ...track } };
+}
+
+export function updateTrackMetadata(id, user, patch = {}) {
+	const track = tracks[String(id || "")];
+	if (!track) return { error: "notfound" };
+	if (String(track.owner || "").toLowerCase() !== String(user?.username || "").toLowerCase()) {
+		return { error: "forbidden" };
+	}
+	let changed = false;
+	const title = clean(patch.title, 200);
+	if (!track.title && title) {
+		track.title = title;
+		changed = true;
+	}
+	const artist = clean(patch.artist, 200);
+	if (isBadArtist(track.artist) && artist) {
+		track.artist = artist;
+		changed = true;
+	}
+	const album = clean(patch.album, 200);
+	if (!track.album && album) {
+		track.album = album;
+		changed = true;
+	}
+	if (!String(track.lyricsPlain || "").trim()) {
+		const plain = cleanMultiline(patch.lyricsPlain, 20000);
+		if (plain) {
+			track.lyricsPlain = plain;
+			changed = true;
+		}
+	}
+	if (!Array.isArray(track.lyricsSynced) || !track.lyricsSynced.length) {
+		const synced = parseSynced(patch.lyricsSynced);
+		if (synced.length) {
+			track.lyricsSynced = synced;
+			changed = true;
+		}
+	}
+	if (!track.coverFile) {
+		const cover = parseCover(patch.cover);
+		if (cover) {
+			try {
+				const name = `${track.id}.${cover.ext}`;
+				fs.writeFileSync(path.join(COVERS_DIR, name), cover.buffer, { mode: 0o600 });
+				track.coverFile = name;
+				changed = true;
+			} catch {}
+		}
+	}
+	if (changed) {
+		track.updatedAt = new Date().toISOString();
+		dirty = true;
+		scheduleSave();
+	}
 	return { track: { ...track } };
 }
 
@@ -498,18 +611,26 @@ async function processNext() {
 	const input = path.join(INCOMING_DIR, track.incomingFile);
 	const output = path.join(AUDIO_DIR, track.audioFile);
 	try {
-		try {
-			const probe = await execFileAsync(
-				"ffprobe",
-				["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", input],
-				{ timeout: 15000, maxBuffer: 1024 * 1024 },
-			);
-			const duration = Number(String(probe.stdout || "").trim());
-			if (Number.isFinite(duration) && duration > 0) {
-				track.duration = Math.round(duration * 1000) / 1000;
+		const probed = await probeMetadata(input);
+		if (probed) {
+			if (probed.duration > 0) {
+				track.duration = Math.round(probed.duration * 1000) / 1000;
 				track.estimatedSize = Math.max(track.estimatedSize || 0, estimateSize(track.duration));
 			}
-		} catch {}
+			if (isBadArtist(track.artist) && probed.artist) track.artist = probed.artist;
+			if (isBadArtist(track.artist)) track.artist = "Artista desconocido";
+			if (!track.album && probed.album) track.album = probed.album;
+			const original = String(track.originalName || "");
+			const titleFallback =
+				!track.title ||
+				(Boolean(original) && (track.title === original || track.title === original.replace(/\.[^.]+$/, "")));
+			if (titleFallback && probed.title) track.title = probed.title;
+			if (!track.lyricsPlain && probed.lyrics) track.lyricsPlain = probed.lyrics;
+		}
+		if (!track.coverFile) {
+			const cover = await extractCover(input, track.id);
+			if (cover) track.coverFile = cover;
+		}
 		await execFileAsync(
 			"nice",
 			[
@@ -545,6 +666,49 @@ async function processNext() {
 	dirty = true;
 	scheduleSave();
 	processNext();
+}
+
+async function enrichTrack(track) {
+	const input = path.join(AUDIO_DIR, String(track.audioFile || ""));
+	if (!track.audioFile || !fs.existsSync(input)) return;
+	const probed = await probeMetadata(input);
+	let changed = false;
+	if (probed) {
+		if (isBadArtist(track.artist) && probed.artist) {
+			track.artist = probed.artist;
+			changed = true;
+		}
+		if (!track.album && probed.album) {
+			track.album = probed.album;
+			changed = true;
+		}
+		if (!track.lyricsPlain && probed.lyrics) {
+			track.lyricsPlain = probed.lyrics;
+			changed = true;
+		}
+	}
+	if (isBadArtist(track.artist)) {
+		track.artist = "Artista desconocido";
+		changed = true;
+	}
+	if (changed) {
+		track.updatedAt = new Date().toISOString();
+		dirty = true;
+		scheduleSave();
+	}
+}
+
+function enrichMissingMetadata() {
+	const targets = Object.values(tracks)
+		.filter(
+			(track) =>
+				track &&
+				track.status === "ready" &&
+				(track.audioFile ? fs.existsSync(path.join(AUDIO_DIR, track.audioFile)) : false) &&
+				(isBadArtist(track.artist) || !track.coverFile),
+		)
+		.slice(0, 40);
+	for (const track of targets) void enrichTrack(track);
 }
 
 function cleanup() {
@@ -599,4 +763,5 @@ export const LOCALIFY_MAX_FILE = MAX_FILE_BYTES;
 export { INCOMING_DIR, AUDIO_DIR, COVERS_DIR, DATA_DIR, BITRATE_KBPS };
 
 load();
+setTimeout(enrichMissingMetadata, 2500);
 cleanup();

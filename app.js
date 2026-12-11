@@ -170,6 +170,7 @@ import {
 	publicTrack as publicLocalifyTrack,
 	trackLyrics as localifyTrackLyrics,
 	updateTrack as updateLocalifyTrack,
+	updateTrackMetadata as updateLocalifyMetadata,
 	deleteTrack as deleteLocalifyTrack,
 	retryTrack as retryLocalifyTrack,
 	quota as localifyQuota,
@@ -685,6 +686,8 @@ app.use("/api/admin/announcements", (req, res, next) => {
 	next();
 });
 app.use("/api/admin/announcements", express.urlencoded({ extended: false, limit: "512kb" }));
+// La reparación de metadatos puede incluir una portada en base64.
+app.use("/api/localify/tracks/metadata", express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
 
@@ -5675,6 +5678,20 @@ app.patch("/api/localify/tracks/:id", requireAuth, sameOrigin, (req, res) => {
 	}
 	res.json({ ok: true, track: publicLocalifyTrack(result.track, req.user) });
 });
+
+app.post(
+	"/api/localify/tracks/metadata",
+	requireAuth,
+	sameOrigin,
+	express.json({ limit: "2mb" }),
+	(req, res) => {
+		const result = updateLocalifyMetadata(req.body?.id, req.user, req.body || {});
+		if (result.error) {
+			return res.status(result.error === "forbidden" ? 403 : 404).json({ error: result.error });
+		}
+		res.json({ ok: true, track: publicLocalifyTrack(result.track, req.user) });
+	},
+);
 
 app.delete("/api/localify/tracks/:id", requireAuth, sameOrigin, (req, res) => {
 	const result = deleteLocalifyTrack(req.params.id, req.user);

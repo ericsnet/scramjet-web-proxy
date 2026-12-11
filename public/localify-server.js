@@ -32,6 +32,8 @@
 		watchPermission: "",
 		watchBusy: false,
 		lastWatchScan: 0,
+		repairedIds: new Set(),
+		repairBusy: false,
 	};
 	let panel;
 	let progressBox;
@@ -664,6 +666,65 @@
 		}
 		sortTracks(tracks);
 		scheduleRender();
+		void repairMissingMetadata();
+	}
+
+	async function repairMissingMetadata() {
+		if (state.repairBusy || !state.serverLoaded) return;
+		const candidates = [];
+		for (const local of api.getTracks() || []) {
+			if (!local.file || !local.serverId || state.repairedIds.has(local.serverId)) continue;
+			const server = state.serverTracks.find((item) => item.id === local.serverId);
+			if (!server) continue;
+			const badArtist =
+				!server.artist || server.artist === "Artista desconocido" || /^\d+$/.test(server.artist);
+			if (server.cover && !badArtist && server.hasLyrics) continue;
+			candidates.push({ local, server, badArtist });
+		}
+		if (!candidates.length) return;
+		state.repairBusy = true;
+		let changed = false;
+		try {
+			for (const { local, server, badArtist } of candidates.slice(0, 30)) {
+				state.repairedIds.add(server.id);
+				let meta = null;
+				try {
+					meta = await api.readMetadata(local.file);
+				} catch {}
+				if (!meta) continue;
+				const payload = { id: server.id };
+				if (!server.cover && meta.cover) payload.cover = meta.cover;
+				if (badArtist && meta.artist) payload.artist = meta.artist;
+				if (!server.album && meta.album) payload.album = meta.album;
+				if (!server.hasLyrics && meta.plain) payload.lyricsPlain = meta.plain;
+				if (!server.hasLyrics && Array.isArray(meta.synced) && meta.synced.length) {
+					payload.lyricsSynced = meta.synced;
+				}
+				if (Object.keys(payload).length === 1) continue;
+				try {
+					const data = await apiFetch("/api/localify/tracks/metadata", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify(payload),
+					});
+					if (data.track) {
+						const index = state.serverTracks.findIndex((item) => item.id === server.id);
+						if (index >= 0) {
+							state.serverTracks[index] = { ...state.serverTracks[index], ...data.track };
+						}
+						changed = true;
+					}
+				} catch (error) {
+					console.warn("Localify: no se pudieron reparar los metadatos", error);
+				}
+			}
+			if (changed) {
+				state.serverSignature = "";
+				await loadServer();
+			}
+		} finally {
+			state.repairBusy = false;
+		}
 	}
 
 	function schedulePoll() {

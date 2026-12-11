@@ -866,6 +866,62 @@ async function readId3LyricsLocal(file){
   return{plain,synced:synced.sort((a,b)=>a.t-b.t),cover,title,artist,album,duration};
  }catch(e){console.warn('No se pudieron leer las letras ID3:',e);return empty}
 }
+async function readFlacMetadataLocal(file){
+ const empty={plain:'',synced:[],cover:'',title:'',artist:'',album:'',duration:0};
+ try{
+  const head=new Uint8Array(await file.slice(0,4).arrayBuffer());
+  if(head.length<4||String.fromCharCode(...head)!=='fLaC')return empty;
+  let offset=4,title='',artist='',album='',plain='',cover='';
+  const view=(bytes)=>new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  for(let guard=0;guard<128&&offset+4<=file.size;guard++){
+   const header=new Uint8Array(await file.slice(offset,offset+4).arrayBuffer());
+   if(header.length<4)break;
+   const last=(header[0]&0x80)!==0,type=header[0]&0x7f,size=(header[1]<<16)|(header[2]<<8)|header[3];
+   const start=offset+4;
+   if(start+size>file.size)break;
+   if(type===4||type===6){
+    const data=new Uint8Array(await file.slice(start,start+size).arrayBuffer());
+    const dv=view(data);
+    if(type===4){
+     let p=0;
+     if(p+4>data.length)continue;
+     const vendor=dv.getUint32(p,true);p+=4+vendor;
+     if(p+4>data.length)continue;
+     const count=dv.getUint32(p,true);p+=4;
+     for(let i=0;i<count&&p+4<=data.length;i++){
+      const len=dv.getUint32(p,true);p+=4;
+      if(len<0||p+len>data.length)break;
+      const pair=new TextDecoder('utf-8').decode(data.slice(p,p+len));p+=len;
+      const ix=pair.indexOf('=');
+      if(ix<=0)continue;
+      const key=pair.slice(0,ix).trim().toLowerCase(),value=pair.slice(ix+1).trim();
+      if(!value)continue;
+      if(key==='title'&&!title)title=value;
+      else if((key==='artist'||key==='albumartist'||key==='album_artist')&&!artist)artist=value;
+      else if(key==='album'&&!album)album=value;
+      else if((key==='lyrics'||key==='unsyncedlyrics'||key==='unsynchronised lyrics'||key==='unsynchronized lyrics')&&!plain)plain=value;
+     }
+    }else{
+     let p=0;
+     const need=n=>{if(p+n>data.length)throw new Error('FLAC picture');};
+     need(4);const pictureType=dv.getUint32(p);p+=4;
+     need(4);const mimeLen=dv.getUint32(p);p+=4;need(mimeLen);const mime=new TextDecoder('latin1').decode(data.slice(p,p+mimeLen));p+=mimeLen;
+     need(4);const descLen=dv.getUint32(p);p+=4;need(descLen);p+=descLen;
+     need(16);p+=16;
+     need(4);const imageLen=dv.getUint32(p);p+=4;need(imageLen);
+     if((!cover||pictureType===3)&&imageLen>0&&imageLen<=4*1024*1024){
+      const bytes=data.slice(p,p+imageLen);let binary='';
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      cover='data:'+(mime&&mime.startsWith('image/')?mime:'image/jpeg')+';base64,'+btoa(binary);
+     }
+    }
+   }
+   offset=start+size;
+   if(last)break;
+  }
+  return {plain,synced:[],cover,title,artist,album,duration:0};
+ }catch(error){console.warn('No se pudieron leer los metadatos FLAC:',error);return empty}
+}
 let id3Worker=null,id3WorkerBroken=false,id3Seq=0;const id3Pending=new Map(),id3MetaCache=new WeakMap();
 function id3WorkerSource(){
  return `'use strict';
@@ -875,6 +931,7 @@ const decodeId3String=${decodeId3String.toString()};
 const id3TextEnd=${id3TextEnd.toString()};
 const id3TextTerminatorLength=${id3TextTerminatorLength.toString()};
 const readId3LyricsLocal=${readId3LyricsLocal.toString()};
+const readFlacMetadataLocal=${readFlacMetadataLocal.toString()};
 async function shrinkCover(dataUrl){
  try{
   if(!/^data:image\\//.test(dataUrl)||dataUrl.length<150000)return dataUrl;
@@ -895,7 +952,7 @@ async function shrinkCover(dataUrl){
 }
 self.onmessage=async (event)=>{
  const {id,file}=event.data||{};
- try{const meta=await readId3LyricsLocal(file);if(meta.cover)meta.cover=await shrinkCover(meta.cover);self.postMessage({id,meta})}
+ try{const meta=/\\.flac$/i.test(file.name)?await readFlacMetadataLocal(file):await readId3LyricsLocal(file);if(meta.cover)meta.cover=await shrinkCover(meta.cover);self.postMessage({id,meta})}
  catch(error){self.postMessage({id,error:String((error&&error.message)||error)})}
 };`;
 }
@@ -908,24 +965,25 @@ function getId3Worker(){
   worker.onmessage=(event)=>{
    const {id,meta,error}=event.data||{};const pending=id3Pending.get(id);if(!pending)return;
    id3Pending.delete(id);clearTimeout(pending.timer);
-   pending.resolve(error?readId3LyricsLocal(pending.file):meta);
+   pending.resolve(error?readLocalAudioMeta(pending.file):meta);
   };
   worker.onerror=()=>{
    id3WorkerBroken=true;id3Worker=null;
-   for(const [,pending] of id3Pending){clearTimeout(pending.timer);pending.resolve(readId3LyricsLocal(pending.file))}
+   for(const [,pending] of id3Pending){clearTimeout(pending.timer);pending.resolve(readLocalAudioMeta(pending.file))}
    id3Pending.clear();
   };
   id3Worker=worker;return worker;
  }catch(error){id3WorkerBroken=true;return null}
 }
+function readLocalAudioMeta(file){return /\.flac$/i.test(file.name)?readFlacMetadataLocal(file):readId3LyricsLocal(file)}
 function readId3Lyrics(file){
- if(!/\.mp3$/i.test(file.name))return readId3LyricsLocal(file);
+ if(!/\.mp3$/i.test(file.name)&&!/\.flac$/i.test(file.name))return readLocalAudioMeta(file);
  if(id3MetaCache.has(file))return id3MetaCache.get(file);
  const worker=getId3Worker();
- if(!worker)return readId3LyricsLocal(file);
+ if(!worker)return readLocalAudioMeta(file);
  const result=new Promise((resolve)=>{
   const id=++id3Seq;
-  const timer=setTimeout(()=>{if(!id3Pending.has(id))return;id3Pending.delete(id);resolve(readId3LyricsLocal(file))},20000);
+  const timer=setTimeout(()=>{if(!id3Pending.has(id))return;id3Pending.delete(id);resolve(readLocalAudioMeta(file))},20000);
   id3Pending.set(id,{resolve,file,timer});
   worker.postMessage({id,file});
  });
