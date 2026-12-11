@@ -669,6 +669,15 @@
 		void repairMissingMetadata();
 	}
 
+	let localMergeFrame = 0;
+	window.addEventListener("localify:tracks", () => {
+		if (localMergeFrame) return;
+		localMergeFrame = requestAnimationFrame(() => {
+			localMergeFrame = 0;
+			mergeServerTracks();
+		});
+	});
+
 	async function repairMissingMetadata() {
 		if (state.repairBusy || !state.serverLoaded) return;
 		const candidates = [];

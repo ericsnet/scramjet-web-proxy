@@ -583,7 +583,7 @@ const filePath=f=>String(f.webkitRelativePath||f.name).replace(/\\/g,'/').toLowe
  const fileStem=f=>base(filePath(f));
  let files=[...list].sort((a,b)=>filePath(a).localeCompare(filePath(b),undefined,{numeric:true,sensitivity:'base'})),lyrs=new Map(files.filter(f=>lyricExt.test(f.name)).map(f=>[fileStem(f),f])),known=new Set(S.tracks.map(t=>String(t.path||t.file?.webkitRelativePath||t.name).replace(/\\/g,'/').toLowerCase()+'|'+(t.file?.size??0)+'|'+(t.file?.lastModified??0))),added=[];
  for(let f of files.filter(f=>audioExt.test(f.name))){let k=filePath(f)+'|'+f.size+'|'+f.lastModified;if(known.has(k))continue;let t=makeTrack(f),l=lyrs.get(fileStem(f));if(l)try{t.lrc=await l.text()}catch(e){console.warn('No se pudo leer el LRC de '+f.name,e)}added.push(t);known.add(k)}
- S.tracks.push(...added);S.tracks.sort((a,b)=>String(a.path||a.file.webkitRelativePath||a.name).localeCompare(String(b.path||b.file.webkitRelativePath||b.name),undefined,{numeric:true,sensitivity:'base'}));rebuildShuffleQueue();
+ S.tracks.push(...added);S.tracks.sort((a,b)=>String(a.path||a.file.webkitRelativePath||a.name).localeCompare(String(b.path||b.file.webkitRelativePath||b.name),undefined,{numeric:true,sensitivity:'base'}));rebuildShuffleQueue();try{window.dispatchEvent(new Event('localify:tracks'))}catch{}
 if(added.length){
 $('#status').textContent=added.length+' canción(es) añadida(s)';$('#welcome').classList.add('hide');$('#features').classList.add('hide');$('#library-section').classList.remove('hide');render();
 const pending=added.filter(t=>/\.mp3$/i.test(t.name));
@@ -596,7 +596,7 @@ async function worker(){while(next<durationPending.length){const t=durationPendi
 await Promise.all(Array.from({length:Math.min(4,durationPending.length)},()=>worker()));
 let metaNext=0;async function metaWorker(){while(metaNext<pending.length){const t=pending[metaNext++];try{const meta=await readId3Lyrics(t.file);t.cover=meta.cover||'';t.embeddedLyrics=meta.plain||'';t.embeddedSynced=meta.synced||[];if(meta.title)t.title=meta.title;if(meta.artist)t.artist=meta.artist;if(meta.album)t.album=meta.album;if(meta.duration)t.duration=meta.duration;if(S.current===t.id&&(meta.title||meta.artist)){if(lyricsLoadingTrack===t){lyricsSearchController?.abort();t.lyricsLoading=false;lyricsLoadingTrack=null}t.lyricsLoaded=false;t.lyricsDisplay=null;loadLyrics(t)}}catch(e){console.warn('No se pudieron leer los metadatos de '+t.name,e)}}}
 await Promise.all(Array.from({length:Math.min(3,pending.length)},()=>metaWorker()));
-render();restorePlaybackState();void prefetchLyricsForTracks(added);$('#status').textContent=added.length+' canción(es) añadida(s)'
+render();try{window.dispatchEvent(new Event('localify:tracks'))}catch{}restorePlaybackState();void prefetchLyricsForTracks(added);$('#status').textContent=added.length+' canción(es) añadida(s)'
 })();
 }
 }else if(!S.tracks.length)alert('No se encontraron archivos de audio. Prueba con MP3, WAV, FLAC, OGG o M4A.');
