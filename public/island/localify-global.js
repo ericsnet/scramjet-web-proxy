@@ -95,6 +95,8 @@
 	let timeout = 0;
 	let asking = 0;
 	let dragging = false;
+	let notificationTimer = 0;
+	let notificationActive = false;
 
 	const setOpen = (next) => {
 		open = Boolean(next);
@@ -143,6 +145,7 @@
 	};
 
 	const show = () => {
+		if (notificationActive) return;
 		if (shown && document.querySelector(".lfic-player")) return;
 		const app = window.ProxyIsland;
 		if (!app?.dynaura?.custom) {
@@ -169,6 +172,40 @@
 			window.ProxyIsland?.dynaura?.dismiss?.("localify-remote");
 		} catch {}
 	};
+
+	// Una notificación del chat (o de cualquier aviso de la isla) manda durante
+	// unos segundos. Al terminar, el reproductor de Localify vuelve a su sitio.
+	const suppressForNotification = () => {
+		if (!state?.active || !shown) return;
+		notificationActive = true;
+		setOpen(false);
+		hide();
+		clearInterval(notificationTimer);
+		let tries = 0;
+		notificationTimer = setInterval(() => {
+			tries += 1;
+			const island = document.querySelector(".dynaura-island");
+			const busy =
+				island &&
+				!island.hidden &&
+				island.dataset.open === "true" &&
+				!island.querySelector(".lfic-player");
+			if (busy && tries <= 120) return;
+			clearInterval(notificationTimer);
+			notificationTimer = 0;
+			notificationActive = false;
+			if (state?.active) {
+				shown = false;
+				show();
+				sync();
+			}
+		}, 250);
+	};
+	window.addEventListener("proxyisland:notify", (event) => {
+		const type = event.detail?.type;
+		if (!type || type === "custom") return;
+		suppressForNotification();
+	});
 
 	summary.addEventListener("click", (event) => {
 		event.preventDefault();
