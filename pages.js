@@ -5761,6 +5761,14 @@ ${adminTabs("settings")}
         </select>
       </div>
       <div>
+        <label for="supportAiCodeAccess">Acceso al código</label>
+        <select id="supportAiCodeAccess" name="supportAiCodeAccess">
+          <option value="all"${(settings.supportAiCodeAccess || "all") === "all" ? " selected" : ""}>Todos (con filtro anti-fuga)</option>
+          <option value="staff"${settings.supportAiCodeAccess === "staff" ? " selected" : ""}>Solo staff y creador</option>
+          <option value="off"${settings.supportAiCodeAccess === "off" ? " selected" : ""}>Desactivado</option>
+        </select>
+      </div>
+      <div>
         <label for="supportAiMaxMessages">Mensajes de contexto</label>
         <input id="supportAiMaxMessages" name="supportAiMaxMessages" type="number" min="4" max="24" value="${esc(settings.supportAiMaxMessages ?? 12)}" required>
       </div>
@@ -5773,13 +5781,16 @@ ${adminTabs("settings")}
         <input id="supportAiTimeoutMs" name="supportAiTimeoutMs" type="number" min="3000" max="60000" step="1000" value="${esc(settings.supportAiTimeoutMs ?? 15000)}" required>
       </div>
     </div>
-    <p class="hint">Estado: <b>${supportAi.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</b> · Modelo: <b>${esc(supportAi.model || settings.supportAiModel || "hy4-flash")}</b></p>
+    <p class="hint">Estado: <b>${supportAi.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</b> · Modelo: <b>${esc(supportAi.model || settings.supportAiModel || "hy4-flash")}</b> · Código: <b>${esc(supportAi.codeAccess || settings.supportAiCodeAccess || "all")}</b></p>
     <div class="field-grid">
       <div><span class="muted">Consultas (7 días)</span><strong>${esc(supportAi.usage?.total?.requests || 0)}</strong></div>
       <div><span class="muted">Tokens entrada</span><strong>${esc(supportAi.usage?.total?.input || 0)}</strong></div>
       <div><span class="muted">Tokens salida</span><strong>${esc(supportAi.usage?.total?.output || 0)}</strong></div>
       <div><span class="muted">Coste estimado</span><strong>$${esc(Number(supportAi.usage?.total?.cost || 0).toFixed(4))}</strong></div>
       <div><span class="muted">Errores</span><strong>${esc(supportAi.usage?.total?.errors || 0)}</strong></div>
+      <div><span class="muted">Búsquedas de código</span><strong>${esc(supportAi.usage?.total?.codeSearches || 0)}</strong></div>
+      <div><span class="muted">Lecturas de código</span><strong>${esc(supportAi.usage?.total?.codeReads || 0)}</strong></div>
+      <div><span class="muted">Intentos bloqueados</span><strong>${esc(supportAi.usage?.total?.leaks || 0)}</strong></div>
     </div>
     ${supportAi.usage?.lastError ? `<p class="warn">Último error: ${esc(supportAi.usage.lastError.message)} · ${esc(fmtDate(supportAi.usage.lastError.at))}</p>` : ""}
     <div class="actions" style="margin-top:10px">

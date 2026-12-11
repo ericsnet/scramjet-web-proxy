@@ -323,6 +323,21 @@ export function getTrack(id, user) {
 	return track;
 }
 
+export function userSummary(user) {
+	const list = ownTracks(user?.username);
+	const space = quota(user);
+	return {
+		tracks: list.length,
+		used: space.used,
+		limit: space.limit,
+		exempt: space.exempt,
+	};
+}
+
+export function queueStatus() {
+	return { active, queued: queue.length };
+}
+
 export function quota(user) {
 	const exempt = isCreator(user);
 	const used = exempt ? 0 : usedBytes(user?.username);

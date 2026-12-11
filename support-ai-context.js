@@ -4,6 +4,7 @@ import { listAudit } from "./audit.js";
 import { getGroup } from "./groups.js";
 import { listReports } from "./reports.js";
 import { listSecurityAlerts } from "./security.js";
+import { userSummary as localifySummary } from "./localify.js";
 
 function text(value, max = 300) {
 	return String(value ?? "").trim().slice(0, max);
@@ -85,6 +86,10 @@ export function buildUserContext(username, { tickets = [], support = {} } = {}) 
 			userAgent: text(alert.userAgent, 200),
 			count: Number(alert.count) || 0,
 		}));
+	let localify = null;
+	try {
+		localify = localifySummary(user);
+	} catch {}
 	return {
 		user: {
 			username: user.username,
@@ -113,6 +118,7 @@ export function buildUserContext(username, { tickets = [], support = {} } = {}) 
 		})),
 		reports,
 		securityAlerts,
+		localify,
 		support: {
 			path: (Array.isArray(support.path) ? support.path : [])
 				.map((item) => text(item, 80))

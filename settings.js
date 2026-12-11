@@ -40,6 +40,7 @@ export const DEFAULTS = Object.freeze({
 	chatUploadMaxPerUserMB: 50,
 	supportAiEnabled: false,
 	supportAiModel: "hy4-flash",
+	supportAiCodeAccess: "all",
 	supportAiMaxMessages: 12,
 	supportAiMaxPerHour: 30,
 	supportAiTimeoutMs: 15000,
@@ -313,6 +314,14 @@ function normalize(input, silent = false) {
 			errors.push("Modelo de IA de soporte no válido.");
 		} else {
 			next.supportAiModel = value;
+		}
+	}
+	if (input.supportAiCodeAccess !== undefined) {
+		const value = String(input.supportAiCodeAccess).trim();
+		if (!["all", "staff", "off"].includes(value)) {
+			errors.push("Acceso al código de la IA no válido.");
+		} else {
+			next.supportAiCodeAccess = value;
 		}
 	}
 	if (input.chatTitle !== undefined) {

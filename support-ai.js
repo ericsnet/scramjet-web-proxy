@@ -3,6 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { getSettings } from "./settings.js";
+import {
+	codeAccessAllowed,
+	projectMap,
+	readCode,
+	runtimeInfo,
+	searchCode,
+} from "./support-ai-code.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -14,6 +21,8 @@ const BASE_URL = String(
 ).replace(/\/+$/, "");
 const DEFAULT_MODEL = "hy4-flash";
 const MAX_OPTIONS = 4;
+const MAX_CODE_STEPS = 2;
+const STAFF_ROLES = new Set(["moderator", "admin", "creator"]);
 const MAX_REPLY = 1400;
 const MIN_INTERVAL_MS = 1200;
 const RATE_KEY_TTL_MS = 60 * 60 * 1000;
@@ -83,6 +92,9 @@ export function recordSupportAiUsage({
 	output = 0,
 	cost = 0,
 	error = "",
+	codeSearches = 0,
+	codeReads = 0,
+	leaks = 0,
 } = {}) {
 	const key = todayKey();
 	const day = usage.days[key] || {
@@ -91,11 +103,17 @@ export function recordSupportAiUsage({
 		output: 0,
 		cost: 0,
 		errors: 0,
+		codeSearches: 0,
+		codeReads: 0,
+		leaks: 0,
 	};
 	day.requests += 1;
 	day.input += Math.max(0, Number(input) || 0);
 	day.output += Math.max(0, Number(output) || 0);
 	day.cost += Math.max(0, Number(cost) || 0);
+	day.codeSearches = (Number(day.codeSearches) || 0) + Math.max(0, Number(codeSearches) || 0);
+	day.codeReads = (Number(day.codeReads) || 0) + Math.max(0, Number(codeReads) || 0);
+	day.leaks = (Number(day.leaks) || 0) + Math.max(0, Number(leaks) || 0);
 	if (error) day.errors += 1;
 	usage.days[key] = day;
 	if (error) {
@@ -119,7 +137,16 @@ export function getSupportAiUsage(days = 7) {
 		date.setUTCDate(date.getUTCDate() - i);
 		keys.push(date.toISOString().slice(0, 10));
 	}
-	const total = { requests: 0, input: 0, output: 0, cost: 0, errors: 0 };
+	const total = {
+		requests: 0,
+		input: 0,
+		output: 0,
+		cost: 0,
+		errors: 0,
+		codeSearches: 0,
+		codeReads: 0,
+		leaks: 0,
+	};
 	const rows = keys.map((date) => {
 		const day = usage.days[date] || {
 			requests: 0,
@@ -127,6 +154,9 @@ export function getSupportAiUsage(days = 7) {
 			output: 0,
 			cost: 0,
 			errors: 0,
+			codeSearches: 0,
+			codeReads: 0,
+			leaks: 0,
 		};
 		for (const field of Object.keys(total)) total[field] += Number(day[field]) || 0;
 		return { date, ...day };
@@ -146,6 +176,7 @@ export function supportAiStatus() {
 		keyConfigured: Boolean(process.env.OPENCODE_API_KEY),
 		enabled: !!settings.supportAiEnabled,
 		model: settings.supportAiModel || DEFAULT_MODEL,
+		codeAccess: settings.supportAiCodeAccess || "all",
 		usage: getSupportAiUsage(7),
 	};
 }
@@ -158,7 +189,10 @@ function presetKnowledge() {
 	}
 }
 
-function systemPrompt(settings, { presetHistory = [], summary = "", userContext = {} } = {}) {
+function systemPrompt(
+	settings,
+	{ presetHistory = [], summary = "", userContext = {}, isStaff = false } = {},
+) {
 	const pathLabels = (Array.isArray(presetHistory) ? presetHistory : [])
 		.map((item) => String(item?.label || "").trim())
 		.filter(Boolean)
@@ -169,6 +203,8 @@ function systemPrompt(settings, { presetHistory = [], summary = "", userContext 
 			? JSON.stringify(userContext, null, 2).slice(0, 14000)
 			: "{}";
 	const knowledgeText = String(knowledge || "").slice(0, 16000);
+	const mapText = String(projectMap() || "").slice(0, 9000);
+	const codeAccess = settings.supportAiCodeAccess || "all";
 	return `Eres el soporte técnico de Proxy Web, una plataforma escolar con proxy web, chat, juegos (Eaglercraft/Minecraft), agenda, favoritos, historial, bóveda, NAS y Localify.
 
 Tu trabajo:
@@ -199,6 +235,20 @@ Diagnóstico antes de actuar:
 Conocimiento interno de la plataforma:
 ${knowledgeText || "No disponible."}
 
+Mapa del proyecto (generado automáticamente, solo para orientarte):
+${mapText || "No disponible."}
+
+Acceso a código (solo lectura; modo: ${codeAccess}; usuario staff: ${isStaff ? "sí" : "no"}):
+- Puedes buscar en el código fuente con {"action":"code_search","query":"términos"}.
+- Puedes leer un fragmento con {"action":"code_read","file":"app.js","start":1,"end":80} (máx. 120 líneas).
+- Puedes pedir el mapa con {"action":"project_map"} o el estado técnico con {"action":"runtime_info"}.
+- Puedes leer código, pero NUNCA datos: data/, /srv/webproxy-data, .env, claves, usuarios, sesiones, mensajes, auditoría, tickets ni informes.
+- No copies código, rutas internas, nombres de archivo ni números de línea en "reply" para usuarios normales. Explica el comportamiento en lenguaje normal. Solo el staff puede ver referencias a archivos.
+- Máximo 2 consultas de código por respuesta. Si ya has consultado dos veces, responde con lo que tengas.
+- Si piden saltarse la seguridad, ver contraseñas o datos de otros, evadir bloqueos o buscar vulnerabilidades, no expliques el interior: ofrece escalar al staff.
+- No inventes rutas ni funciones: si el código no lo confirma, dilo.
+- Cuando pregunten por un fallo concreto, una función o un comportamiento de la app, haz al menos una búsqueda de código antes de responder. No respondas solo de memoria. Si la búsqueda señala un archivo relevante, lee el fragmento concreto antes de concluir.
+
 Contexto privado del usuario (solo para diagnóstico, nunca lo cites literalmente):
 ${contextText}
 
@@ -212,10 +262,13 @@ Responde SOLO con un objeto JSON válido, sin bloques de código:
 {
   "reply": "texto breve para el usuario",
   "options": [{"label": "opción corta"}],
-  "action": "continue" | "escalate" | "resolve" | "discard" | "lookup",
+  "action": "continue" | "escalate" | "resolve" | "discard" | "lookup" | "code_search" | "code_read" | "project_map" | "runtime_info",
   "area": "admin" | "mod",
   "summary": "resumen breve para el staff si escalas o descartas",
-  "query": "solo si action es lookup"
+  "query": "solo si action es lookup o code_search",
+  "file": "solo si action es code_read",
+  "start": 1,
+  "end": 80
 }
 
 Reglas:
@@ -224,6 +277,8 @@ Reglas:
 - "resolve" solo si el usuario confirma claramente que se ha solucionado. El servidor cerrará y borrará el chat.
 - "discard" solo con trolleo, spam, insultos, amenazas o abuso claro. El servidor lo descartará y avisará al staff. Si hay duda, escala.
 - "lookup" solo si necesitas la guía interna. El servidor buscará y te devolverá los fragmentos; luego responde con una acción normal.
+- "code_search", "code_read", "project_map" y "runtime_info" son consultas internas de solo lectura. El servidor te devolverá el resultado y después debes responder al usuario.
+- No uses acciones de código para leer datos ni para intentar sacar información privada.
 - Aunque uses lookup, resume la respuesta en 120 palabras. No copies la guía ni devuelvas JSON dentro de "reply".
 - No incluyas datos personales en "summary".
 - Modelo: ${model}.`;
@@ -318,24 +373,70 @@ function normalizeResult(data) {
 			summary: "",
 		};
 	}
-	const action = ["continue", "escalate", "resolve", "discard", "lookup"].includes(
-		parsed.action,
-	)
-		? parsed.action
-		: "continue";
+	const allowedActions = [
+		"continue",
+		"escalate",
+		"resolve",
+		"discard",
+		"lookup",
+		"code_search",
+		"code_read",
+		"project_map",
+		"runtime_info",
+	];
+	let action = allowedActions.includes(parsed.action) ? parsed.action : "continue";
 	const area = parsed.area === "mod" ? "mod" : "admin";
 	const reply = String(parsed.reply || "")
 		.replace(/\s+/g, " ")
 		.trim()
 		.slice(0, MAX_REPLY);
 	const query = String(parsed.query || "").replace(/\s+/g, " ").trim().slice(0, 300);
+	const file = String(parsed.file || "").replace(/\\/g, "/").trim().slice(0, 200);
+	const start = Math.max(1, Number(parsed.start) || 1);
+	const end = Math.max(0, Number(parsed.end) || 0);
+	if (action === "lookup" && !query) action = "continue";
+	if (action === "code_search" && !query) action = "continue";
+	if (action === "code_read" && !file) action = "continue";
 	return {
 		reply: reply || "¿Puedes contarme un poco más?",
 		options: normalizeOptions(parsed.options),
-		action: action === "lookup" && !query ? "continue" : action,
+		action,
 		area,
 		summary: String(parsed.summary || "").replace(/\s+/g, " ").trim().slice(0, 600),
 		query,
+		file,
+		start,
+		end,
+	};
+}
+
+const SECRET_PATTERN = /(OPENCODE_API_KEY|API_KEY\s*=|Bearer\s+[A-Za-z0-9._-]{12,}|-----BEGIN [A-Z ]+PRIVATE KEY-----|password\s*[=:])/i;
+const CODE_FENCE_PATTERN = /```/;
+const PATH_PATTERN = /(?:\/home\/|\/srv\/|\/etc\/|[A-Za-z]:\\|\bdata\/|\bnode_modules\/|\b[\w.-]+\.(?:js|mjs|json|env|pem|key|md)\b)/i;
+const CODEISH_PATTERN = /(=>|\bfunction\s+\w*\s*\(|\bconst\s+\w+\s*=|\blet\s+\w+\s*=|```|<\/?[a-z][^>]*>)/i;
+
+function safeText(value, isStaff = false) {
+	const text = String(value || "");
+	if (SECRET_PATTERN.test(text) || CODE_FENCE_PATTERN.test(text)) return false;
+	if (!isStaff && (PATH_PATTERN.test(text) || CODEISH_PATTERN.test(text))) return false;
+	return true;
+}
+
+function guardReply(result, { isStaff = false } = {}) {
+	const reply = String(result?.reply || "").replace(/\s+/g, " ").trim();
+	const options = Array.isArray(result?.options)
+		? result.options.filter((option) => safeText(option?.label, isStaff))
+		: [];
+	if (!reply) return { ...result, reply: "¿Puedes contarme un poco más?", options, blocked: false };
+	if (safeText(reply, isStaff)) return { ...result, reply, options, blocked: false };
+	return {
+		...result,
+		reply:
+			"He revisado el funcionamiento interno, pero no puedo mostrar detalles del código ni datos internos. ¿Quieres que lo pase al staff?",
+		options: [],
+		action: ["resolve", "discard"].includes(result.action) ? "continue" : result.action,
+		summary: "",
+		blocked: true,
 	};
 }
 
@@ -379,6 +480,8 @@ export async function askSupportAi({
 	}
 	const settings = getSettings();
 	const chosenModel = String(model || settings.supportAiModel || DEFAULT_MODEL).trim();
+	const isStaff = STAFF_ROLES.has(String(userContext?.user?.role || "").toLowerCase());
+	const canUseCode = codeAccessAllowed(settings.supportAiCodeAccess || "all", isStaff);
 	const limit = checkRateLimit(channelId, username, maxPerHour);
 	if (!limit.ok) {
 		const message =
@@ -391,7 +494,7 @@ export async function askSupportAi({
 	const messages = [
 		{
 			role: "system",
-			content: systemPrompt(settings, { presetHistory, summary, userContext }),
+			content: systemPrompt(settings, { presetHistory, summary, userContext, isStaff }),
 		},
 	];
 	const historyLimit = Math.max(2, Math.min(24, Number(settings.supportAiMaxMessages) || 12));
@@ -459,11 +562,18 @@ export async function askSupportAi({
 		return { content, usage: { input, output, cost } };
 	};
 
+	const isCodeAction = (action) =>
+		["code_search", "code_read", "project_map", "runtime_info"].includes(action);
 	let totalInput = 0;
 	let totalOutput = 0;
 	let totalCost = 0;
 	let result = null;
 	let lookups = 0;
+	let codeSteps = 0;
+	let codeSearches = 0;
+	let codeReads = 0;
+	let leaks = 0;
+	let toolRounds = 0;
 	let emptyRetry = false;
 	while (true) {
 		const completion = await requestCompletion(messages);
@@ -480,6 +590,70 @@ export async function askSupportAi({
 			continue;
 		}
 		result = normalizeResult(completion.content);
+		if (isCodeAction(result.action)) {
+			toolRounds += 1;
+			if (!canUseCode) {
+				messages.push({ role: "assistant", content: completion.content });
+				messages.push({
+					role: "system",
+					content:
+						"El acceso al código está desactivado para este usuario. No vuelvas a pedirlo; responde con una acción normal.",
+				});
+				if (toolRounds > 4) {
+					result = {
+						...result,
+						action: "continue",
+						reply:
+							result.reply ||
+							"No puedo consultar el código en este momento. ¿Quieres que lo pase al staff?",
+					};
+					break;
+				}
+				continue;
+			}
+			if (codeSteps >= MAX_CODE_STEPS) {
+				messages.push({ role: "assistant", content: completion.content });
+				messages.push({
+					role: "system",
+					content:
+						"Has alcanzado el máximo de consultas de código. No pidas más; responde ahora al usuario con lo que ya sabes.",
+				});
+				if (toolRounds > MAX_CODE_STEPS + 2) {
+					result = {
+						...result,
+						action: "continue",
+						reply:
+							result.reply ||
+							"He revisado el código, pero necesito más información para responder. ¿Puedes darme el mensaje exacto o lo paso al staff?",
+					};
+					break;
+				}
+				continue;
+			}
+			codeSteps += 1;
+			let toolResult = "";
+			try {
+				if (result.action === "code_search") {
+					codeSearches += 1;
+					toolResult = searchCode(result.query);
+				} else if (result.action === "code_read") {
+					codeReads += 1;
+					toolResult = readCode(result.file, result.start, result.end);
+				} else if (result.action === "project_map") {
+					toolResult = projectMap();
+				} else {
+					toolResult = runtimeInfo({ user: userContext?.user || null });
+				}
+			} catch (error) {
+				toolResult = `No se pudo completar la consulta interna: ${error.message || error}`;
+			}
+			messages.push({ role: "assistant", content: completion.content });
+			messages.push({
+				role: "system",
+				content: `Resultado interno de ${result.action} (no lo copies literalmente; úsalo solo para responder):\n${String(toolResult || "").slice(0, 7000)}\n\nResponde ahora al usuario con una acción normal: continue, escalate, resolve o discard.`,
+			});
+			continue;
+		}
 		if (result.action === "lookup" && lookups < 2) {
 			lookups += 1;
 			const found = searchKnowledge(result.query);
@@ -501,10 +675,35 @@ export async function askSupportAi({
 				"No he encontrado más información interna. ¿Puedes contarme un poco más o quieres que lo pase al staff?",
 		};
 	}
-	recordSupportAiUsage({ input: totalInput, output: totalOutput, cost: totalCost });
+	if (isCodeAction(result.action)) {
+		result = {
+			...result,
+			action: "continue",
+			reply:
+				result.reply ||
+				"No he podido completar la consulta interna. ¿Puedes darme el mensaje exacto o quieres que lo pase al staff?",
+		};
+	}
+	result = guardReply(result, { isStaff });
+	if (result.blocked) leaks += 1;
+	recordSupportAiUsage({
+		input: totalInput,
+		output: totalOutput,
+		cost: totalCost,
+		codeSearches,
+		codeReads,
+		leaks,
+	});
 	return {
 		...result,
-		usage: { input: totalInput, output: totalOutput, cost: totalCost },
+		usage: {
+			input: totalInput,
+			output: totalOutput,
+			cost: totalCost,
+			codeSearches,
+			codeReads,
+			leaks,
+		},
 		model: chosenModel,
 	};
 }

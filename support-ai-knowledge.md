@@ -96,6 +96,15 @@ y solución en la misma respuesta.
   arriba si no hay línea activa.
 - Si no hay audio, comprobar que el navegador no ha bloqueado la reproducción
   automática y que el archivo o enlace es válido.
+- Metadatos: los MP3 se leen por ID3 y los FLAC por Vorbis Comment más el bloque
+  PICTURE (portada). El servidor también extrae etiquetas y portada del archivo
+  original con ffprobe/ffmpeg. Si un MP3 no tiene etiquetas ni portada dentro del
+  archivo, no hay nada que detectar salvo el nombre; no se inventa el artista.
+- Las canciones ya subidas se reparan automáticamente al abrir Localify con la
+  carpeta local disponible: rellena artista, álbum, letras y portada sin crear
+  duplicados. Si falta el permiso de la carpeta, hay que reanudarla.
+- La copia local del navegador (IndexedDB) puede ocupar mucho. Existe el botón
+  "Liberar espacio local"; no borra los archivos originales ni el servidor.
 
 ## Chat interno
 

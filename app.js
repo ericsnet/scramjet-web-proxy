@@ -7694,6 +7694,9 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		chatUploadMaxPerUserMB: req.body.chatUploadMaxPerUserMB,
 		supportAiEnabled: has("supportAiEnabled") ? flag("supportAiEnabled") : undefined,
 		supportAiModel: has("supportAiModel") ? req.body.supportAiModel : undefined,
+		supportAiCodeAccess: has("supportAiCodeAccess")
+			? req.body.supportAiCodeAccess
+			: undefined,
 		supportAiMaxMessages: has("supportAiMaxMessages")
 			? req.body.supportAiMaxMessages
 			: undefined,
