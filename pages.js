@@ -7181,7 +7181,8 @@ export function localifyPage(user = null) {
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
-<script src="${asset("island/localify-player.js")}" defer></script>`;
+<script src="${asset("island/localify-player.js")}" defer></script>
+<script src="${asset("chat-notify.js")}" defer></script>`;
 	const sidebarLinks = `<a class="full lfic-back" href="/">
   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path d="M8 12h12"/></svg>
   <span class="btn-label">Abrir Proxy Web</span>
