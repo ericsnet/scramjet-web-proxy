@@ -129,6 +129,7 @@ import {
 	gamePage,
 	gamesCreditsPage,
 	localifyPage,
+	publicMusicPage,
 	announcementsPage,
 	bookmarksPage,
 	historyPage,
@@ -167,6 +168,7 @@ import {
 	createTrack as createLocalifyTrack,
 	listTracks as listLocalifyTracks,
 	getTrack as getLocalifyTrack,
+	getPublicTrack as getPublicLocalifyTrack,
 	publicTrack as publicLocalifyTrack,
 	trackLyrics as localifyTrackLyrics,
 	updateTrack as updateLocalifyTrack,
@@ -3180,6 +3182,115 @@ app.get("/password-manager.css", (req, res) => {
 	res.type("text/css").sendFile(path.join(__dirname, "public/password-manager.css"));
 });
 
+const publicMusicHits = new Map();
+function publicMusicLimit(req, res, next) {
+	const key = clientIp(req) || "unknown";
+	const now = Date.now();
+	const list = (publicMusicHits.get(key) || []).filter((at) => now - at < 60_000);
+	if (list.length >= 240) {
+		res.set("Retry-After", "60");
+		return res.status(429).type("text/plain").send("Demasiadas peticiones. Inténtalo en un minuto.");
+	}
+	list.push(now);
+	publicMusicHits.set(key, list);
+	if (publicMusicHits.size > 2000) {
+		for (const [ip, hits] of publicMusicHits) {
+			if (!hits.length || now - hits[hits.length - 1] > 60_000) publicMusicHits.delete(ip);
+		}
+	}
+	next();
+}
+
+const publicStreamActive = new Map();
+function publicStreamLimit(req, res, next) {
+	const key = clientIp(req) || "unknown";
+	const active = publicStreamActive.get(key) || 0;
+	if (active >= 6) {
+		res.set("Retry-After", "10");
+		return res.status(429).type("text/plain").send("Demasiadas reproducciones a la vez.");
+	}
+	publicStreamActive.set(key, active + 1);
+	res.on("close", () => {
+		const remaining = (publicStreamActive.get(key) || 1) - 1;
+		if (remaining > 0) publicStreamActive.set(key, remaining);
+		else publicStreamActive.delete(key);
+	});
+	next();
+}
+
+function sendPublicMusicMissing(res) {
+	res.status(404);
+	res.set("Cache-Control", "no-store");
+	res.set("X-Robots-Tag", "noindex, nofollow");
+	res.type("html").send(
+		'<!doctype html><html lang="es"><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Enlace no disponible</title><body style="margin:0;min-height:100dvh;display:grid;place-items:center;background:#0d0e0c;color:#f2f3ec;font-family:system-ui,sans-serif;text-align:center;padding:24px"><main><h1 style="font-size:22px;margin:0 0 8px">Enlace no disponible</h1><p style="color:#a5aa9c;margin:0">Esta canción ya no se comparte o el enlace ha cambiado.</p></main></body></html>',
+	);
+}
+
+app.get("/localify/track/:id", publicMusicLimit, (req, res, next) => {
+	const token = String(req.query.k || "");
+	if (!token) return next();
+	const session = getSession(req);
+	if (session) {
+		const user = getUser(session.username) || session;
+		if (getLocalifyTrack(req.params.id, user)) return next();
+	}
+	const settings = getSettings();
+	if (settings.localifyPublicLinks === false) return sendPublicMusicMissing(res);
+	if (settings.maintenanceMode || settings.quarantineMode) {
+		res.status(503).type("text/plain").send("Servicio no disponible temporalmente.");
+		return;
+	}
+	const track = getPublicLocalifyTrack(req.params.id, token);
+	if (!track) return sendPublicMusicMissing(res);
+	const key = encodeURIComponent(token);
+	const origin = `${req.protocol}://${req.get("host")}`;
+	const coverUrl = track.coverFile
+		? `/api/public/music/${encodeURIComponent(track.id)}/cover?k=${key}`
+		: "";
+	const streamUrl = `/api/public/music/${encodeURIComponent(track.id)}/stream?k=${key}`;
+	res.set("Cache-Control", "no-store");
+	res.set("Referrer-Policy", "no-referrer");
+	res.set("X-Robots-Tag", "noindex, nofollow");
+	res.type("html").send(publicMusicPage({ track, coverUrl, streamUrl, origin }));
+});
+
+app.get("/api/public/music/:id/stream", publicMusicLimit, publicStreamLimit, (req, res) => {
+	const settings = getSettings();
+	if (settings.localifyPublicLinks === false || settings.maintenanceMode || settings.quarantineMode) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	const track = getPublicLocalifyTrack(req.params.id, req.query.k);
+	if (!track) return res.status(404).json({ error: "notfound" });
+	const root = path.resolve(LOCALIFY_AUDIO_DIR);
+	const file = path.resolve(root, track.audioFile || "");
+	if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Accept-Ranges", "bytes");
+	res.set("Cache-Control", "private, no-store");
+	res.set("X-Robots-Tag", "noindex, nofollow");
+	res.type("audio/mp4");
+	res.sendFile(file);
+});
+
+app.get("/api/public/music/:id/cover", publicMusicLimit, (req, res) => {
+	const settings = getSettings();
+	if (settings.localifyPublicLinks === false || settings.maintenanceMode || settings.quarantineMode) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	const track = getPublicLocalifyTrack(req.params.id, req.query.k);
+	if (!track || !track.coverFile) return res.status(404).json({ error: "notfound" });
+	const root = path.resolve(LOCALIFY_COVERS_DIR);
+	const file = path.resolve(root, track.coverFile);
+	if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Cache-Control", "private, no-store");
+	res.set("X-Robots-Tag", "noindex, nofollow");
+	res.sendFile(file);
+});
+
 app.use(requireAuth);
 
 app.use(
@@ -5672,9 +5783,20 @@ app.get("/api/localify/tracks/:id", requireAuth, (req, res) => {
 app.patch("/api/localify/tracks/:id", requireAuth, sameOrigin, (req, res) => {
 	const result = updateLocalifyTrack(req.params.id, req.user, req.body || {});
 	if (result.error) {
-		return res
-			.status(result.error === "forbidden" ? 403 : 404)
-			.json({ error: result.error });
+		const status =
+			result.error === "forbidden" || result.error === "public-disabled"
+				? 403
+				: result.error === "not-public"
+					? 409
+					: 404;
+		const messages = {
+			"public-disabled": "Los enlaces públicos están desactivados en los ajustes.",
+			"not-public": "La canción no tiene un enlace público activo.",
+		};
+		return res.status(status).json({
+			error: result.error,
+			message: messages[result.error] || "",
+		});
 	}
 	res.json({ ok: true, track: publicLocalifyTrack(result.track, req.user) });
 });
@@ -7725,6 +7847,9 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		language: req.body.language,
 		timezone: req.body.timezone,
 		backupEnabled: flag("backupEnabled"),
+		localifyPublicLinks: has("localifyPublicLinks")
+			? flag("localifyPublicLinks")
+			: undefined,
 		backupRetentionDays: req.body.backupRetentionDays,
 		metricsToken: req.body.metricsToken,
 		allowUserHistoryClear: flag("allowUserHistoryClear"),

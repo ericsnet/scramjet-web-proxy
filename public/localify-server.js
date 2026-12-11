@@ -503,6 +503,7 @@
 						track.size,
 						track.hasLyrics ? 1 : 0,
 						track.global ? 1 : 0,
+						track.public ? 1 : 0,
 						track.shared ? 1 : 0,
 						(track.sharedWithGroups || []).join(","),
 						(track.sharedWithUsers || []).join(","),
@@ -562,6 +563,8 @@
 			delete track.sharedWithGroups;
 			delete track.serverStatus;
 			delete track.serverOwner;
+			delete track.serverPublic;
+			delete track.publicUrl;
 			delete track.localOwned;
 			delete track.serverFailed;
 			delete track.serverError;
@@ -624,6 +627,8 @@
 				local.serverOwner = server.owner;
 				local.localOwned = true;
 				local.hasServerLyrics = !!server.hasLyrics;
+				local.serverPublic = !!server.public;
+				local.publicUrl = server.publicUrl || "";
 				if (server.artist && (!local.artist || badArtist(local.artist))) local.artist = server.artist;
 				if (!local.album && server.album) local.album = server.album;
 				if (!(Number(local.duration) > 0) && Number(server.duration) > 0) local.duration = server.duration;
@@ -647,6 +652,8 @@
 				sharedWithGroups: Array.isArray(server.sharedWithGroups) ? server.sharedWithGroups : [],
 				serverStatus: server.status,
 				serverOwner: server.owner,
+				serverPublic: !!server.public,
+				publicUrl: server.publicUrl || "",
 				serverFailed: failed,
 				serverError: failed ? server.error || "" : "",
 				name: server.title,
@@ -1012,7 +1019,14 @@
 		shareModal.innerHTML = `
 			<div class="lf-modal" role="dialog" aria-modal="true" aria-label="Compartir canción">
 				<div class="lf-modal-head"><h2>Compartir “${escapeHtml(track.title)}”</h2><button type="button" class="lf-modal-x" aria-label="Cerrar">×</button></div>
-				<label class="lf-share-global"><input type="checkbox" id="lf-share-global" ${track.serverGlobal ? "checked" : ""}> Todos los usuarios</label>
+				<label class="lf-share-global"><input type="checkbox" id="lf-share-global" ${track.serverGlobal ? "checked" : ""}> Todos los usuarios registrados</label>
+				<h3>Enlace externo</h3>
+				<label class="lf-share-global"><input type="checkbox" id="lf-share-public" ${track.serverPublic ? "checked" : ""}> Permitir abrir sin cuenta</label>
+				<p class="lf-share-hint">Cualquiera con el enlace podrá escuchar esta canción. No se muestra tu usuario.</p>
+				<div class="lf-public-link" id="lf-public-row">
+					<input id="lf-public-link" type="text" readonly value="${escapeHtml(track.publicUrl ? `${location.origin}${track.publicUrl}` : "")}" aria-label="Enlace público">
+					<button type="button" class="small" id="lf-public-regenerate" ${track.serverPublic ? "" : "hidden"}>Regenerar</button>
+				</div>
 				<h3>Amigos</h3>
 				<div class="lf-share-list">${
 					friends.length
@@ -1049,13 +1063,62 @@
 		shareModal.addEventListener("click", (event) => {
 			if (event.target === shareModal) close();
 		});
+		const publicCheckbox = shareModal.querySelector("#lf-share-public");
+		const publicInput = shareModal.querySelector("#lf-public-link");
+		const regenerateButton = shareModal.querySelector("#lf-public-regenerate");
+		const syncPublicControls = () => {
+			if (!publicCheckbox) return;
+			if (publicCheckbox.checked && track.publicUrl) {
+				publicInput.value = `${location.origin}${track.publicUrl}`;
+			} else if (publicCheckbox.checked) {
+				publicInput.value = "Guarda para generar el enlace";
+			} else {
+				publicInput.value = "";
+			}
+			regenerateButton.hidden = !track.serverPublic;
+		};
+		publicCheckbox?.addEventListener("change", syncPublicControls);
+		syncPublicControls();
+
 		shareModal.querySelector("#lf-share-copy").addEventListener("click", async () => {
-			const link = `${location.origin}/localify/track/${encodeURIComponent(track.serverId)}`;
+			const usePublic = Boolean(publicCheckbox?.checked);
+			let link = `${location.origin}/localify/track/${encodeURIComponent(track.serverId)}`;
+			if (usePublic) {
+				if (!track.publicUrl) {
+					shareModal.querySelector("#lf-share-status").textContent =
+						"Guarda primero para generar el enlace público.";
+					return;
+				}
+				link = `${location.origin}${track.publicUrl}`;
+			}
 			try {
 				await navigator.clipboard.writeText(link);
 				shareModal.querySelector("#lf-share-status").textContent = "Enlace copiado.";
 			} catch {
 				shareModal.querySelector("#lf-share-status").textContent = link;
+			}
+		});
+
+		regenerateButton?.addEventListener("click", async () => {
+			if (!track.serverId || !confirm("¿Invalidar el enlace público actual y crear uno nuevo?")) return;
+			regenerateButton.disabled = true;
+			try {
+				const data = await apiFetch(`/api/localify/tracks/${encodeURIComponent(track.serverId)}`, {
+					method: "PATCH",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ regeneratePublic: true }),
+				});
+				track.publicUrl = data.track?.publicUrl || "";
+				track.serverPublic = !!data.track?.public;
+				publicCheckbox.checked = track.serverPublic;
+				syncPublicControls();
+				shareModal.querySelector("#lf-share-status").textContent =
+					"Enlace regenerado. El anterior ya no funciona.";
+			} catch (error) {
+				shareModal.querySelector("#lf-share-status").textContent =
+					error.message || "No se pudo regenerar el enlace.";
+			} finally {
+				regenerateButton.disabled = false;
 			}
 		});
 		shareModal.querySelector("#lf-share-save").addEventListener("click", async () => {
@@ -1068,18 +1131,34 @@
 				(input) => input.dataset.shareGroup,
 			);
 			const global = shareModal.querySelector("#lf-share-global").checked;
+			const publicEnabled = Boolean(publicCheckbox?.checked);
 			try {
 				const data = await apiFetch(`/api/localify/tracks/${encodeURIComponent(track.serverId)}`, {
 					method: "PATCH",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ sharedWithUsers, sharedWithGroups, global }),
+					body: JSON.stringify({
+						sharedWithUsers,
+						sharedWithGroups,
+						global,
+						public: publicEnabled,
+					}),
 				});
 				track.sharedWithUsers = data.track?.sharedWithUsers || sharedWithUsers;
 				track.sharedWithGroups = data.track?.sharedWithGroups || sharedWithGroups;
 				track.serverGlobal = !!data.track?.global;
 				track.serverShared = !!data.track?.shared;
-				closeShare();
+				track.serverPublic = !!data.track?.public;
+				track.publicUrl = data.track?.publicUrl || "";
 				scheduleRender();
+				if (publicEnabled) {
+					publicCheckbox.checked = true;
+					syncPublicControls();
+					button.disabled = false;
+					shareModal.querySelector("#lf-share-status").textContent =
+						"Enlace público activado. Cópialo y compártelo.";
+				} else {
+					closeShare();
+				}
 			} catch (error) {
 				shareModal.querySelector("#lf-share-status").textContent =
 					error.message || "No se pudo guardar.";
@@ -1091,6 +1170,29 @@
 	function closeShare() {
 		shareModal?.remove();
 		shareModal = null;
+	}
+
+	async function disablePublic(track) {
+		if (!track?.serverId) return;
+		if (!confirm(`¿Desactivar el enlace público de “${track.title}”?`)) return;
+		try {
+			const data = await apiFetch(`/api/localify/tracks/${encodeURIComponent(track.serverId)}`, {
+				method: "PATCH",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ public: false }),
+			});
+			track.serverPublic = !!data.track?.public;
+			track.publicUrl = data.track?.publicUrl || "";
+			const server = state.serverTracks.find((item) => item.id === track.serverId);
+			if (server) {
+				server.public = !!data.track?.public;
+				server.publicUrl = data.track?.publicUrl || "";
+			}
+			scheduleRender();
+			setProgressMessage("Enlace público desactivado.");
+		} catch (error) {
+			setProgressMessage(error.message || "No se pudo desactivar el enlace público.");
+		}
 	}
 
 	async function deleteTrack(track) {
@@ -1121,6 +1223,8 @@
 				delete track.sharedWithGroups;
 				delete track.serverStatus;
 				delete track.serverOwner;
+				delete track.serverPublic;
+				delete track.publicUrl;
 				track.folder = track._baseFolder || "Local";
 			} else {
 				const tracks = api.getTracks();
@@ -1197,6 +1301,14 @@
 			event.stopPropagation();
 			const track = api.getTracks().find((item) => item.id === share.dataset.share);
 			if (track) void openShare(track);
+			return;
+		}
+		const unpublic = event.target.closest?.("[data-unpublic]");
+		if (unpublic) {
+			event.preventDefault();
+			event.stopPropagation();
+			const track = api.getTracks().find((item) => item.id === unpublic.dataset.unpublic);
+			if (track) void disablePublic(track);
 			return;
 		}
 		const remove = event.target.closest?.("[data-delete]");

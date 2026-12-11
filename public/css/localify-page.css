@@ -730,3 +730,36 @@ body.lfic-proxy .dynaura-root {
 	color: var(--accent);
 	border-color: #4b5731;
 }
+
+.loc--public {
+	border-color: #6b5b2a;
+	color: #ffd66b;
+}
+
+.lf-share-hint {
+	margin: 8px 0 0;
+	color: #9fa196;
+	font-size: 10.5px;
+	line-height: 1.5;
+}
+
+.lf-public-link {
+	display: flex;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.lf-public-link input {
+	flex: 1;
+	min-width: 0;
+	padding: 8px 9px;
+	border: 1px solid #35362f;
+	border-radius: 8px;
+	background: #20211c;
+	color: #d8d9ce;
+	font: 10px 'DM Mono', monospace;
+}
+
+.lf-public-link button {
+	flex-shrink: 0;
+}

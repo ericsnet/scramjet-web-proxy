@@ -26,6 +26,7 @@ export const DEFAULTS = Object.freeze({
 	featureVault: true,
 	featureInvites: true,
 	featureReports: true,
+	localifyPublicLinks: true,
 	chatTitle: "Chat de usuarios",
 	chatWelcome: "Escribe un mensaje. Sé respetuoso.",
 	chatMaxLength: 500,
@@ -223,6 +224,12 @@ function normalize(input, silent = false) {
 
 	if (input.activityEnabled !== undefined) {
 		next.activityEnabled = input.activityEnabled === true || input.activityEnabled === "1" || input.activityEnabled === "on";
+	}
+	if (input.localifyPublicLinks !== undefined) {
+		next.localifyPublicLinks =
+			input.localifyPublicLinks === true ||
+			input.localifyPublicLinks === "1" ||
+			input.localifyPublicLinks === "on";
 	}
 	if (input.usageAnalytics !== undefined) {
 		next.usageAnalytics =

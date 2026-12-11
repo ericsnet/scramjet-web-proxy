@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { getUser } from "./auth.js";
 import { areFriends, getFriendState } from "./friends.js";
 import { listGroups, getGroup } from "./groups.js";
+import { getSettings } from "./settings.js";
 
 const execFileAsync = promisify(execFile);
 const DATA_DIR = process.env.LOCALIFY_DATA_DIR || "/srv/webproxy-data/localify";
@@ -190,6 +191,11 @@ function isCreator(user) {
 	return String(user?.role || "").toLowerCase() === "creator";
 }
 
+function isAdminLike(user) {
+	const role = String(user?.role || "").toLowerCase();
+	return role === "admin" || role === "creator";
+}
+
 function probeDuration(filePath) {
 	try {
 		const out = execFileSync(
@@ -222,6 +228,7 @@ function canAccessTrack(track, user) {
 
 function isShared(track) {
 	return (
+		!!track?.public ||
 		!!track?.global ||
 		(Array.isArray(track?.sharedWithUsers) && track.sharedWithUsers.length > 0) ||
 		(Array.isArray(track?.sharedWithGroups) && track.sharedWithGroups.length > 0)
@@ -259,6 +266,11 @@ function sanitized(track, user, { withLyrics = false } = {}) {
 		error: track.error || "",
 		fingerprint: track.fingerprint || "",
 		sourceKey: mine ? track.sourceKey || "" : "",
+		public: !!track.public,
+		publicUrl:
+			mine && track.public && track.publicToken
+				? `/localify/track/${track.id}?k=${encodeURIComponent(track.publicToken)}`
+				: "",
 		cover: track.coverFile ? `/api/localify/tracks/${track.id}/cover` : "",
 		hasLyrics: Boolean(
 			String(track.lyricsPlain || "").trim() ||
@@ -273,7 +285,9 @@ function sanitized(track, user, { withLyrics = false } = {}) {
 		stream: `/api/localify/tracks/${track.id}/stream`,
 		createdAt: track.createdAt || "",
 		updatedAt: track.updatedAt || "",
-		moderation: isCreator(user) && !mine && shared,
+		moderation:
+			(isCreator(user) && !mine && shared) ||
+			(isAdminLike(user) && !mine && !!track.public),
 	};
 }
 
@@ -290,7 +304,9 @@ export function listTracks(user) {
 			(Array.isArray(track.sharedWithUsers) &&
 				track.sharedWithUsers.some((name) => String(name).toLowerCase() === username)) ||
 			(Array.isArray(track.sharedWithGroups) && group && track.sharedWithGroups.includes(group));
-		const moderation = isCreator(user) && !mine && isShared(track);
+		const moderation =
+			(isCreator(user) && !mine && isShared(track)) ||
+			(isAdminLike(user) && !mine && !!track.public);
 		if (!mine && !shared && !moderation) continue;
 		if (!mine && track.status !== "ready" && !moderation) continue;
 		out.push(sanitized(track, user));
@@ -302,6 +318,22 @@ export function listTracks(user) {
 			collator.compare(a.title || "", b.title || "") ||
 			String(a.id).localeCompare(String(b.id)),
 	);
+}
+
+export function getPublicTrack(id, token) {
+	const settings = getSettings();
+	if (settings.localifyPublicLinks === false) return null;
+	const track = tracks[String(id || "")];
+	if (!track || !track.public || track.status !== "ready") return null;
+	const expected = String(track.publicToken || "");
+	const provided = String(token || "");
+	if (!expected || expected.length !== provided.length) return null;
+	try {
+		if (!crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(provided))) return null;
+	} catch {
+		return null;
+	}
+	return track;
 }
 
 export function publicTrack(track, user) {
@@ -476,6 +508,9 @@ export function createTrack(user, input = {}, file = {}) {
 		sharedWithUsers: [],
 		sharedWithGroups: [],
 		global: false,
+		public: false,
+		publicToken: "",
+		publicSince: "",
 		status: "queued",
 		error: "",
 		createdAt: now,
@@ -491,8 +526,23 @@ export function createTrack(user, input = {}, file = {}) {
 export function updateTrack(id, user, patch = {}) {
 	const track = tracks[String(id || "")];
 	if (!track) return { error: "notfound" };
-	if (String(track.owner || "").toLowerCase() !== String(user?.username || "").toLowerCase()) {
+	const mine = String(track.owner || "").toLowerCase() === String(user?.username || "").toLowerCase();
+	const wantsDisablePublic = patch.public === false || patch.public === "0" || patch.public === "false";
+	if (!mine) {
+		if (isAdminLike(user) && wantsDisablePublic) {
+			track.public = false;
+			track.publicToken = "";
+			track.publicSince = "";
+			track.updatedAt = new Date().toISOString();
+			dirty = true;
+			scheduleSave();
+			return { track: { ...track } };
+		}
 		return { error: "forbidden" };
+	}
+	const settings = getSettings();
+	if (patch.public !== undefined && !wantsDisablePublic && settings.localifyPublicLinks === false) {
+		return { error: "public-disabled" };
 	}
 	const users = listOf(patch.sharedWithUsers, 100).filter(
 		(name) => name.toLowerCase() !== String(user.username).toLowerCase() && areFriends(user.username, name),
@@ -502,7 +552,24 @@ export function updateTrack(id, user, patch = {}) {
 	track.sharedWithUsers = users;
 	track.sharedWithGroups = groups;
 	track.global = global;
-	track.visibility = global || users.length || groups.length ? "shared" : "private";
+	if (patch.public !== undefined) {
+		if (wantsDisablePublic) {
+			track.public = false;
+			track.publicToken = "";
+			track.publicSince = "";
+		} else {
+			track.public = true;
+			track.publicToken = track.publicToken || crypto.randomBytes(24).toString("base64url");
+			track.publicSince = track.publicSince || new Date().toISOString();
+		}
+	}
+	if (patch.regeneratePublic === true || patch.regeneratePublic === "1") {
+		if (!track.public) return { error: "not-public" };
+		if (settings.localifyPublicLinks === false) return { error: "public-disabled" };
+		track.publicToken = crypto.randomBytes(24).toString("base64url");
+		track.publicSince = new Date().toISOString();
+	}
+	track.visibility = global || users.length || groups.length || track.public ? "shared" : "private";
 	track.updatedAt = new Date().toISOString();
 	dirty = true;
 	scheduleSave();

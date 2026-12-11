@@ -687,8 +687,9 @@ function render(){
   let actions='<button class="mini" data-fav="'+t.id+'" aria-label="Favorito">'+ICON(S.favs.has(t.id)?'heart-filled':'heart')+'</button>';
   if(t.mine&&t.serverId)actions+='<button class="mini" data-share="'+t.id+'" title="Compartir" aria-label="Compartir">'+ICON('folder')+'</button>';
   if(t.serverFailed&&t.mine&&t.serverId)actions+='<button class="mini" data-retry="'+t.id+'" title="Reintentar subida" aria-label="Reintentar subida">&#8635;</button>';
-  if((t.mine&&t.serverId)||t.moderation)actions+='<button class="mini" data-delete="'+t.id+'" title="Borrar" aria-label="Borrar">&times;</button>';
-  const tags=[];if(t.serverId)tags.push('<span class="loc">En el servidor</span>');if(t.file)tags.push('<span class="loc loc--local">En este dispositivo</span>');
+  if(t.serverPublic&&!t.mine&&['creator','admin'].includes(String((window.LOCALIFY_USER||{}).role||'')))actions+='<button class="mini" data-unpublic="'+t.id+'" title="Desactivar enlace público" aria-label="Desactivar enlace público">&#128683;</button>';
+  if((t.mine&&t.serverId)||(t.moderation&&String((window.LOCALIFY_USER||{}).role||'')==='creator'))actions+='<button class="mini" data-delete="'+t.id+'" title="Borrar" aria-label="Borrar">&times;</button>';
+  const tags=[];if(t.serverId)tags.push('<span class="loc">En el servidor</span>');if(t.file)tags.push('<span class="loc loc--local">En este dispositivo</span>');if(t.serverPublic)tags.push('<span class="loc loc--public">Público</span>');
   const where='<div class="where"><span class="where-folder">'+esc(t.folder)+'</span>'+(tags.length?'<span class="where-tags">'+tags.join('')+'</span>':'')+'</div>';
   return '<tr data-track="'+t.id+'" class="'+(t.id===S.current?'playing':'')+'"><td>'+(t.id===S.current?ICON('note','icon icon--sm'):i+1)+'</td><td><div class="track"><div class="cover">'+coverContent(t)+'</div><div><div class="title">'+esc(t.title)+'</div><div class="artist">'+esc(t.artist)+'</div></div></div></td><td>'+where+'</td><td>'+(t.serverFailed?'<span class="lf-failed">Error</span>':time(t.duration))+'</td><td>'+actions+'</td></tr>';
  }).join(''):'<tr><td colspan="5" class="empty">No hay canciones para mostrar.</td></tr>';

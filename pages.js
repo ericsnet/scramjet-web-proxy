@@ -5591,6 +5591,7 @@ ${adminTabs("settings")}
     <a href="#settings-usage">Uso</a>
     <a href="#settings-chat">Chat</a>
     <a href="#settings-support-ai">IA de soporte</a>
+    <a href="#settings-localify">Localify</a>
     <a href="#settings-maintenance">Mantenimiento</a>
     <a href="#settings-quarantine">Cuarentena</a>
     <a href="#settings-sites">Sitios</a>
@@ -5746,6 +5747,12 @@ ${adminTabs("settings")}
     <textarea id="chatWelcome" name="chatWelcome" maxlength="200" style="min-height:60px">${esc(settings.chatWelcome || "")}</textarea>
     <p class="hint">Los mensajes son texto plano: no se interpreta HTML ni Markdown. Los administradores y moderadores pueden borrar cualquier mensaje desde el chat.</p>
     <button class="small danger" type="submit" formaction="/api/admin/chat/clear" formmethod="post" onclick="return confirm('¿Vaciar todo el chat? Esta acción no se puede deshacer.')">Vaciar chat</button>
+  </div>
+
+  <div class="section settings-block" id="settings-localify" data-settings-search="localify música enlaces públicos compartir sin cuenta">
+    <h3>Localify</h3>
+    <label class="check"><input type="checkbox" name="localifyPublicLinks"${settings.localifyPublicLinks !== false ? " checked" : ""}> Permitir enlaces públicos de canciones (sin cuenta)</label>
+    <p class="hint">Si se desactiva, no se podrán crear enlaces nuevos y los existentes dejarán de abrir. Cada dueño decide canción por canción; el creador y los admins pueden desactivarlos.</p>
   </div>
 
   <div class="section settings-block" id="settings-support-ai" data-settings-search="ia soporte asistente opencode go hy4 flash modelo consumo tokens errores">
@@ -7100,6 +7107,62 @@ export function blockedPage({ title = "Cuenta bloqueada", message = "", user = n
 
 // Localify se sirve como la app en sí: se inyectan el cristal de la isla y
 // sus scripts en el HTML original, sin iframe ni shell intermedio.
+export function publicMusicPage({
+	track = {},
+	coverUrl = "",
+	streamUrl = "",
+	origin = "",
+} = {}) {
+	const title = String(track.title || "Canción");
+	const artist = String(track.artist || "Artista desconocido");
+	const album = String(track.album || "");
+	const pageTitle = `${artist} - ${title}`;
+	const image = coverUrl ? `${origin}${coverUrl}` : "";
+	const audio = streamUrl ? `${origin}${streamUrl}` : "";
+	const seconds = Math.max(0, Math.floor(Number(track.duration) || 0));
+	const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+	return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101010">
+<title>${esc(pageTitle)} · Localify</title>
+<meta property="og:type" content="music.song">
+<meta property="og:title" content="${esc(pageTitle)}">
+<meta property="og:description" content="${esc(`Escucha ${title} de ${artist} en Localify.`)}">
+${image ? `<meta property="og:image" content="${esc(image)}">` : ""}
+${audio ? `<meta property="og:audio" content="${esc(audio)}">` : ""}
+<style>
+:root{color-scheme:dark;--bg:#0d0e0c;--panel:#171915;--line:#2e3328;--text:#f2f3ec;--muted:#a5aa9c;--accent:#c7fb62}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:radial-gradient(circle at 50% 0,#242b1b,var(--bg) 55%);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.card{width:min(520px,100%);padding:24px;border:1px solid var(--line);border-radius:22px;background:var(--panel);box-shadow:0 30px 80px #0008;text-align:center}
+.cover{width:min(300px,72vw);aspect-ratio:1;margin:0 auto 20px;border-radius:16px;overflow:hidden;background:linear-gradient(135deg,#303726,#171a14);display:grid;place-items:center;color:var(--accent);font-size:64px}
+.cover img{width:100%;height:100%;object-fit:cover}
+h1{margin:0;font-size:clamp(22px,5vw,30px);line-height:1.15;letter-spacing:-.6px}
+.artist{margin:8px 0 0;color:var(--accent);font-weight:700}
+.meta{margin:6px 0 20px;color:var(--muted);font-size:13px}
+audio{width:100%;margin:8px 0 14px}
+.foot{color:var(--muted);font-size:11px;line-height:1.5}
+.foot strong{color:var(--text)}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="cover">${coverUrl ? `<img src="${esc(coverUrl)}" alt="Portada de ${esc(title)}">` : "♪"}</div>
+<h1>${esc(title)}</h1>
+<p class="artist">${esc(artist)}</p>
+<p class="meta">${album ? `${esc(album)} · ` : ""}${duration}</p>
+${streamUrl ? `<audio controls preload="metadata" src="${esc(streamUrl)}" aria-label="${esc(pageTitle)}"></audio>` : '<p class="meta">Audio no disponible.</p>'}
+<p class="foot"><strong>Localify</strong><br>Enlace compartido para escuchar sin cuenta.</p>
+</main>
+</body>
+</html>`;
+}
+
 export function localifyPage(user = null) {
 	let source = "";
 	try {
