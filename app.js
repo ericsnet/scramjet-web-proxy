@@ -168,6 +168,7 @@ import {
 	listTracks as listLocalifyTracks,
 	getTrack as getLocalifyTrack,
 	publicTrack as publicLocalifyTrack,
+	trackLyrics as localifyTrackLyrics,
 	updateTrack as updateLocalifyTrack,
 	deleteTrack as deleteLocalifyTrack,
 	retryTrack as retryLocalifyTrack,
@@ -5649,6 +5650,13 @@ app.get("/api/localify/tracks/:id/cover", requireAuth, (req, res) => {
 	res.sendFile(file);
 });
 
+app.get("/api/localify/tracks/:id/lyrics", requireAuth, (req, res) => {
+	const result = localifyTrackLyrics(req.params.id, req.user);
+	if (result.error) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "private, max-age=300");
+	res.json(result);
+});
+
 app.get("/api/localify/tracks/:id", requireAuth, (req, res) => {
 	const track = getLocalifyTrack(req.params.id, req.user);
 	if (!track) return res.status(404).json({ error: "notfound" });
@@ -5715,6 +5723,14 @@ app.post(
 			return res.status(503).json({
 				error: "store",
 				message: "No se pudo guardar la canción. Inténtalo más tarde.",
+			});
+		}
+		if (result.duplicate) {
+			return res.json({
+				ok: true,
+				duplicate: true,
+				track: publicLocalifyTrack(result.track, req.user),
+				quota: localifyQuota(req.user),
 			});
 		}
 		if (result.error) {

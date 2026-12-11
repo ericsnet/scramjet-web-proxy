@@ -649,3 +649,35 @@ body.lfic-proxy .dynaura-root {
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
 }
+
+.where {
+	display: grid;
+	gap: 4px;
+}
+
+.where-folder {
+	color: #a8a9a0;
+	font-size: 11px;
+}
+
+.where-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.loc {
+	display: inline-block;
+	padding: 2px 7px;
+	border: 1px solid #3a3d35;
+	border-radius: 99px;
+	color: #b9bcae;
+	font: 8.5px 'DM Mono', monospace;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+.loc--local {
+	border-color: #4b5731;
+	color: var(--accent);
+}

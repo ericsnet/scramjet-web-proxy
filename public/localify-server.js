@@ -14,7 +14,11 @@
 		uploadDone: 0,
 		uploadSkipped: 0,
 		uploadErrors: 0,
+		uploadSent: 0,
 		uploadCurrent: "",
+		activeNames: [],
+		serverSignature: "",
+		renderFrame: 0,
 		quotaBlocked: false,
 		queuedKeys: new Set(),
 		reserved: new Set(),
@@ -32,6 +36,21 @@
 	let shareModal = null;
 
 	const AUDIO_RE = /\.(mp3|flac|ogg|oga|opus|wav|m4a|aac|wma|aif|aiff|ape|alac|webm|mp4)$/i;
+	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+	const filePath = (file) => String(file?.webkitRelativePath || file?.name || "");
+	const fileKeyOf = (file) => `${file.name}|${file.size}|${file.lastModified}`;
+	const sortFiles = (files) =>
+		[...files].sort((a, b) => collator.compare(filePath(a), filePath(b)));
+	const sortTracks = (tracks) =>
+		tracks.sort(
+			(a, b) =>
+				collator.compare(String(a.path || a.name || ""), String(b.path || b.name || "")) ||
+				collator.compare(String(a.title || ""), String(b.title || "")),
+		);
+	const uploadLanes = () =>
+		(navigator.deviceMemory || 4) >= 8 && (navigator.hardwareConcurrency || 4) >= 8
+			? 2
+			: 1;
 	const escapeHtml = (value) =>
 		String(value ?? "")
 			.replaceAll("&", "&amp;")
@@ -83,6 +102,14 @@
 		}
 		return data;
 	};
+
+	function scheduleRender() {
+		if (state.renderFrame) return;
+		state.renderFrame = requestAnimationFrame(() => {
+			state.renderFrame = 0;
+			api.render();
+		});
+	}
 
 	function createPanel() {
 		const importBox = document.querySelector(".import");
@@ -137,17 +164,17 @@
 				setProgressMessage("No hay canciones locales pendientes de subir.");
 				return;
 			}
-			queueFiles(files, { importLocal: false });
+			queueFiles(files);
 		});
 		filesInput.addEventListener("change", () => {
 			const files = [...(filesInput.files || [])];
 			filesInput.value = "";
-			queueFiles(files, { importLocal: true });
+			queueFiles(files);
 		});
 		folderInput.addEventListener("change", () => {
 			const files = [...(folderInput.files || [])];
 			folderInput.value = "";
-			queueFiles(files, { importLocal: true });
+			queueFiles(files);
 		});
 	}
 
@@ -172,12 +199,13 @@
 
 	function updateProgress() {
 		if (!progressBox) return;
-		const queued = state.uploadQueue.length + state.uploadActive;
+		const pending = state.uploadQueue.length;
 		const processing = state.processing.size;
 		if (
 			state.uploadTotal === 0 &&
 			!state.uploadCurrent &&
-			queued === 0 &&
+			pending === 0 &&
+			state.uploadActive === 0 &&
 			processing === 0 &&
 			!state.quotaBlocked
 		) {
@@ -191,10 +219,12 @@
 		if (progressBar) progressBar.style.width = `${percent}%`;
 		const parts = [];
 		if (state.uploadTotal) parts.push(`${state.uploadDone} / ${state.uploadTotal}`);
-		if (state.uploadCurrent) parts.push(`Subiendo: ${state.uploadCurrent}`);
-		if (queued) parts.push(`${queued} en cola`);
+		const current = state.activeNames[0] || state.uploadCurrent;
+		if (current) parts.push(`Subiendo: ${current}`);
+		if (state.activeNames.length > 1) parts.push(`En paralelo: ${state.activeNames.slice(1).join(", ")}`);
+		if (pending) parts.push(`${pending} en cola`);
 		if (processing) parts.push(`${processing} comprimiendo en servidor`);
-		if (state.uploadSkipped) parts.push(`${state.uploadSkipped} ya estaban`);
+		if (state.uploadSkipped) parts.push(`${state.uploadSkipped} ya estaban en el servidor`);
 		if (state.uploadErrors) parts.push(`${state.uploadErrors} errores`);
 		if (!parts.length) parts.push("Listo para subir.");
 		progressText.textContent = parts.join(" · ");
@@ -208,24 +238,43 @@
 		state.loadInFlight = true;
 		try {
 			const data = await apiFetch("/api/localify/tracks");
-			state.serverTracks = Array.isArray(data.tracks) ? data.tracks : [];
+			const next = Array.isArray(data.tracks) ? data.tracks : [];
+			const signature = `${next.length}|${next
+				.map((track) =>
+					[
+						track.id,
+						track.status,
+						track.size,
+						track.hasLyrics ? 1 : 0,
+						track.global ? 1 : 0,
+						track.shared ? 1 : 0,
+						(track.sharedWithGroups || []).join(","),
+						(track.sharedWithUsers || []).join(","),
+					].join(":"),
+				)
+				.join("|")}`;
+			const changed = signature !== state.serverSignature;
+			state.serverTracks = next;
+			state.serverSignature = signature;
 			state.quota = data.quota || state.quota;
 			state.processing = new Set(
-				state.serverTracks
+				next
 					.filter((track) => track.status === "queued" || track.status === "processing")
 					.map((track) => track.id),
 			);
-			// No reemplaces el conjunto: una respuesta antigua de loadServer no debe
-			// borrar huellas de subidas que acaban de terminar.
-			for (const track of state.serverTracks) {
+			// No reemplaces los conjuntos: una respuesta antigua no debe borrar
+			// huellas de subidas que acaban de terminar.
+			for (const track of next) {
 				if (track.fingerprint) state.fingerprints.add(track.fingerprint);
 				if (track.sourceKey) state.sourceKeys.add(track.sourceKey);
 			}
-			mergeServerTracks();
+			if (changed) {
+				mergeServerTracks();
+				playLinkedTrack();
+			}
 			renderQuota();
 			updateProgress();
 			schedulePoll();
-			playLinkedTrack();
 		} catch (error) {
 			console.warn("Localify: no se pudieron cargar las canciones del servidor", error);
 		} finally {
@@ -239,6 +288,9 @@
 		for (let i = tracks.length - 1; i >= 0; i--) {
 			if (tracks[i].server && !tracks[i].file) tracks.splice(i, 1);
 		}
+		const serverById = new Map(state.serverTracks.map((server) => [server.id, server]));
+		const localByUploadId = new Map();
+		const localByFileKey = new Map();
 		for (const track of tracks) {
 			if (track.server) continue;
 			if (track._baseFolder === undefined) track._baseFolder = track.folder || "Local";
@@ -256,37 +308,53 @@
 			delete track.localOwned;
 			delete track.serverFailed;
 			delete track.serverError;
-			if (
-				track._serverUploadId &&
-				!state.serverTracks.some((server) => server.id === track._serverUploadId)
-			) {
-				delete track._serverUploadId;
+			delete track.hasServerLyrics;
+			if (track._serverUploadId) {
+				if (serverById.has(track._serverUploadId)) {
+					localByUploadId.set(track._serverUploadId, track);
+				} else {
+					delete track._serverUploadId;
+				}
 			}
+			if (track.file) localByFileKey.set(fileKeyOf(track.file), track);
 		}
-		const localMap = new Map();
-		const localWithoutDuration = new Map();
+		const localByKey = new Map();
+		const localByLoose = new Map();
 		for (const track of tracks) {
 			if (!track.file) continue;
 			const key = localKey(track);
-			if (!localMap.has(key)) localMap.set(key, track);
-			// Si el navegador aún no conoce la duración, permite emparejar por título,
-			// artista y álbum sin arriesgarse con una duración distinta ya conocida.
-			if (!(Number(track.duration) > 0)) {
-				const loose = looseKey(track);
-				// Si hay varias candidatas sin duración, no adivines: se resolverá
-				// cuando el navegador conozca las duraciones.
-				if (localWithoutDuration.has(loose)) localWithoutDuration.set(loose, null);
-				else localWithoutDuration.set(loose, track);
-			}
+			if (!localByKey.has(key)) localByKey.set(key, track);
+			const loose = looseKey(track);
+			if (localByLoose.has(loose)) localByLoose.set(loose, null);
+			else localByLoose.set(loose, track);
+		}
+		const serverLooseCounts = new Map();
+		for (const server of state.serverTracks) {
+			const loose = looseKey(server);
+			serverLooseCounts.set(loose, (serverLooseCounts.get(loose) || 0) + 1);
 		}
 		for (const server of state.serverTracks) {
 			const failed = server.status === "failed";
 			if (server.status !== "ready" && !failed) continue;
-			const local =
-				tracks.find((track) => track._serverUploadId === server.id) ||
-				localMap.get(localKey(server)) ||
-				localWithoutDuration.get(looseKey(server));
+			let local =
+				localByUploadId.get(server.id) ||
+				(server.sourceKey ? localByFileKey.get(server.sourceKey) : null) ||
+				localByKey.get(localKey(server));
+			if (!local) {
+				const loose = looseKey(server);
+				const candidate = localByLoose.get(loose);
+				if (
+					serverLooseCounts.get(loose) === 1 &&
+					candidate &&
+					(!(Number(candidate.duration) > 0) ||
+						!(Number(server.duration) > 0) ||
+						Math.abs(Number(candidate.duration) - Number(server.duration)) <= 3)
+				) {
+					local = candidate;
+				}
+			}
 			if (local) {
+				if (server.sourceKey) local._serverUploadId = server.id;
 				local.serverId = server.id;
 				local.mine = !!server.mine;
 				local.sharedWithMe = !server.mine && (!!server.shared || !!server.moderation);
@@ -298,16 +366,13 @@
 				local.serverStatus = server.status;
 				local.serverOwner = server.owner;
 				local.localOwned = true;
+				local.hasServerLyrics = !!server.hasLyrics;
 				local.serverFailed = failed;
 				local.serverError = failed ? server.error || "" : "";
 				local.folder = failed
 					? `${local._baseFolder || "Local"} · Error al subir`
-					: `${local._baseFolder || "Local"} · Servidor`;
-				if (!local.cover && server.cover) local.cover = server.cover;
-				if (!local.embeddedLyrics && server.lyricsPlain) local.embeddedLyrics = server.lyricsPlain;
-				if ((!local.embeddedSynced || !local.embeddedSynced.length) && Array.isArray(server.lyricsSynced)) {
-					local.embeddedSynced = server.lyricsSynced;
-				}
+					: local._baseFolder || "Local";
+				if (!local.cover && server.cover && server.status === "ready") local.cover = server.cover;
 				continue;
 			}
 			tracks.push({
@@ -325,23 +390,29 @@
 				serverFailed: failed,
 				serverError: failed ? server.error || "" : "",
 				name: server.title,
-				path: `Servidor/${server.title}`,
+				path: server.path || `${server.mine ? "Servidor" : "Compartidas"}/${server.title}`,
 				title: server.title,
 				artist: server.artist,
 				album: server.album || "",
-				folder: failed ? "Servidor · error" : server.mine ? "Servidor" : "Compartidas",
+				folder: failed
+					? "Error al subir"
+					: server.mine
+						? server.folder || "Solo en el servidor"
+						: "Compartida contigo",
 				duration: server.duration || 0,
 				cover: server.cover || "",
 				url: failed ? "" : server.stream,
+				hasServerLyrics: !!server.hasLyrics,
 				lrc: "",
-				embeddedLyrics: server.lyricsPlain || "",
-				embeddedSynced: Array.isArray(server.lyricsSynced) ? server.lyricsSynced : [],
+				embeddedLyrics: "",
+				embeddedSynced: [],
 				server: true,
 				fallbackTried: true,
 				dataUrlTried: true,
 			});
 		}
-		api.render();
+		sortTracks(tracks);
+		scheduleRender();
 	}
 
 	function schedulePoll() {
@@ -353,14 +424,15 @@
 			return;
 		}
 		if (state.pollTimer) return;
+		if (document.hidden) return;
 		state.pollTimer = setTimeout(() => {
 			state.pollTimer = 0;
 			void loadServer();
-		}, 5000);
+		}, 8000);
 	}
 
-	function queueFiles(files, { importLocal = false } = {}) {
-		const all = Array.isArray(files) ? files : [...(files || [])];
+	function queueFiles(files) {
+		const all = sortFiles(Array.isArray(files) ? files : [...(files || [])]);
 		const audio = all.filter(
 			(file) => AUDIO_RE.test(file.name) || String(file.type || "").startsWith("audio/"),
 		);
@@ -368,12 +440,16 @@
 			setProgressMessage("No se encontraron archivos de audio.");
 			return;
 		}
+		const stemOf = (file) => filePath(file).replace(/\.[^.]+$/, "").toLowerCase();
+		const lyricsByStem = new Map(
+			all.filter((file) => /\.lrc$/i.test(file.name)).map((file) => [stemOf(file), file]),
+		);
 		let added = 0;
 		for (const file of audio) {
-			const key = `${file.name}|${file.size}|${file.lastModified}`;
+			const key = fileKeyOf(file);
 			if (state.queuedKeys.has(key)) continue;
 			state.queuedKeys.add(key);
-			state.uploadQueue.push({ file, key });
+			state.uploadQueue.push({ file, key, lrcFile: lyricsByStem.get(stemOf(file)) || null });
 			added += 1;
 		}
 		state.uploadTotal += added;
@@ -383,23 +459,17 @@
 		}
 		state.quotaBlocked = false;
 		updateProgress();
-		const imported = importLocal
-			? api.importFiles(all).catch((error) => {
-					console.warn("Localify: no se pudieron importar los archivos locales", error);
-				})
-			: Promise.resolve();
-		// Espera al lector de .lrc para subir también las letras externas.
-		void imported.finally(() => {
-			void processQueue();
-		});
+		void processQueue();
 	}
 
 	async function processQueue() {
 		if (state.quotaBlocked) return;
-		while (state.uploadActive < 2 && state.uploadQueue.length) {
+		const lanes = uploadLanes();
+		while (state.uploadActive < lanes && state.uploadQueue.length) {
 			const item = state.uploadQueue.shift();
 			state.uploadActive += 1;
-			state.uploadCurrent = item.file.name;
+			state.activeNames.push(item.file.name);
+			state.uploadCurrent = state.activeNames[0] || "";
 			updateProgress();
 			uploadFile(item)
 				.catch((error) => {
@@ -412,12 +482,15 @@
 						state.uploadErrors += 1;
 						state.uploadDone += 1;
 						state.queuedKeys.delete(item.key);
+						scheduleRender();
 						console.warn(`Localify: no se pudo subir ${item.file.name}`, error);
 					}
 				})
 				.finally(() => {
 					state.uploadActive -= 1;
-					state.uploadCurrent = "";
+					const index = state.activeNames.indexOf(item.file.name);
+					if (index >= 0) state.activeNames.splice(index, 1);
+					state.uploadCurrent = state.activeNames[0] || "";
 					updateProgress();
 					void processQueue();
 				});
@@ -431,11 +504,12 @@
 				state.uploadDone = 0;
 				state.uploadSkipped = 0;
 				state.uploadErrors = 0;
+				state.uploadSent = 0;
 				updateProgress();
 			}, 7000);
 			const summary = [
-				`Subidas: ${state.uploadDone}`,
-				state.uploadSkipped ? `Saltadas: ${state.uploadSkipped}` : "",
+				`Subidas: ${state.uploadSent}`,
+				state.uploadSkipped ? `Ya estaban en el servidor: ${state.uploadSkipped}` : "",
 				state.uploadErrors ? `Errores: ${state.uploadErrors}` : "",
 			]
 				.filter(Boolean)
@@ -444,7 +518,7 @@
 		}
 	}
 
-	async function metadataFor(file) {
+	async function metadataFor(file, lrcFile = null) {
 		let meta = {};
 		try {
 			meta = (await api.readMetadata(file)) || {};
@@ -460,7 +534,14 @@
 				track.file.size === file.size &&
 				track.file.lastModified === file.lastModified,
 		);
-		const lrc = String(local?.lrc || "").trim();
+		let lrc = String(local?.lrc || "").trim();
+		if (!lrc && lrcFile) {
+			try {
+				lrc = String(await lrcFile.text() || "").trim();
+			} catch (error) {
+				console.warn(`Localify: no se pudo leer ${lrcFile.name}`, error);
+			}
+		}
 		if (lrc && !plain) {
 			plain = lrc
 				.split(/\r?\n/)
@@ -483,14 +564,53 @@
 		};
 	}
 
+	function localForFile(file) {
+		return (api.getTracks() || []).find(
+			(track) =>
+				track.file &&
+				track.file.name === file.name &&
+				track.file.size === file.size &&
+				track.file.lastModified === file.lastModified,
+		);
+	}
+
+	function linkLocalUpload(file, meta, server) {
+		let local = localForFile(file);
+		if (!local && typeof api.addUploadedTrack === "function") {
+			local = api.addUploadedTrack(file, meta, server);
+		}
+		if (!local) return null;
+		local._serverUploadId = server.id;
+		local.serverId = server.id;
+		local.mine = !!server.mine;
+		local.hasServerLyrics = !!server.hasLyrics;
+		return local;
+	}
+
 	async function uploadFile(item) {
-		const meta = await metadataFor(item.file);
+		const meta = await metadataFor(item.file, item.lrcFile);
+		// La canción entra en la biblioteca local desde el primer momento, aunque
+		// la subida falle después; así no desaparece de la vista.
+		if (!localForFile(item.file) && typeof api.addUploadedTrack === "function") {
+			api.addUploadedTrack(item.file, meta);
+		}
 		const fp = fingerprint(meta);
-		if (
-			state.fingerprints.has(fp) ||
-			state.sourceKeys.has(item.key) ||
-			state.reserved.has(fp)
-		) {
+		const existing = state.serverTracks.find(
+			(server) =>
+				server.status !== "failed" &&
+				((server.sourceKey && server.sourceKey === item.key) ||
+					(server.fingerprint && server.fingerprint === fp)),
+		);
+		if (existing) {
+			linkLocalUpload(item.file, meta, existing);
+			state.uploadSkipped += 1;
+			state.uploadDone += 1;
+			state.queuedKeys.delete(item.key);
+			mergeServerTracks();
+			updateProgress();
+			return;
+		}
+		if (state.reserved.has(fp)) {
 			state.uploadSkipped += 1;
 			state.uploadDone += 1;
 			state.queuedKeys.delete(item.key);
@@ -498,6 +618,8 @@
 			return;
 		}
 		state.reserved.add(fp);
+		const path = String(item.file.webkitRelativePath || item.file.name);
+		const folder = path.includes("/") ? path.split("/").slice(-2, -1)[0] : "Archivos locales";
 		const form = new FormData();
 		form.append("audio", item.file);
 		form.append("title", meta.title);
@@ -506,6 +628,8 @@
 		form.append("duration", String(meta.duration));
 		form.append("fingerprint", fp);
 		form.append("sourceKey", item.key);
+		form.append("path", path);
+		form.append("folder", folder);
 		form.append("originalName", item.file.name);
 		if (meta.cover) form.append("cover", meta.cover);
 		if (meta.plain) form.append("lyricsPlain", meta.plain);
@@ -522,19 +646,16 @@
 		}
 		state.reserved.delete(fp);
 		if (data.track) {
-			const local = (api.getTracks() || []).find(
-				(track) =>
-					track.file &&
-					track.file.name === item.file.name &&
-					track.file.size === item.file.size &&
-					track.file.lastModified === item.file.lastModified,
-			);
-			if (local) local._serverUploadId = data.track.id;
-			state.serverTracks.push(data.track);
+			linkLocalUpload(item.file, meta, data.track);
+			const index = state.serverTracks.findIndex((server) => server.id === data.track.id);
+			if (index >= 0) state.serverTracks[index] = { ...state.serverTracks[index], ...data.track };
+			else state.serverTracks.push(data.track);
 			if (data.track.fingerprint) state.fingerprints.add(data.track.fingerprint);
 			if (data.track.sourceKey) state.sourceKeys.add(data.track.sourceKey);
 			if (data.track.status !== "ready") state.processing.add(data.track.id);
 			state.quota = data.quota || state.quota;
+			if (data.duplicate) state.uploadSkipped += 1;
+			else state.uploadSent += 1;
 			renderQuota();
 			mergeServerTracks();
 			schedulePoll();
@@ -630,7 +751,7 @@
 				track.serverGlobal = !!data.track?.global;
 				track.serverShared = !!data.track?.shared;
 				closeShare();
-				api.render();
+				scheduleRender();
 			} catch (error) {
 				shareModal.querySelector("#lf-share-status").textContent =
 					error.message || "No se pudo guardar.";
@@ -680,7 +801,7 @@
 			}
 			renderQuota();
 			updateProgress();
-			api.render();
+			scheduleRender();
 		} catch (error) {
 			setProgressMessage(error.message || "No se pudo borrar.");
 		}
@@ -700,9 +821,9 @@
 			track.serverFailed = false;
 			track.serverError = "";
 			track.serverStatus = data.track?.status || "queued";
-			track.folder = track.file ? `${track._baseFolder || "Local"} · Servidor` : "Servidor · procesando";
+			track.folder = track.file ? track._baseFolder || "Local" : "Procesando en el servidor";
 			state.processing.add(track.serverId);
-			api.render();
+			scheduleRender();
 			updateProgress();
 			schedulePoll();
 		} catch (error) {
@@ -765,6 +886,10 @@
 			const track = api.getTracks().find((item) => item.id === retry.dataset.retry);
 			if (track) void retryTrack(track);
 		}
+	});
+
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden && state.processing.size) void loadServer();
 	});
 
 	createPanel();

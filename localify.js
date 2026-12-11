@@ -171,7 +171,7 @@ function isShared(track) {
 	);
 }
 
-function sanitized(track, user) {
+function sanitized(track, user, { withLyrics = false } = {}) {
 	const username = String(user?.username || "").toLowerCase();
 	const mine = String(track.owner || "").toLowerCase() === username;
 	const shared = isShared(track);
@@ -186,6 +186,8 @@ function sanitized(track, user) {
 		title: track.title || "",
 		artist: track.artist || "",
 		album: track.album || "",
+		folder: track.folder || "",
+		path: track.path || "",
 		duration: Number(track.duration) || 0,
 		size: Number(track.size) || 0,
 		estimatedSize: Number(track.estimatedSize) || 0,
@@ -194,8 +196,16 @@ function sanitized(track, user) {
 		fingerprint: track.fingerprint || "",
 		sourceKey: mine ? track.sourceKey || "" : "",
 		cover: track.coverFile ? `/api/localify/tracks/${track.id}/cover` : "",
-		lyricsPlain: track.lyricsPlain || "",
-		lyricsSynced: Array.isArray(track.lyricsSynced) ? track.lyricsSynced : [],
+		hasLyrics: Boolean(
+			String(track.lyricsPlain || "").trim() ||
+				(Array.isArray(track.lyricsSynced) && track.lyricsSynced.length),
+		),
+		...(withLyrics
+			? {
+					lyricsPlain: track.lyricsPlain || "",
+					lyricsSynced: Array.isArray(track.lyricsSynced) ? track.lyricsSynced : [],
+				}
+			: {}),
 		stream: `/api/localify/tracks/${track.id}/stream`,
 		createdAt: track.createdAt || "",
 		updatedAt: track.updatedAt || "",
@@ -221,11 +231,26 @@ export function listTracks(user) {
 		if (!mine && track.status !== "ready" && !moderation) continue;
 		out.push(sanitized(track, user));
 	}
-	return out.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+	return out.sort(
+		(a, b) =>
+			collator.compare(a.path || a.title || "", b.path || b.title || "") ||
+			collator.compare(a.title || "", b.title || "") ||
+			String(a.id).localeCompare(String(b.id)),
+	);
 }
 
 export function publicTrack(track, user) {
-	return track ? sanitized(track, user) : null;
+	return track ? sanitized(track, user, { withLyrics: true }) : null;
+}
+
+export function trackLyrics(id, user) {
+	const track = getTrack(id, user);
+	if (!track) return { error: "notfound" };
+	return {
+		plain: track.lyricsPlain || "",
+		synced: Array.isArray(track.lyricsSynced) ? track.lyricsSynced : [],
+	};
 }
 
 export function getTrack(id, user) {
@@ -288,6 +313,23 @@ export function createTrack(user, input = {}, file = {}) {
 		try { fs.rmSync(file.path, { force: true }); } catch {}
 		return { error: "size" };
 	}
+	const sourceKey = clean(input.sourceKey, 400);
+	const fingerprint = clean(input.fingerprint, 400);
+	if (sourceKey || fingerprint) {
+		const owner = String(username).toLowerCase();
+		const existing = Object.values(tracks).find((track) => {
+			if (String(track.owner || "").toLowerCase() !== owner) return false;
+			if (track.status === "failed") return false;
+			return (
+				(sourceKey && track.sourceKey === sourceKey) ||
+				(fingerprint && track.fingerprint === fingerprint)
+			);
+		});
+		if (existing) {
+			try { fs.rmSync(file.path, { force: true }); } catch {}
+			return { duplicate: true, track: { ...existing } };
+		}
+	}
 	let duration = Math.max(0, Number(input.duration) || 0);
 	if (!duration) duration = probeDuration(file.path);
 	if (!isCreator(user)) {
@@ -327,9 +369,11 @@ export function createTrack(user, input = {}, file = {}) {
 		title,
 		artist,
 		album,
+		folder: clean(input.folder, 160),
+		path: clean(input.path, 500),
 		duration,
-		fingerprint: clean(input.fingerprint, 400) || fingerprintOf({ title, artist, album, duration }),
-		sourceKey: clean(input.sourceKey, 400),
+		fingerprint: fingerprint || fingerprintOf({ title, artist, album, duration }),
+		sourceKey,
 		estimatedSize: estimateSize(duration),
 		size: 0,
 		mime: clean(file.mimetype, 80) || "application/octet-stream",
