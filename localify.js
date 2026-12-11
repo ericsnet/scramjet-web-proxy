@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 
 import { getUser } from "./auth.js";
@@ -14,7 +14,10 @@ const TRACKS_FILE = path.join(DATA_DIR, "tracks.json");
 const INCOMING_DIR = path.join(DATA_DIR, "incoming");
 const AUDIO_DIR = path.join(DATA_DIR, "audio");
 const COVERS_DIR = path.join(DATA_DIR, "covers");
-const LIMIT_BYTES = 5 * 1024 * 1024 * 1024;
+const LIMIT_BYTES =
+	Number(process.env.LOCALIFY_QUOTA_BYTES) > 0
+		? Number(process.env.LOCALIFY_QUOTA_BYTES)
+		: 5 * 1024 * 1024 * 1024;
 const MAX_FILE_BYTES = 250 * 1024 * 1024;
 const MAX_WORKERS = 2;
 const BITRATE_KBPS = 96;
@@ -128,6 +131,20 @@ function usedBytes(username) {
 
 function isCreator(user) {
 	return String(user?.role || "").toLowerCase() === "creator";
+}
+
+function probeDuration(filePath) {
+	try {
+		const out = execFileSync(
+			"ffprobe",
+			["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", filePath],
+			{ timeout: 8000, encoding: "utf8", maxBuffer: 1024 * 1024 },
+		);
+		const value = Number(String(out || "").trim());
+		return Number.isFinite(value) && value > 0 ? value : 0;
+	} catch {
+		return 0;
+	}
 }
 
 function canAccessTrack(track, user) {
@@ -270,9 +287,10 @@ export function createTrack(user, input = {}, file = {}) {
 		try { fs.rmSync(file.path, { force: true }); } catch {}
 		return { error: "size" };
 	}
+	let duration = Math.max(0, Number(input.duration) || 0);
+	if (!duration) duration = probeDuration(file.path);
 	if (!isCreator(user)) {
-		const duration = Number(input.duration) || 0;
-		const estimate = estimateSize(duration);
+		const estimate = estimateSize(duration) || Math.min(2 * 1024 * 1024, Number(file.size) || 0);
 		if (usedBytes(username) + estimate > LIMIT_BYTES) {
 			try { fs.rmSync(file.path, { force: true }); } catch {}
 			return { error: "quota" };
@@ -301,7 +319,6 @@ export function createTrack(user, input = {}, file = {}) {
 	const title = clean(input.title, 200) || clean(input.originalName, 200) || "Canción sin título";
 	const artist = clean(input.artist, 200) || "Artista desconocido";
 	const album = clean(input.album, 200);
-	const duration = Math.max(0, Number(input.duration) || 0);
 	const now = new Date().toISOString();
 	const track = {
 		id,
@@ -452,8 +469,15 @@ async function processNext() {
 		try { fs.rmSync(input, { force: true }); track.incomingFile = ""; } catch {}
 	} catch (error) {
 		track.status = "failed";
-		track.error = String(error?.stderr || error?.message || error).slice(0, 300);
+		const raw = String(error?.stderr || error?.message || error || "");
+		const detail = raw
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => /error|invalid|could not|failed|no such|unable/i.test(line))
+			.pop();
+		track.error = clean(detail || "No se pudo comprimir el audio.", 200);
 		track.updatedAt = new Date().toISOString();
+		try { fs.rmSync(output, { force: true }); } catch {}
 	}
 	active -= 1;
 	dirty = true;
@@ -467,10 +491,23 @@ function cleanup() {
 		if (track.status !== "failed") continue;
 		const incoming = track.incomingFile ? path.join(INCOMING_DIR, track.incomingFile) : "";
 		if (!incoming) continue;
+		let expired = false;
 		try {
 			const stat = fs.statSync(incoming);
-			if (now - stat.mtimeMs > CLEANUP_MS) fs.rmSync(incoming, { force: true });
-		} catch {}
+			expired = now - stat.mtimeMs > CLEANUP_MS;
+			if (expired) fs.rmSync(incoming, { force: true });
+		} catch {
+			expired = true;
+		}
+		if (!expired) continue;
+		if (track.audioFile) {
+			try { fs.rmSync(path.join(AUDIO_DIR, track.audioFile), { force: true }); } catch {}
+		}
+		if (track.coverFile) {
+			try { fs.rmSync(path.join(COVERS_DIR, track.coverFile), { force: true }); } catch {}
+		}
+		delete tracks[track.id];
+		dirty = true;
 	}
 	if (cleanupTimer) clearTimeout(cleanupTimer);
 	cleanupTimer = setTimeout(cleanup, 60 * 60 * 1000);

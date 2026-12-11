@@ -16,6 +16,8 @@
 		uploadCurrent: "",
 		quotaBlocked: false,
 		queuedKeys: new Set(),
+		reserved: new Set(),
+		idleTimer: 0,
 		loadInFlight: false,
 		pollTimer: 0,
 		linkPlayed: false,
@@ -204,7 +206,9 @@
 			state.serverTracks = Array.isArray(data.tracks) ? data.tracks : [];
 			state.quota = data.quota || state.quota;
 			state.processing = new Set(
-				state.serverTracks.filter((track) => track.status !== "ready").map((track) => track.id),
+				state.serverTracks
+					.filter((track) => track.status === "queued" || track.status === "processing")
+					.map((track) => track.id),
 			);
 			state.fingerprints = new Set(
 				state.serverTracks.map((track) => track.fingerprint).filter(Boolean),
@@ -242,6 +246,8 @@
 			delete track.serverStatus;
 			delete track.serverOwner;
 			delete track.localOwned;
+			delete track.serverFailed;
+			delete track.serverError;
 		}
 		const localMap = new Map();
 		for (const track of tracks) {
@@ -250,7 +256,8 @@
 			if (!localMap.has(key)) localMap.set(key, track);
 		}
 		for (const server of state.serverTracks) {
-			if (server.status !== "ready") continue;
+			const failed = server.status === "failed";
+			if (server.status !== "ready" && !failed) continue;
 			const key = localKey(server);
 			const local = localMap.get(key);
 			if (local) {
@@ -265,7 +272,11 @@
 				local.serverStatus = server.status;
 				local.serverOwner = server.owner;
 				local.localOwned = true;
-				local.folder = `${local._baseFolder || "Local"} · Servidor`;
+				local.serverFailed = failed;
+				local.serverError = failed ? server.error || "" : "";
+				local.folder = failed
+					? `${local._baseFolder || "Local"} · Error al subir`
+					: `${local._baseFolder || "Local"} · Servidor`;
 				if (!local.cover && server.cover) local.cover = server.cover;
 				if (!local.embeddedLyrics && server.lyricsPlain) local.embeddedLyrics = server.lyricsPlain;
 				if ((!local.embeddedSynced || !local.embeddedSynced.length) && Array.isArray(server.lyricsSynced)) {
@@ -285,15 +296,17 @@
 				sharedWithGroups: Array.isArray(server.sharedWithGroups) ? server.sharedWithGroups : [],
 				serverStatus: server.status,
 				serverOwner: server.owner,
+				serverFailed: failed,
+				serverError: failed ? server.error || "" : "",
 				name: server.title,
 				path: `Servidor/${server.title}`,
 				title: server.title,
 				artist: server.artist,
 				album: server.album || "",
-				folder: server.mine ? "Servidor" : "Compartidas",
+				folder: failed ? "Servidor · error" : server.mine ? "Servidor" : "Compartidas",
 				duration: server.duration || 0,
 				cover: server.cover || "",
-				url: server.stream,
+				url: failed ? "" : server.stream,
 				lrc: "",
 				embeddedLyrics: server.lyricsPlain || "",
 				embeddedSynced: Array.isArray(server.lyricsSynced) ? server.lyricsSynced : [],
@@ -364,6 +377,7 @@
 						state.quotaBlocked = true;
 						state.uploadQueue = [];
 						state.queuedKeys.clear();
+						state.reserved.clear();
 					} else {
 						state.uploadErrors += 1;
 						state.uploadDone += 1;
@@ -379,6 +393,16 @@
 				});
 		}
 		if (!state.uploadActive && !state.uploadQueue.length) {
+			if (state.idleTimer) clearTimeout(state.idleTimer);
+			state.idleTimer = setTimeout(() => {
+				state.idleTimer = 0;
+				if (state.uploadActive || state.uploadQueue.length) return;
+				state.uploadTotal = 0;
+				state.uploadDone = 0;
+				state.uploadSkipped = 0;
+				state.uploadErrors = 0;
+				updateProgress();
+			}, 7000);
 			const summary = [
 				`Subidas: ${state.uploadDone}`,
 				state.uploadSkipped ? `Saltadas: ${state.uploadSkipped}` : "",
@@ -411,13 +435,14 @@
 	async function uploadFile(item) {
 		const meta = await metadataFor(item.file);
 		const fp = fingerprint(meta);
-		if (state.fingerprints.has(fp)) {
+		if (state.fingerprints.has(fp) || state.reserved.has(fp)) {
 			state.uploadSkipped += 1;
 			state.uploadDone += 1;
 			state.queuedKeys.delete(item.key);
 			updateProgress();
 			return;
 		}
+		state.reserved.add(fp);
 		const form = new FormData();
 		form.append("audio", item.file);
 		form.append("title", meta.title);
@@ -433,11 +458,13 @@
 		try {
 			data = await apiFetch("/api/localify/upload", { method: "POST", body: form });
 		} catch (error) {
+			state.reserved.delete(fp);
 			if (error.status === 413 || error.data?.error === "quota") {
 				error.quota = true;
 			}
 			throw error;
 		}
+		state.reserved.delete(fp);
 		if (data.track) {
 			state.serverTracks.push(data.track);
 			if (data.track.fingerprint) state.fingerprints.add(data.track.fingerprint);
@@ -588,6 +615,25 @@
 		}
 	}
 
+	async function retryTrack(track) {
+		if (!track?.serverId) return;
+		try {
+			const data = await apiFetch(`/api/localify/tracks/${encodeURIComponent(track.serverId)}/retry`, {
+				method: "POST",
+			});
+			track.serverFailed = false;
+			track.serverError = "";
+			track.serverStatus = data.track?.status || "queued";
+			track.folder = track.file ? `${track._baseFolder || "Local"} · Servidor` : "Servidor · procesando";
+			state.processing.add(track.serverId);
+			api.render();
+			updateProgress();
+			schedulePoll();
+		} catch (error) {
+			setProgressMessage(error.message || "No se pudo reintentar la subida.");
+		}
+	}
+
 	function playLinkedTrack() {
 		if (state.linkPlayed) return;
 		const id = new URLSearchParams(location.search).get("track");
@@ -633,6 +679,14 @@
 			event.stopPropagation();
 			const track = api.getTracks().find((item) => item.id === remove.dataset.delete);
 			if (track) void deleteTrack(track);
+			return;
+		}
+		const retry = event.target.closest?.("[data-retry]");
+		if (retry) {
+			event.preventDefault();
+			event.stopPropagation();
+			const track = api.getTracks().find((item) => item.id === retry.dataset.retry);
+			if (track) void retryTrack(track);
 		}
 	});
 
