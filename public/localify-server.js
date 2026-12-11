@@ -47,10 +47,14 @@
 				collator.compare(String(a.path || a.name || ""), String(b.path || b.name || "")) ||
 				collator.compare(String(a.title || ""), String(b.title || "")),
 		);
-	const uploadLanes = () =>
-		(navigator.deviceMemory || 4) >= 8 && (navigator.hardwareConcurrency || 4) >= 8
+	const uploadLanes = () => {
+		// En ChromeOS, siempre de una en una: es donde más se nota la carga y así
+		// el orden de subida es estrictamente el de la carpeta.
+		if (/CrOS/i.test(navigator.userAgent || "")) return 1;
+		return (navigator.deviceMemory || 4) >= 8 && (navigator.hardwareConcurrency || 4) >= 8
 			? 2
 			: 1;
+	};
 	const escapeHtml = (value) =>
 		String(value ?? "")
 			.replaceAll("&", "&amp;")
