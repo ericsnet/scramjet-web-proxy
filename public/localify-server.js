@@ -26,6 +26,12 @@
 		loadInFlight: false,
 		pollTimer: 0,
 		linkPlayed: false,
+		serverLoaded: false,
+		watchHandle: null,
+		watchName: "",
+		watchPermission: "",
+		watchBusy: false,
+		lastWatchScan: 0,
 	};
 	let panel;
 	let progressBox;
@@ -34,6 +40,8 @@
 	let progressError;
 	let quotaEl;
 	let shareModal = null;
+	let watchBox;
+	let watchText;
 
 	const AUDIO_RE = /\.(mp3|flac|ogg|oga|opus|wav|m4a|aac|wma|aif|aiff|ape|alac|webm|mp4)$/i;
 	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
@@ -134,6 +142,14 @@
 				<div class="lf-server-bar"><i id="lf-server-bar"></i></div>
 				<p id="lf-server-progress-text"></p>
 				<p class="lf-server-error" id="lf-server-progress-error"></p>
+			</div>
+			<div class="lf-watch" id="lf-server-watch" hidden>
+				<p id="lf-watch-text"></p>
+				<div class="lf-watch-actions">
+					<button class="btn" type="button" id="lf-watch-scan">Buscar nuevas ahora</button>
+					<button class="btn" type="button" id="lf-watch-connect" hidden>Reconectar carpeta</button>
+					<button class="btn lf-watch-stop" type="button" id="lf-watch-stop">Dejar de vigilar</button>
+				</div>
 			</div>`;
 		importBox.insertAdjacentElement("afterend", panel);
 		quotaEl = panel.querySelector("#lf-server-quota");
@@ -141,6 +157,8 @@
 		progressText = panel.querySelector("#lf-server-progress-text");
 		progressBar = panel.querySelector("#lf-server-bar");
 		progressError = panel.querySelector("#lf-server-progress-error");
+		watchBox = panel.querySelector("#lf-server-watch");
+		watchText = panel.querySelector("#lf-watch-text");
 
 		const filesInput = document.createElement("input");
 		filesInput.type = "file";
@@ -161,7 +179,26 @@
 		document.body.appendChild(folderInput);
 
 		panel.querySelector("#lf-server-files").addEventListener("click", () => filesInput.click());
-		panel.querySelector("#lf-server-folder").addEventListener("click", () => folderInput.click());
+		panel.querySelector("#lf-server-folder").addEventListener("click", () => void chooseUploadFolder(folderInput));
+		panel.querySelector("#lf-watch-scan").addEventListener("click", () => void scanWatch({ force: true, announce: true }));
+		panel.querySelector("#lf-watch-connect").addEventListener("click", async () => {
+			if (!state.watchHandle?.requestPermission) return;
+			try {
+				state.watchPermission = await state.watchHandle.requestPermission({ mode: "read" });
+			} catch {
+				state.watchPermission = "prompt";
+			}
+			renderWatch();
+			if (state.watchPermission === "granted") void scanWatch({ force: true });
+		});
+		panel.querySelector("#lf-watch-stop").addEventListener("click", async () => {
+			await clearWatchHandle();
+			state.watchHandle = null;
+			state.watchName = "";
+			state.watchPermission = "";
+			renderWatch();
+			setProgressMessage("Vigilancia de carpeta desactivada.");
+		});
 		panel.querySelector("#lf-server-library").addEventListener("click", () => {
 			const files = api.getTracks().filter((track) => track.file && !track.serverId).map((track) => track.file);
 			if (!files.length) {
@@ -179,7 +216,215 @@
 			const files = [...(folderInput.files || [])];
 			folderInput.value = "";
 			queueFiles(files);
+			if (typeof window.showDirectoryPicker !== "function") {
+				setProgressMessage(
+					"Para vigilar la carpeta y subir canciones nuevas automáticamente, usa Chrome o Edge.",
+				);
+			}
 		});
+	}
+
+	const WATCH_DB = "localify-upload-watch-v1";
+
+	function openWatchDB() {
+		return new Promise((resolve, reject) => {
+			const request = indexedDB.open(WATCH_DB, 1);
+			request.onupgradeneeded = () => {
+				if (!request.result.objectStoreNames.contains("handles")) {
+					request.result.createObjectStore("handles");
+				}
+			};
+			request.onsuccess = () => resolve(request.result);
+			request.onerror = () => reject(request.error);
+		});
+	}
+
+	async function saveWatchHandle(handle) {
+		const db = await openWatchDB();
+		try {
+			await new Promise((resolve, reject) => {
+				const tx = db.transaction("handles", "readwrite");
+				tx.objectStore("handles").put(handle, "folder");
+				tx.oncomplete = resolve;
+				tx.onerror = () => reject(tx.error);
+				tx.onabort = () => reject(tx.error || new Error("No se pudo guardar la carpeta"));
+			});
+		} finally {
+			db.close();
+		}
+	}
+
+	async function loadWatchHandle() {
+		const db = await openWatchDB();
+		try {
+			return await new Promise((resolve, reject) => {
+				const request = db.transaction("handles").objectStore("handles").get("folder");
+				request.onsuccess = () => resolve(request.result || null);
+				request.onerror = () => reject(request.error);
+			});
+		} finally {
+			db.close();
+		}
+	}
+
+	async function clearWatchHandle() {
+		try {
+			const db = await openWatchDB();
+			try {
+				await new Promise((resolve, reject) => {
+					const tx = db.transaction("handles", "readwrite");
+					tx.objectStore("handles").delete("folder");
+					tx.oncomplete = resolve;
+					tx.onerror = () => reject(tx.error);
+				});
+			} finally {
+				db.close();
+			}
+		} catch {}
+	}
+
+	async function readWatchFiles(directory, prefix = "") {
+		const files = [];
+		for await (const [name, entry] of directory.entries()) {
+			const relative = prefix ? `${prefix}/${name}` : `${directory.name}/${name}`;
+			if (entry.kind === "directory") {
+				files.push(...(await readWatchFiles(entry, relative)));
+				continue;
+			}
+			if (!AUDIO_RE.test(name) && !/\.lrc$/i.test(name)) continue;
+			const file = await entry.getFile();
+			try {
+				Object.defineProperty(file, "webkitRelativePath", {
+					value: relative,
+					configurable: true,
+				});
+			} catch {}
+			files.push(file);
+		}
+		return files;
+	}
+
+	function renderWatch() {
+		if (!watchBox) return;
+		if (!state.watchHandle) {
+			watchBox.hidden = true;
+			return;
+		}
+		watchBox.hidden = false;
+		const granted = state.watchPermission === "granted";
+		watchText.textContent = granted
+			? `Vigilando «${state.watchName}» · las canciones nuevas se suben solas.`
+			: `Carpeta «${state.watchName}» guardada · falta permiso para revisarla.`;
+		panel.querySelector("#lf-watch-scan").hidden = !granted;
+		panel.querySelector("#lf-watch-connect").hidden = granted;
+	}
+
+	async function scanWatch({ force = false, announce = false } = {}) {
+		if (!state.watchHandle || state.watchBusy) return;
+		if (state.watchPermission !== "granted") return;
+		if (!state.serverLoaded) return;
+		if (document.hidden) return;
+		if (state.uploadActive || state.uploadQueue.length) return;
+		const now = Date.now();
+		if (!force && now - state.lastWatchScan < 60000) return;
+		state.lastWatchScan = now;
+		state.watchBusy = true;
+		try {
+			const files = await readWatchFiles(state.watchHandle);
+			const fresh = files.filter((file) => {
+				const key = fileKeyOf(file);
+				return (
+					(AUDIO_RE.test(file.name) || String(file.type || "").startsWith("audio/")) &&
+					!state.sourceKeys.has(key) &&
+					!state.queuedKeys.has(key)
+				);
+			});
+			if (!fresh.length) {
+				if (announce) setProgressMessage(`No hay canciones nuevas en «${state.watchName}».`);
+				return;
+			}
+			setProgressMessage(
+				`${fresh.length} canción(es) nueva(s) en «${state.watchName}» · subiendo…`,
+			);
+			queueFiles(fresh);
+		} catch (error) {
+			console.warn("Localify: no se pudo revisar la carpeta vigilada", error);
+			state.watchPermission = "prompt";
+			renderWatch();
+			setProgressMessage("No se pudo revisar la carpeta vigilada. Pulsa «Reconectar carpeta».");
+		} finally {
+			state.watchBusy = false;
+		}
+	}
+
+	async function chooseUploadFolder(folderInput) {
+		if (typeof window.showDirectoryPicker !== "function") {
+			folderInput.click();
+			return;
+		}
+		let handle;
+		try {
+			handle = await window.showDirectoryPicker({ mode: "read" });
+		} catch (error) {
+			if (error?.name !== "AbortError") setProgressMessage("No se pudo abrir la carpeta.");
+			return;
+		}
+		let files = [];
+		try {
+			files = await readWatchFiles(handle);
+		} catch (error) {
+			console.warn("Localify: no se pudo leer la carpeta", error);
+			setProgressMessage("No se pudo leer la carpeta seleccionada.");
+			return;
+		}
+		const audio = files.filter(
+			(file) => AUDIO_RE.test(file.name) || String(file.type || "").startsWith("audio/"),
+		);
+		if (!audio.length) {
+			setProgressMessage("No se encontraron archivos de audio.");
+			return;
+		}
+		queueFiles(files);
+		const sameFolder = state.watchHandle && state.watchName === handle.name;
+		const enable = window.confirm(
+			`¿Quieres que Localify vigile «${handle.name}» y suba automáticamente las canciones nuevas que aparezcan?`,
+		);
+		if (enable) {
+			try {
+				await saveWatchHandle(handle);
+			} catch (error) {
+				console.warn("Localify: no se pudo guardar la carpeta vigilada", error);
+				setProgressMessage(
+					"La carpeta se está subiendo, pero no se pudo activar la vigilancia automática.",
+				);
+				return;
+			}
+			state.watchHandle = handle;
+			state.watchName = handle.name;
+			state.watchPermission = "granted";
+			renderWatch();
+			setProgressMessage(`Vigilando «${handle.name}» · las canciones nuevas se subirán solas.`);
+		} else if (sameFolder) {
+			await clearWatchHandle();
+			state.watchHandle = null;
+			state.watchName = "";
+			state.watchPermission = "";
+			renderWatch();
+		}
+	}
+
+	async function initWatch() {
+		try {
+			const saved = await loadWatchHandle();
+			if (!saved) return;
+			state.watchHandle = saved;
+			state.watchName = saved.name || "carpeta";
+			state.watchPermission = await saved.queryPermission?.({ mode: "read" }).catch(() => "prompt");
+			renderWatch();
+			if (state.watchPermission === "granted") void scanWatch();
+		} catch (error) {
+			console.warn("Localify: no se pudo recuperar la carpeta vigilada", error);
+		}
 	}
 
 	function renderQuota() {
@@ -242,6 +487,7 @@
 		state.loadInFlight = true;
 		try {
 			const data = await apiFetch("/api/localify/tracks");
+			state.serverLoaded = true;
 			const next = Array.isArray(data.tracks) ? data.tracks : [];
 			const signature = `${next.length}|${next
 				.map((track) =>
@@ -279,6 +525,7 @@
 			renderQuota();
 			updateProgress();
 			schedulePoll();
+			if (state.watchHandle) void scanWatch();
 		} catch (error) {
 			console.warn("Localify: no se pudieron cargar las canciones del servidor", error);
 		} finally {
@@ -893,11 +1140,18 @@
 	});
 
 	document.addEventListener("visibilitychange", () => {
-		if (!document.hidden && state.processing.size) void loadServer();
+		if (document.hidden) return;
+		if (state.processing.size) void loadServer();
+		void scanWatch();
 	});
+	window.addEventListener("focus", () => void scanWatch());
 
 	createPanel();
 	addSharedView();
+	void initWatch();
+	setInterval(() => {
+		if (!document.hidden) void scanWatch();
+	}, 5 * 60 * 1000);
 	renderQuota();
 	updateProgress();
 	void loadServer();
