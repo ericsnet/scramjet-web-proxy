@@ -2070,6 +2070,7 @@ ${
     <h1>${group ? "Agenda de clase" : "Mi agenda"}</h1>
     <p class="muted">${group ? `Tareas y exámenes de <strong>${esc(group.name)}</strong> y tus entradas personales. ${esc(memberCount)} personas en el grupo.` : "Solo tú ves las entradas personales de esta agenda."}</p>
   </div>
+  <div class="actions"><a class="small" href="/agenda/historial${group && isStaffRole(user.role) ? `?group=${encodeURIComponent(group.id)}` : ""}">Historial de borrados</a></div>
 </div>
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
@@ -2100,6 +2101,71 @@ ${
 ${dayPanel}
 ${newForm}`;
 	return shell("Agenda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function agendaHistoryPage({
+	user,
+	group = null,
+	groups = [],
+	canPickGroup = false,
+	entries = [],
+	filters = {},
+	notice = "",
+	error = "",
+} = {}) {
+	const groupsById = new Map(groups.map((item) => [item.id, item.name]));
+	const rows = entries
+		.map(
+			(entry) => `<tr>
+      <td class="mono">${esc(entry.dueDate || "")}${entry.dueTime ? ` · ${esc(entry.dueTime)}` : ""}</td>
+      <td>${entry.personal ? "Personal" : groupsById.has(entry.groupId) ? `<a href="/agenda?group=${encodeURIComponent(entry.groupId)}">${esc(groupsById.get(entry.groupId))}</a>` : "—"}</td>
+      <td><strong>${esc(entry.title)}</strong><br><span class="muted">${esc(entry.subject || "")}</span>${entry.notes ? `<br><span class="muted">${esc(entry.notes.slice(0, 120))}${entry.notes.length > 120 ? "…" : ""}</span>` : ""}</td>
+      <td>${agendaTypeBadge(entry.type)}</td>
+      <td>${esc(fmtDate(entry.deletedAt))}${entry.deletedBy ? `<br><span class="muted">${esc(entry.deletedBy)}</span>` : ""}</td>
+      <td class="actions">
+        <form method="post" action="/api/agenda/historial/${encodeURIComponent(entry.id)}/restore" onsubmit="return confirm('¿Restaurar esta entrada en la agenda?')">
+          <input type="hidden" name="next" value="${esc(filters.returnTo || "/agenda/historial")}">
+          <button class="small" type="submit">Restaurar</button>
+        </form>
+      </td>
+    </tr>`,
+		)
+		.join("");
+	const body = `
+<div class="page-head">
+  <div>
+    <h1>Historial de borrados</h1>
+    <p class="muted">Las entradas borradas se guardan aquí para siempre. Puedes restaurarlas cuando quieras.</p>
+  </div>
+  <div class="actions"><a class="small" href="${esc(filters.returnTo || "/agenda")}">Volver a la agenda</a></div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <form method="get" action="/agenda/historial" class="filter" style="flex-wrap:wrap">
+    ${
+			canPickGroup && groups.length
+				? `<div class="field-inline">
+      <label for="history-group">Grupo</label>
+      <select id="history-group" name="group">
+        <option value="">Todos los grupos</option>
+        ${groups.map((item) => `<option value="${esc(item.id)}"${filters.group === item.id ? " selected" : ""}>${esc(item.name)}</option>`).join("")}
+      </select>
+    </div>`
+				: ""
+		}
+    <input name="q" value="${esc(filters.q || "")}" placeholder="Buscar en el historial" aria-label="Buscar en el historial">
+    <button class="small" type="submit">Buscar</button>
+    ${filters.q || filters.group ? `<a href="/agenda/historial">Quitar filtros</a>` : ""}
+  </form>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>Fecha</th><th>Grupo</th><th>Entrada</th><th>Tipo</th><th>Borrada</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6" class="empty">No hay entradas borradas todavía.</td></tr>'}</tbody>
+  </table>
+</div>`;
+	return shell("Historial de borrados · Agenda", body, { user, topbar: topbar(user), wide: true });
 }
 
 export function agendaEntryPage({
@@ -2181,7 +2247,7 @@ ${adminTabs("agenda", user.role)}
     <h1>Agenda del centro</h1>
     <p class="muted">Modera, verifica y limpia las entradas. Para editar el contenido, abre la agenda del grupo.</p>
   </div>
-  <div class="actions"><a class="small" href="/agenda">Ver agenda</a></div>
+  <div class="actions"><a class="small" href="/agenda">Ver agenda</a><a class="small" href="/agenda/historial${filters.groupId && canPickGroup ? `?group=${encodeURIComponent(filters.groupId)}` : ""}">Historial de borrados</a></div>
 </div>
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
@@ -4714,7 +4780,7 @@ export function activityPage({
 	activity = [],
 	filter = "",
 	notice = "",
-	retention = 500,
+	retention = 0,
 	activityEnabled = true,
 	canManage = false,
 	error = "",
@@ -4754,8 +4820,9 @@ ${adminTabs("activity", user.role)}
 <div class="card">
   <h1>Actividad</h1>
   <p class="muted">
-    Direcciones y búsquedas introducidas por cada usuario. Se guardan las últimas
-    ${esc(retention)} por usuario. Las redirecciones internas de las webs no se registran.
+    Direcciones y búsquedas introducidas por cada usuario.
+    ${Number(retention) > 0 ? `Se guardan las últimas ${esc(retention)} por usuario.` : "Se conserva todo el historial, sin límite."}
+    Las redirecciones internas de las webs no se registran.
   </p>
   ${!activityEnabled ? '<p class="warn">El registro de actividad está desactivado en Ajustes.</p>' : ""}
   <form method="get" action="/admin/activity" class="filter">
@@ -5586,13 +5653,14 @@ ${adminTabs("settings")}
     <div class="field-grid">
       <div>
         <label for="activityPerUser">Máximo por usuario</label>
-        <input id="activityPerUser" name="activityPerUser" type="number" min="50" max="2000" value="${settings.activityPerUser}" required>
+        <input id="activityPerUser" name="activityPerUser" type="number" min="0" max="2000" value="${settings.activityPerUser}" required>
       </div>
       <div>
         <label for="activityTotal">Máximo total</label>
-        <input id="activityTotal" name="activityTotal" type="number" min="100" max="10000" value="${settings.activityTotal}" required>
+        <input id="activityTotal" name="activityTotal" type="number" min="0" max="10000" value="${settings.activityTotal}" required>
       </div>
     </div>
+    <p class="hint">0 significa sin límite: el historial se conserva para siempre.</p>
   </div>
 
   <div class="section settings-block" id="settings-usage" data-settings-search="uso analítica analitica preferencias clics funciones algoritmo">

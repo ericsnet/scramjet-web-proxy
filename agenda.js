@@ -11,7 +11,6 @@ const FILE = path.join(DATA_DIR, "agenda.json");
 
 const MAX_PER_DAY = 10;
 const MAX_ENTRIES = 5000;
-const PAST_DAYS = 30;
 const FUTURE_DAYS = 730;
 const MAX_IMPORT = 500;
 
@@ -48,7 +47,7 @@ export const AGENDA_STATUS = Object.freeze({
 
 const STATUS_RANK = { clase: 0, confirmada: 1, oficial: 2 };
 
-let db = { version: 1, entries: [] };
+let db = { version: 1, entries: [], deleted: [] };
 
 function save() {
 	fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -67,6 +66,7 @@ function load() {
 		db = {
 			version: 1,
 			entries: Array.isArray(data.entries) ? data.entries : [],
+			deleted: Array.isArray(data.deleted) ? data.deleted : [],
 		};
 	} catch (err) {
 		console.error("No se pudo cargar agenda.json:", err.message);
@@ -331,7 +331,6 @@ function validate(data, { unlimited = false, personal = false } = {}) {
 	if (!title) return { error: "title" };
 	if (!dueDate) return { error: "date" };
 	const today = todayKey();
-	if (!unlimited && dueDate < addDays(today, -60)) return { error: "date-old" };
 	if (!unlimited && dueDate > addDays(today, FUTURE_DAYS)) return { error: "date-future" };
 	if (String(data.link || "").trim() && !link) return { error: "link" };
 	return { subject, title, notes, type, dueDate, dueTime, link };
@@ -345,14 +344,14 @@ export function listAgenda({
 	show = "all",
 	subject = "",
 	type = "",
-	pastDays = PAST_DAYS,
+	pastDays = 0,
 	rangeStart = "",
 	rangeEnd = "",
 	includePersonal = false,
 } = {}) {
 	if (!groupId && !includePersonal) return [];
 	const today = todayKey();
-	const from = addDays(today, -Math.max(1, pastDays));
+	const from = Number(pastDays) > 0 ? addDays(today, -Math.max(1, Number(pastDays))) : "";
 	const wantedSubject = String(subject || "").toLowerCase();
 	const wantedType = String(type || "");
 	return db.entries
@@ -369,8 +368,8 @@ export function listAgenda({
 				return true;
 			}
 			if (show === "upcoming") return entry.dueDate >= today;
-			if (show === "past") return entry.dueDate < today && entry.dueDate >= from;
-			return entry.dueDate >= from;
+			if (show === "past") return entry.dueDate < today && (!from || entry.dueDate >= from);
+			return !from || entry.dueDate >= from;
 		})
 		.filter((entry) => !wantedSubject || entry.subject.toLowerCase() === wantedSubject)
 		.filter((entry) => !wantedType || entry.type === wantedType)
@@ -571,8 +570,59 @@ export function deleteAgendaEntry({ id, viewer, role = "user", viewerGroup = "" 
 	if (!entry) return { error: "notfound" };
 	if (!canEdit(entry, viewer, role, viewerGroup)) return { error: "forbidden" };
 	db.entries = db.entries.filter((item) => item.id !== entry.id);
+	if (!Array.isArray(db.deleted)) db.deleted = [];
+	db.deleted.push({
+		...entry,
+		deletedAt: new Date().toISOString(),
+		deletedBy: String(viewer || ""),
+	});
 	save();
 	return { ok: true, entry: { id: entry.id, groupId: entry.groupId, title: entry.title } };
+}
+
+export function listAgendaDeleted({
+	viewer = "",
+	role = "user",
+	viewerGroup = "",
+	groupId = "",
+	search = "",
+} = {}) {
+	const wanted = String(search || "").trim().toLowerCase();
+	return db.deleted
+		.filter((entry) => canEdit(entry, viewer, role, viewerGroup))
+		.filter((entry) =>
+			entry.scope === "personal"
+				? sameUser(entry.createdBy, viewer)
+				: !groupId || entry.groupId === groupId,
+		)
+		.filter((entry) =>
+			!wanted ||
+			`${entry.subject} ${entry.title} ${entry.notes} ${entry.createdBy}`
+				.toLowerCase()
+				.includes(wanted),
+		)
+		.sort((a, b) => String(b.deletedAt || "").localeCompare(String(a.deletedAt || "")))
+		.map((entry) => ({
+			...decorate(entry, viewer, role, viewerGroup),
+			deletedAt: entry.deletedAt || "",
+			deletedBy: entry.deletedBy || "",
+			canRestore: true,
+		}));
+}
+
+export function restoreAgendaEntry({ id, viewer, role = "user", viewerGroup = "" }) {
+	const index = db.deleted.findIndex((entry) => entry.id === String(id || ""));
+	if (index < 0) return { error: "notfound" };
+	const entry = db.deleted[index];
+	if (!canEdit(entry, viewer, role, viewerGroup)) return { error: "forbidden" };
+	db.deleted.splice(index, 1);
+	const restored = { ...entry };
+	delete restored.deletedAt;
+	delete restored.deletedBy;
+	restored.updatedAt = new Date().toISOString();
+	db.entries.push(restored);
+	save();
+	return { entry: decorate(restored, viewer, role, viewerGroup) };
 }
 
 export function verifyAgendaEntry({ id, role = "user", viewerGroup = "" }) {

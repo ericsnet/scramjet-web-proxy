@@ -86,16 +86,20 @@ export function recordActivity(username, { url, query } = {}) {
 		at: new Date().toISOString(),
 	});
 
-	// Límite por usuario.
-	let count = 0;
-	for (let i = entries.length - 1; i >= 0; i--) {
-		if (entries[i].username === username) {
-			count++;
-			if (count > settings.activityPerUser) entries.splice(i, 1);
+	// 0 = sin límite: el historial no se recorta nunca.
+	const perUserLimit = Number(settings.activityPerUser) || 0;
+	const totalLimit = Number(settings.activityTotal) || 0;
+	if (perUserLimit > 0) {
+		let count = 0;
+		for (let i = entries.length - 1; i >= 0; i--) {
+			if (entries[i].username === username) {
+				count++;
+				if (count > perUserLimit) entries.splice(i, 1);
+			}
 		}
 	}
-	if (entries.length > settings.activityTotal) {
-		entries.splice(0, entries.length - settings.activityTotal);
+	if (totalLimit > 0 && entries.length > totalLimit) {
+		entries.splice(0, entries.length - totalLimit);
 	}
 
 	scheduleSave();
@@ -103,16 +107,22 @@ export function recordActivity(username, { url, query } = {}) {
 
 export function trimActivity() {
 	const settings = getSettings();
+	const perUserLimit = Number(settings.activityPerUser) || 0;
+	const totalLimit = Number(settings.activityTotal) || 0;
+	if (perUserLimit <= 0 && totalLimit <= 0) return;
 	const perUser = new Map();
 	const kept = [];
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
-		const count = (perUser.get(entry.username) || 0) + 1;
-		if (count > settings.activityPerUser) continue;
-		perUser.set(entry.username, count);
+		if (perUserLimit > 0) {
+			const count = (perUser.get(entry.username) || 0) + 1;
+			if (count > perUserLimit) continue;
+			perUser.set(entry.username, count);
+		}
 		kept.push(entry);
 	}
-	entries = kept.reverse().slice(-settings.activityTotal);
+	entries = kept.reverse();
+	if (totalLimit > 0) entries = entries.slice(-totalLimit);
 	dirty = true;
 	saveNow();
 }

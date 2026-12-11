@@ -123,6 +123,7 @@ import {
 	usagePage,
 	agendaPage,
 	agendaAdminPage,
+	agendaHistoryPage,
 	agendaEntryPage,
 	gamesPage,
 	gamePage,
@@ -210,7 +211,9 @@ import {
 	importAgendaCsv,
 	listAgenda,
 	listAgendaAdmin,
+	listAgendaDeleted,
 	reportAgendaEntry,
+	restoreAgendaEntry,
 	setAgendaDone,
 	updateAgendaEntry,
 	verifyAgendaEntry,
@@ -4861,7 +4864,6 @@ const AGENDA_ERRORS = {
 	subject: "Escribe una asignatura.",
 	title: "Escribe un título.",
 	date: "La fecha no es válida.",
-	"date-old": "No se pueden crear entradas con más de 60 días de antigüedad.",
 	"date-future": "La fecha está demasiado lejos.",
 	link: "El enlace debe empezar por http:// o https://.",
 	rate: "Has creado demasiadas entradas hoy. Inténtalo mañana.",
@@ -4885,6 +4887,7 @@ const AGENDA_OK = {
 	reported: "Aviso enviado al staff.",
 	verified: "Entrada marcada como fiable.",
 	imported: "Importación terminada.",
+	restored: "Entrada restaurada en la agenda.",
 };
 
 const agendaImportReports = new Map();
@@ -4964,6 +4967,60 @@ app.get("/agenda", requireFeature("agenda"), (req, res) => {
 			error: AGENDA_ERRORS[req.query.error] || "",
 		}),
 	);
+});
+
+app.get("/agenda/historial", requireFeature("agenda"), (req, res) => {
+	const canPickGroup = agendaCanPickGroup(req.user);
+	const scope = canPickGroup ? "" : String(req.user.group || "");
+	const groups = canPickGroup
+		? listGroups()
+		: scope
+			? [getGroup(scope)].filter(Boolean)
+			: [];
+	const groupId = canPickGroup ? String(req.query.group || "") : scope;
+	const q = String(req.query.q || "").slice(0, 100);
+	const entries = listAgendaDeleted({
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+		groupId,
+		search: q,
+	});
+	const next = new URLSearchParams();
+	if (groupId) next.set("group", groupId);
+	if (q) next.set("q", q);
+	const returnTo = `/agenda/historial${next.size ? `?${next.toString()}` : ""}`;
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		agendaHistoryPage({
+			user: req.user,
+			group: getGroup(groupId),
+			groups,
+			canPickGroup,
+			entries,
+			filters: { group: groupId, q, returnTo },
+			notice: req.query.ok === "restored" ? AGENDA_OK.restored : "",
+			error: AGENDA_ERRORS[req.query.error] || "",
+		}),
+	);
+});
+
+app.post("/api/agenda/historial/:id/restore", sameOrigin, (req, res) => {
+	const result = restoreAgendaEntry({
+		id: req.params.id,
+		viewer: req.user.username,
+		role: req.user.role,
+		viewerGroup: req.user.group,
+	});
+	const fallback = "/agenda/historial";
+	const next = safeNext(req.body?.next || fallback);
+	const target = result.error
+		? `${fallback}?error=${encodeURIComponent(result.error)}`
+		: `${next}${next.includes("?") ? "&" : "?"}ok=restored`;
+	if (!result.error) {
+		audit(req, "agenda.restore", result.entry?.title || "", result.entry?.dueDate || "");
+	}
+	res.redirect(303, target);
 });
 
 app.get("/agenda/e/:slug", requireFeature("agenda"), (req, res) => {
