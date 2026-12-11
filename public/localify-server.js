@@ -7,6 +7,7 @@
 		quota: null,
 		processing: new Set(),
 		fingerprints: new Set(),
+		sourceKeys: new Set(),
 		uploadQueue: [],
 		uploadActive: 0,
 		uploadTotal: 0,
@@ -40,6 +41,10 @@
 			.replaceAll("'", "&#39;");
 	const norm = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 	const localKey = (track) =>
+		`${norm(track?.title)}|${norm(track?.artist)}|${norm(track?.album)}|${Math.round(
+			Number(track?.duration) || 0,
+		)}`;
+	const looseKey = (track) =>
 		`${norm(track?.title)}|${norm(track?.artist)}|${norm(track?.album)}`;
 	const fingerprint = ({ title, artist, album, duration }) =>
 		`${norm(title)}|${norm(artist)}|${norm(album)}|${Math.max(0, Math.round(Number(duration) || 0))}`;
@@ -210,9 +215,12 @@
 					.filter((track) => track.status === "queued" || track.status === "processing")
 					.map((track) => track.id),
 			);
-			state.fingerprints = new Set(
-				state.serverTracks.map((track) => track.fingerprint).filter(Boolean),
-			);
+			// No reemplaces el conjunto: una respuesta antigua de loadServer no debe
+			// borrar huellas de subidas que acaban de terminar.
+			for (const track of state.serverTracks) {
+				if (track.fingerprint) state.fingerprints.add(track.fingerprint);
+				if (track.sourceKey) state.sourceKeys.add(track.sourceKey);
+			}
 			mergeServerTracks();
 			renderQuota();
 			updateProgress();
@@ -248,18 +256,36 @@
 			delete track.localOwned;
 			delete track.serverFailed;
 			delete track.serverError;
+			if (
+				track._serverUploadId &&
+				!state.serverTracks.some((server) => server.id === track._serverUploadId)
+			) {
+				delete track._serverUploadId;
+			}
 		}
 		const localMap = new Map();
+		const localWithoutDuration = new Map();
 		for (const track of tracks) {
 			if (!track.file) continue;
 			const key = localKey(track);
 			if (!localMap.has(key)) localMap.set(key, track);
+			// Si el navegador aún no conoce la duración, permite emparejar por título,
+			// artista y álbum sin arriesgarse con una duración distinta ya conocida.
+			if (!(Number(track.duration) > 0)) {
+				const loose = looseKey(track);
+				// Si hay varias candidatas sin duración, no adivines: se resolverá
+				// cuando el navegador conozca las duraciones.
+				if (localWithoutDuration.has(loose)) localWithoutDuration.set(loose, null);
+				else localWithoutDuration.set(loose, track);
+			}
 		}
 		for (const server of state.serverTracks) {
 			const failed = server.status === "failed";
 			if (server.status !== "ready" && !failed) continue;
-			const key = localKey(server);
-			const local = localMap.get(key);
+			const local =
+				tracks.find((track) => track._serverUploadId === server.id) ||
+				localMap.get(localKey(server)) ||
+				localWithoutDuration.get(looseKey(server));
 			if (local) {
 				local.serverId = server.id;
 				local.mine = !!server.mine;
@@ -334,17 +360,13 @@
 	}
 
 	function queueFiles(files, { importLocal = false } = {}) {
-		const audio = (Array.isArray(files) ? files : [...(files || [])]).filter(
+		const all = Array.isArray(files) ? files : [...(files || [])];
+		const audio = all.filter(
 			(file) => AUDIO_RE.test(file.name) || String(file.type || "").startsWith("audio/"),
 		);
 		if (!audio.length) {
 			setProgressMessage("No se encontraron archivos de audio.");
 			return;
-		}
-		if (importLocal) {
-			api.importFiles(audio).catch((error) => {
-				console.warn("Localify: no se pudieron importar los archivos locales", error);
-			});
 		}
 		let added = 0;
 		for (const file of audio) {
@@ -361,7 +383,15 @@
 		}
 		state.quotaBlocked = false;
 		updateProgress();
-		void processQueue();
+		const imported = importLocal
+			? api.importFiles(all).catch((error) => {
+					console.warn("Localify: no se pudieron importar los archivos locales", error);
+				})
+			: Promise.resolve();
+		// Espera al lector de .lrc para subir también las letras externas.
+		void imported.finally(() => {
+			void processQueue();
+		});
 	}
 
 	async function processQueue() {
@@ -421,21 +451,46 @@
 		} catch {
 			meta = {};
 		}
+		let plain = meta.plain || "";
+		let synced = Array.isArray(meta.synced) ? meta.synced : [];
+		const local = (api.getTracks() || []).find(
+			(track) =>
+				track.file &&
+				track.file.name === file.name &&
+				track.file.size === file.size &&
+				track.file.lastModified === file.lastModified,
+		);
+		const lrc = String(local?.lrc || "").trim();
+		if (lrc && !plain) {
+			plain = lrc
+				.split(/\r?\n/)
+				.map((line) => line.replace(/\[[^\]]*\]/g, "").trim())
+				.filter(Boolean)
+				.join("\n");
+			if (!synced.length && typeof api.parseLrc === "function") {
+				const parsed = api.parseLrc(lrc);
+				if (Array.isArray(parsed) && parsed.length) synced = parsed;
+			}
+		}
 		return {
-			title: meta.title || titleFromName(file.name),
-			artist: meta.artist || artistFromName(file.name),
-			album: meta.album || "",
-			duration: Number(meta.duration) || 0,
+			title: meta.title || local?.title || titleFromName(file.name),
+			artist: meta.artist || local?.artist || artistFromName(file.name),
+			album: meta.album || local?.album || "",
+			duration: Number(meta.duration) || Number(local?.duration) || 0,
 			cover: meta.cover || "",
-			plain: meta.plain || "",
-			synced: Array.isArray(meta.synced) ? meta.synced : [],
+			plain,
+			synced,
 		};
 	}
 
 	async function uploadFile(item) {
 		const meta = await metadataFor(item.file);
 		const fp = fingerprint(meta);
-		if (state.fingerprints.has(fp) || state.reserved.has(fp)) {
+		if (
+			state.fingerprints.has(fp) ||
+			state.sourceKeys.has(item.key) ||
+			state.reserved.has(fp)
+		) {
 			state.uploadSkipped += 1;
 			state.uploadDone += 1;
 			state.queuedKeys.delete(item.key);
@@ -450,6 +505,7 @@
 		form.append("album", meta.album);
 		form.append("duration", String(meta.duration));
 		form.append("fingerprint", fp);
+		form.append("sourceKey", item.key);
 		form.append("originalName", item.file.name);
 		if (meta.cover) form.append("cover", meta.cover);
 		if (meta.plain) form.append("lyricsPlain", meta.plain);
@@ -459,15 +515,24 @@
 			data = await apiFetch("/api/localify/upload", { method: "POST", body: form });
 		} catch (error) {
 			state.reserved.delete(fp);
-			if (error.status === 413 || error.data?.error === "quota") {
-				error.quota = true;
-			}
+			// Solo el error de cuota detiene la cola; un archivo demasiado grande
+			// se cuenta como error y el resto sigue subiéndose.
+			if (error.data?.error === "quota") error.quota = true;
 			throw error;
 		}
 		state.reserved.delete(fp);
 		if (data.track) {
+			const local = (api.getTracks() || []).find(
+				(track) =>
+					track.file &&
+					track.file.name === item.file.name &&
+					track.file.size === item.file.size &&
+					track.file.lastModified === item.file.lastModified,
+			);
+			if (local) local._serverUploadId = data.track.id;
 			state.serverTracks.push(data.track);
 			if (data.track.fingerprint) state.fingerprints.add(data.track.fingerprint);
+			if (data.track.sourceKey) state.sourceKeys.add(data.track.sourceKey);
 			if (data.track.status !== "ready") state.processing.add(data.track.id);
 			state.quota = data.quota || state.quota;
 			renderQuota();
@@ -588,9 +653,15 @@
 			});
 			state.serverTracks = state.serverTracks.filter((item) => item.id !== track.serverId);
 			state.processing.delete(track.serverId);
-			state.fingerprints.delete(track.fingerprint || "");
+			state.fingerprints = new Set(
+				state.serverTracks.map((item) => item.fingerprint).filter(Boolean),
+			);
+			state.sourceKeys = new Set(
+				state.serverTracks.map((item) => item.sourceKey).filter(Boolean),
+			);
 			state.quota = data.quota || state.quota;
 			if (track.file) {
+				delete track._serverUploadId;
 				delete track.serverId;
 				delete track.mine;
 				delete track.sharedWithMe;
@@ -621,6 +692,11 @@
 			const data = await apiFetch(`/api/localify/tracks/${encodeURIComponent(track.serverId)}/retry`, {
 				method: "POST",
 			});
+			const server = state.serverTracks.find((item) => item.id === track.serverId);
+			if (server) {
+				server.status = data.track?.status || "queued";
+				server.error = "";
+			}
 			track.serverFailed = false;
 			track.serverError = "";
 			track.serverStatus = data.track?.status || "queued";
@@ -642,6 +718,7 @@
 		const track = tracks.find((item) => item.serverId === id || item.id === `server:${id}`);
 		if (track) {
 			state.linkPlayed = true;
+			if ((track.sharedWithMe || track.moderation) && api.setView) api.setView("shared");
 			api.playTrack(track.id);
 			return;
 		}

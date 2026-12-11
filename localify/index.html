@@ -765,7 +765,7 @@ async function readId3Lyrics(file){
    }
    if((id==='TXXX'||(ver===2&&id==='TXX'))&&frame.length>=2&&!plain){
     const enc=frame[0],descEnd=id3TextEnd(frame,1,enc),desc=decodeId3String(frame.slice(1,descEnd),enc).trim().toLowerCase();
-    if(/^(lyrics|unsyncedlyrics|unsynchronised lyrics|unsynchronized lyrics|lyric)$/i.test(desc)){
+    if(/^(lyrics|syncedlyrics|synced lyrics|unsyncedlyrics|unsynchronised lyrics|unsynchronized lyrics|lyric|uslt|sylt)$/i.test(desc)){
      const body=Math.min(frame.length,descEnd+id3TextTerminatorLength(enc));
      plain=decodeId3String(frame.slice(body),enc).replace(/\u0000/g,'').trim();
     }
@@ -773,7 +773,7 @@ async function readId3Lyrics(file){
    if((id==='COMM'||(ver===2&&id==='COM'))&&frame.length>=5&&!plain){
     const enc=frame[0],descStart=ver===2?4:4,descEnd=id3TextEnd(frame,descStart,enc);
     const desc=decodeId3String(frame.slice(descStart,descEnd),enc).trim().toLowerCase();
-    if(/^(lyrics|unsyncedlyrics|unsynchronised lyrics|unsynchronized lyrics|lyric)$/i.test(desc)){
+    if(/^(lyrics|syncedlyrics|synced lyrics|unsyncedlyrics|unsynchronised lyrics|unsynchronized lyrics|lyric|uslt|sylt)$/i.test(desc)){
      const body=Math.min(frame.length,descEnd+id3TextTerminatorLength(enc));
      plain=decodeId3String(frame.slice(body),enc).replace(/\u0000/g,'').trim();
     }
@@ -808,7 +808,7 @@ async function embeddedLyrics(file){
   const b=new Uint8Array(await file.arrayBuffer()),name=file.name.toLowerCase();
   if(name.endsWith('.flac')&&String.fromCharCode(...b.slice(0,4))==='fLaC'){
    let p=4;while(p+4<=b.length){const head=b[p],type=head&127,size=(b[p+1]<<16)|(b[p+2]<<8)|b[p+3],start=p+4,end=start+size;if(end>b.length)break;
-    if(type===4&&size>=8){let q=start;const read32=()=>{const n=(b[q]*0x1000000)+(b[q+1]<<16)+(b[q+2]<<8)+b[q+3];q+=4;return n};const vendor=read32();q+=vendor;if(q+4<=end){const count=read32();for(let i=0;i<count&&q+4<=end;i++){const n=read32();if(n<0||q+n>end)break;const pair=new TextDecoder('utf-8').decode(b.slice(q,q+n));q+=n;const ix=pair.indexOf('=');if(ix>0&&/^(lyrics|unsyncedlyrics|unsynchronised lyrics)$/i.test(pair.slice(0,ix))){const value=pair.slice(ix+1).trim();if(value)return value}}}}
+    if(type===4&&size>=8){let q=start;const read32=()=>{const n=(b[q]*0x1000000)+(b[q+1]<<16)+(b[q+2]<<8)+b[q+3];q+=4;return n};const vendor=read32();q+=vendor;if(q+4<=end){const count=read32();for(let i=0;i<count&&q+4<=end;i++){const n=read32();if(n<0||q+n>end)break;const pair=new TextDecoder('utf-8').decode(b.slice(q,q+n));q+=n;const ix=pair.indexOf('=');if(ix>0&&/^(lyrics|syncedlyrics|synced lyrics|unsyncedlyrics|unsynchronised lyrics|unsynchronized lyrics|uslt|sylt)$/i.test(pair.slice(0,ix))){const value=pair.slice(ix+1).trim();if(value)return value}}}}
     p=end;if(head&128)break;
    }
   }
@@ -1529,7 +1529,7 @@ $('#lyrics-toggle').addEventListener('click',e=>{e.preventDefault();e.stopPropag
 $('#lyrics-play').addEventListener('click',()=>$('#play').click());
 $('#lyrics-prev').addEventListener('click',()=>$('#prev').click());
 $('#lyrics-next').addEventListener('click',()=>$('#next').click());$$('[data-close]').forEach(button=>button.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(button.dataset.close==='lyrics-drawer')toggleLyricsDrawer(false);else if(button.dataset.close==='queue-drawer')setQueueDrawerOpen(false)}));document.addEventListener('keydown',e=>{if(e.key==='Escape'){toggleLyricsDrawer(false);setQueueDrawerOpen(false);$('.right').classList.remove('volume-open');$('#volume-toggle').setAttribute('aria-expanded','false')}});document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#search').focus()}if(e.code==='Space'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('#play').click()}});
-window.LocalifyServer={getTracks:()=>S.tracks,render,importFiles,readMetadata:readId3Lyrics,playTrack,current};try{S.favs=new Set(JSON.parse(localStorage.getItem('localify-favs')||'[]'))}catch{}if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});void restoreSavedFolder().then(()=>restorePlaybackState());
+window.LocalifyServer={getTracks:()=>S.tracks,render,setView:v=>{S.view=v;render()},importFiles,readMetadata:readId3Lyrics,parseLrc,playTrack,current};try{S.favs=new Set(JSON.parse(localStorage.getItem('localify-favs')||'[]'))}catch{}if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});void restoreSavedFolder().then(()=>restorePlaybackState());
 })();
 </script>
 
