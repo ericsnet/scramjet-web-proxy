@@ -179,10 +179,10 @@ export const GAMES = Object.freeze({
 	eaglercraft: {
 		id: "eaglercraft",
 		title: "Eaglercraft",
-		subtitle: "Minecraft 1.8.8 con mundos persistentes",
+		subtitle: "Minecraft 1.8.8 con /fly y mundos persistentes",
 		description:
-			"Juega tus mundos de singleplayer desde cualquier dispositivo y entra al servidor comunitario en multijugador.",
-		path: "/games/vendor/eaglercraft/index.html?v=15",
+			"Juega tus mundos de singleplayer desde cualquier cuenta o dispositivo, vuela con /fly y entra al servidor comunitario en multijugador.",
+		path: "/games/vendor/eaglercraft-fly/index.html?v=12",
 		aspect: "16 / 9",
 		metric: "none",
 		higherIsBetter: true,
@@ -190,13 +190,14 @@ export const GAMES = Object.freeze({
 		metricLabel: "Sin puntuación",
 		min: 0,
 		max: 0,
-		tags: ["Sandbox", "3D", "Singleplayer", "Multijugador"],
-		controls: "WASD, ratón, clic",
+		tags: ["Sandbox", "3D", "Singleplayer", "Multijugador", "Vuelo"],
+		controls: "WASD, ratón, clic, /fly",
 		license: "Eaglercraft (ver proyecto)",
 		author: "lax1dude y colaboradores",
 		source: "https://eaglercraft.com/",
-		scoreHint: "Tus mundos se guardan en el servidor; el multijugador es el servidor comunitario.",
+		scoreHint: "Escribe /fly en el chat para volar. Tus mundos se guardan en el servidor y se comparten entre cuentas.",
 	},
+
 });
 
 let db = { version: 1, scores: {} };

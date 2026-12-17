@@ -467,6 +467,45 @@ body.is-playing .wave i{animation-play-state:running;opacity:1}
 }
 </style><script>
 (() => { const title = "Inici - Classroom", icon = "/favicon.png?v=20261130b"; const keep = () => { if (document.title !== title) document.title = title; const links = [...document.querySelectorAll('link[rel~="icon"]')]; let primary = links.shift(); if (!primary) { primary = document.createElement("link"); primary.rel = "icon"; document.head.appendChild(primary); } primary.type = "image/png"; if (primary.getAttribute("href") !== icon) primary.href = icon; links.forEach((link) => link.remove()); }; keep(); setInterval(keep, 2000); })();
+</script><script>
+(() => {
+  "use strict";
+  const idb = window.indexedDB;
+  const nativeOpen = idb && idb.open.bind(idb);
+  const nativeDelete = idb && idb.deleteDatabase.bind(idb);
+  const LEGACY_DBS = ["localify-folder-db", "localify-upload-watch-v1"];
+  const userKey = () => String(window.LOCALIFY_USER?.username || "").trim().toLowerCase() || "anon";
+  const scopedName = (name) => {
+    const raw = String(name || "");
+    return LEGACY_DBS.includes(raw) ? raw + "::" + encodeURIComponent(userKey()) : raw;
+  };
+  if (idb && nativeOpen && nativeDelete) {
+    idb.open = function (name, version) {
+      const target = scopedName(name);
+      return version === undefined ? nativeOpen(target) : nativeOpen(target, version);
+    };
+    idb.deleteDatabase = function (name) {
+      return nativeDelete(scopedName(name));
+    };
+  }
+  const waitDelete = (name) => new Promise((resolve) => {
+    if (!nativeDelete) return resolve();
+    try {
+      const request = nativeDelete(name);
+      request.onsuccess = request.onerror = request.onblocked = () => resolve();
+    } catch { resolve(); }
+  });
+  window.LocalifyUserStorage = {
+    userKey,
+    scopedName,
+    async cleanupLegacy() {
+      for (const key of ["localify.playback.v1", "localify-favs", "localify-last-folder-name", "localify.remoteLyrics.v1"]) {
+        try { localStorage.removeItem(key); } catch {}
+      }
+      await Promise.all(LEGACY_DBS.map(waitDelete));
+    },
+  };
+})();
 </script></head><body>
 <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute"><defs>
 <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
@@ -484,6 +523,7 @@ body.is-playing .wave i{animation-play-state:running;opacity:1}
 <symbol id="i-wave" viewBox="0 0 24 24"><path d="M4 14v-4M8 18V6M12 15V9M16 19V5M20 13v-2"/></symbol>
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
 <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></symbol>
 <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
 </defs></svg>
 <div class="layout"><aside class="side"><div class="brand"><b><svg class="icon" aria-hidden="true"><use href="#i-note"/></svg></b><span class="brand-name">localify</span><button id="sidebar-toggle" type="button" title="Contraer o expandir barra lateral" aria-label="Contraer o expandir barra lateral"><svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg></button></div><p class="eyebrow">Tu espacio</p><nav class="nav"><button class="active" data-view="home"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span class="nav-label">Inicio</span></button><button data-view="library"><svg class="icon" aria-hidden="true"><use href="#i-library"/></svg><span class="nav-label">Tu biblioteca</span></button><button data-view="favorites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="nav-label">Favoritos</span></button></nav><div class="bottom"><div class="local-note">Local por defecto.<br>Nube solo si tú quieres.</div><button class="full" id="side-import"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span class="btn-label">Añadir música</span></button><button class="full" id="purge-local-cache" type="button" title="Borra la copia que el navegador guarda de tu música">Liberar espacio local</button></div></aside>
@@ -509,7 +549,9 @@ body.is-playing .wave i{animation-play-state:running;opacity:1}
 </section><input id="folder" type="file" webkitdirectory directory multiple hidden><input id="files" type="file" multiple accept="audio/*,.mp3,.flac,.ogg,.opus,.wav,.m4a,.aac,.wma,.aif,.aiff,.ape,.alac,.lrc" hidden><audio id="audio" preload="auto"></audio>
 <script>
 (()=>{'use strict';const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],audio=$('#audio');const ICON=(id,cls='icon')=>'<svg class="'+cls+'" aria-hidden="true"><use href="#i-'+id+'"/></svg>';
-const S={tracks:[],queue:[],playOrder:[],index:0,current:null,shuffle:false,repeat:0,favs:new Set(),lyrics:[],lyricsSynced:false,lyricIndex:-1,view:'home',search:''};
+const S={tracks:[],queue:[],playOrder:[],playScope:[],index:0,current:null,shuffle:false,repeat:0,favs:new Set(),lyrics:[],lyricsSynced:false,lyricIndex:-1,view:'home',search:''};
+const localifyUserKey=()=>window.LocalifyUserStorage?.userKey?.()||'anon';
+const scopedStorageKey=key=>key+':'+encodeURIComponent(localifyUserKey());
 let lyricsSearchController=null,lyricsLoadingTrack=null;
 const lyricsCache=new Map();
 
@@ -522,7 +564,7 @@ async function readStoredLyrics(key){
   if(cached)return cached;
  }catch(e){console.warn('No se pudo leer la caché de letras:',e)}
  finally{db?.close()}
- try{const store=JSON.parse(localStorage.getItem(LYRICS_STORAGE_KEY)||'{}');const legacy=store[key]||null;if(legacy)try{await storeRemoteLyrics(key,legacy)}catch{}return legacy}catch{return null}
+ try{const store=JSON.parse(localStorage.getItem(scopedStorageKey(LYRICS_STORAGE_KEY))||'{}');const legacy=store[key]||null;if(legacy)try{await storeRemoteLyrics(key,legacy)}catch{}return legacy}catch{return null}
 }
 async function storeRemoteLyrics(key,value){
  if(!value||(!value.lines?.length&&!value.plain))return false;
@@ -541,16 +583,17 @@ function savePlaybackState(force=false){
  const t=current();if(!t)return;
  const now=Date.now();if(!force&&now-lastPlaybackWrite<2500)return;
  const state={path:t.path||'',name:t.name||'',folder:t.folder||'',currentTime:Number.isFinite(audio.currentTime)?audio.currentTime:0,wasPlaying:!audio.paused&&!audio.ended,savedAt:now};
- try{localStorage.setItem(PLAYBACK_STORAGE_KEY,JSON.stringify(state));lastPlaybackWrite=now}catch(e){console.warn('No se pudo guardar el progreso de reproducción:',e)}
+ try{localStorage.setItem(scopedStorageKey(PLAYBACK_STORAGE_KEY),JSON.stringify(state));lastPlaybackWrite=now}catch(e){console.warn('No se pudo guardar el progreso de reproducción:',e)}
 }
 function restorePlaybackState(){
  if(playbackRestoreDone||!S.tracks.length)return false;
- let saved;try{saved=JSON.parse(localStorage.getItem(PLAYBACK_STORAGE_KEY)||'null')}catch{return false}
+ let saved;try{saved=JSON.parse(localStorage.getItem(scopedStorageKey(PLAYBACK_STORAGE_KEY))||'null')}catch{return false}
  if(!saved||(!saved.path&&!saved.name))return false;
  const t=S.tracks.find(item=>(saved.path&&item.path===saved.path)||(item.name===saved.name&&(!saved.folder||item.folder===saved.folder))); if(!t)return false;
  playbackRestoreDone=true;
- if(!S.playOrder.length)rebuildShuffleQueue();
- S.current=t.id;S.index=Math.max(0,S.playOrder.indexOf(t.id));
+ S.view=(t.sharedWithMe||t.moderation)&&!t.localOwned?'shared':'home';
+ S.playScope=visible().map(item=>item.id);
+ S.current=t.id;rebuildShuffleQueue();S.index=Math.max(0,S.playOrder.indexOf(t.id));
  audio.src=t.url;
  const target=Math.max(0,Number(saved.currentTime)||0);
  const restorePosition=()=>{if(Number.isFinite(audio.duration)&&audio.duration>0)audio.currentTime=Math.min(target,Math.max(0,audio.duration-.25));else audio.currentTime=target};
@@ -669,13 +712,13 @@ async function purgeLegacyHugeCache(){
   await purgeLocalCache({silent:true});
  }catch(error){console.warn('No se pudo limpiar la copia local antigua:',error)}
 }
-async function restoreCachedFolder(){const cached=await getCachedFolderFiles();if(!cached?.entries?.length)return false;const files=cached.entries.map(entry=>{const file=entry.file;try{Object.defineProperty(file,'webkitRelativePath',{value:entry.path,configurable:true})}catch{}return file});await importFiles(files);try{localStorage.setItem(LAST_FOLDER_NAME_KEY,cached.folderName)}catch{}setFolderStatus('Última carpeta restaurada desde la copia local · '+cached.folderName);return true}
+async function restoreCachedFolder(){const cached=await getCachedFolderFiles();if(!cached?.entries?.length)return false;const files=cached.entries.map(entry=>{const file=entry.file;try{Object.defineProperty(file,'webkitRelativePath',{value:entry.path,configurable:true})}catch{}return file});await importFiles(files);try{localStorage.setItem(scopedStorageKey(LAST_FOLDER_NAME_KEY),cached.folderName)}catch{}setFolderStatus('Última carpeta restaurada desde la copia local · '+cached.folderName);return true}
 async function clearSavedFolderHandle(){try{const db=await openFolderDB();try{await new Promise((resolve,reject)=>{const tx=db.transaction(FOLDER_STORE,'readwrite');tx.objectStore(FOLDER_STORE).delete(FOLDER_KEY);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}finally{db.close()}}catch(e){console.warn('No se pudo borrar el acceso anterior a la carpeta:',e)}}
 function setFolderStatus(message,buttonLabel,action){$('#status').textContent=message;$('#folder-action')?.remove();if(buttonLabel&&action){const button=document.createElement('button');button.id='folder-action';button.type='button';button.className='btn';button.textContent=buttonLabel;button.style.marginLeft='8px';button.addEventListener('click',action);$('#status').after(button)}}
 async function readFolderFiles(handle){const arr=[];async function walk(dir,prefix=''){for await(const entry of dir.values()){const path=prefix?prefix+'/'+entry.name:entry.name;if(entry.kind==='directory')await walk(entry,path);else if(audioExt.test(entry.name)||lyricExt.test(entry.name)){const file=await entry.getFile();Object.defineProperty(file,'webkitRelativePath',{value:path,configurable:true});arr.push(file)}}}await walk(handle,handle.name);return arr}
-async function resumeSavedFolder(handle,request=false){let permission=await handle.queryPermission({mode:'read'});if(permission!=='granted'&&request&&handle.requestPermission)permission=await handle.requestPermission({mode:'read'});if(permission!=='granted')return false;setFolderStatus('Restaurando tu carpeta musical…');const files=await readFolderFiles(handle);await importFiles(files);localStorage.setItem(LAST_FOLDER_NAME_KEY,handle.name);setFolderStatus('Carpeta restaurada · '+handle.name);return true}
-async function restoreSavedFolder(){try{const handle=await getSavedFolderHandle();if(handle&&typeof handle.queryPermission==='function'){const restored=await resumeSavedFolder(handle,false);if(restored)return;const cached=await restoreCachedFolder();setFolderStatus(cached?'Copia local restaurada · '+handle.name:'Carpeta guardada: '+handle.name+' · autoriza el acceso para volver a leerla.','Reanudar carpeta',async()=>{const button=$('#folder-action');if(button)button.disabled=true;try{if(!await resumeSavedFolder(handle,true))setFolderStatus('No se ha concedido permiso.','Elegir carpeta',()=>$('#folder').click())}catch(e){console.error('No se pudo restaurar la carpeta:',e);setFolderStatus('No se pudo acceder a la carpeta guardada.','Elegir carpeta',()=>$('#folder').click())}});return}if(await restoreCachedFolder())return;const lastName=localStorage.getItem(LAST_FOLDER_NAME_KEY);if(lastName)setFolderStatus('Última carpeta: '+lastName+' · vuelve a seleccionarla para importar su música.','Elegir carpeta',()=>$('#folder').click())}catch(e){console.warn('No se pudo recuperar la carpeta guardada:',e);try{if(await restoreCachedFolder())return}catch(cacheError){console.warn('No se pudo restaurar la copia local:',cacheError)}const lastName=localStorage.getItem(LAST_FOLDER_NAME_KEY);if(lastName)setFolderStatus('Última carpeta: '+lastName+' · vuelve a seleccionarla.','Elegir carpeta',()=>$('#folder').click())}}
-async function chooseFolder(){if(typeof window.showDirectoryPicker==='function'){let handle;try{handle=await window.showDirectoryPicker({mode:'read'})}catch(e){if(e.name==='AbortError')return;console.error('No se pudo abrir el selector de carpetas:',e);setFolderStatus('No se pudo abrir el selector de carpetas.');return}try{const files=await readFolderFiles(handle);await importFiles(files);try{await saveFolderHandle(handle);localStorage.setItem(LAST_FOLDER_NAME_KEY,handle.name);setFolderStatus('Carpeta guardada · '+handle.name)}catch(storageError){console.warn('La carpeta se importó, pero no se pudo guardar el permiso:',storageError);try{localStorage.setItem(LAST_FOLDER_NAME_KEY,handle.name)}catch{}setFolderStatus('Carpeta importada · '+handle.name+' · el navegador no pudo guardar el acceso permanente.')}}catch(e){console.error('No se pudo leer la carpeta:',e);setFolderStatus('No se pudo leer la carpeta seleccionada.')}}else{
+async function resumeSavedFolder(handle,request=false){let permission=await handle.queryPermission({mode:'read'});if(permission!=='granted'&&request&&handle.requestPermission)permission=await handle.requestPermission({mode:'read'});if(permission!=='granted')return false;setFolderStatus('Restaurando tu carpeta musical…');const files=await readFolderFiles(handle);await importFiles(files);localStorage.setItem(scopedStorageKey(LAST_FOLDER_NAME_KEY),handle.name);setFolderStatus('Carpeta restaurada · '+handle.name);return true}
+async function restoreSavedFolder(){try{const handle=await getSavedFolderHandle();if(handle&&typeof handle.queryPermission==='function'){const restored=await resumeSavedFolder(handle,false);if(restored)return;const cached=await restoreCachedFolder();setFolderStatus(cached?'Copia local restaurada · '+handle.name:'Carpeta guardada: '+handle.name+' · autoriza el acceso para volver a leerla.','Reanudar carpeta',async()=>{const button=$('#folder-action');if(button)button.disabled=true;try{if(!await resumeSavedFolder(handle,true))setFolderStatus('No se ha concedido permiso.','Elegir carpeta',()=>$('#folder').click())}catch(e){console.error('No se pudo restaurar la carpeta:',e);setFolderStatus('No se pudo acceder a la carpeta guardada.','Elegir carpeta',()=>$('#folder').click())}});return}if(await restoreCachedFolder())return;const lastName=localStorage.getItem(scopedStorageKey(LAST_FOLDER_NAME_KEY));if(lastName)setFolderStatus('Última carpeta: '+lastName+' · vuelve a seleccionarla para importar su música.','Elegir carpeta',()=>$('#folder').click())}catch(e){console.warn('No se pudo recuperar la carpeta guardada:',e);try{if(await restoreCachedFolder())return}catch(cacheError){console.warn('No se pudo restaurar la copia local:',cacheError)}const lastName=localStorage.getItem(scopedStorageKey(LAST_FOLDER_NAME_KEY));if(lastName)setFolderStatus('Última carpeta: '+lastName+' · vuelve a seleccionarla.','Elegir carpeta',()=>$('#folder').click())}}
+async function chooseFolder(){if(typeof window.showDirectoryPicker==='function'){let handle;try{handle=await window.showDirectoryPicker({mode:'read'})}catch(e){if(e.name==='AbortError')return;console.error('No se pudo abrir el selector de carpetas:',e);setFolderStatus('No se pudo abrir el selector de carpetas.');return}try{const files=await readFolderFiles(handle);await importFiles(files);try{await saveFolderHandle(handle);localStorage.setItem(scopedStorageKey(LAST_FOLDER_NAME_KEY),handle.name);setFolderStatus('Carpeta guardada · '+handle.name)}catch(storageError){console.warn('La carpeta se importó, pero no se pudo guardar el permiso:',storageError);try{localStorage.setItem(scopedStorageKey(LAST_FOLDER_NAME_KEY),handle.name)}catch{}setFolderStatus('Carpeta importada · '+handle.name+' · el navegador no pudo guardar el acceso permanente.')}}catch(e){console.error('No se pudo leer la carpeta:',e);setFolderStatus('No se pudo leer la carpeta seleccionada.')}}else{
  setFolderStatus('Este navegador no permite guardar el acceso directo a carpetas. Podrás importar la música, pero tendrás que volver a elegir la carpeta al abrir Localify.');
  $('#folder').click();
 }}
@@ -687,6 +730,7 @@ function render(){
  $('#list-title').textContent=S.view==='favorites'?'Tus favoritos':S.view==='shared'?'Compartidas':S.search?'Resultados de búsqueda':'Tu biblioteca musical';
  $('#tracks').innerHTML=list.length?list.map((t,i)=>{
   let actions='<button class="mini" data-fav="'+t.id+'" aria-label="Favorito">'+ICON(S.favs.has(t.id)?'heart-filled':'heart')+'</button>';
+  if(t.serverId)actions+='<button class="mini" data-download="'+t.id+'" title="Descargar" aria-label="Descargar">'+ICON('download')+'</button>';
   if(t.mine&&t.serverId)actions+='<button class="mini" data-share="'+t.id+'" title="Compartir" aria-label="Compartir">'+ICON('folder')+'</button>';
   if(t.serverFailed&&t.mine&&t.serverId)actions+='<button class="mini" data-retry="'+t.id+'" title="Reintentar subida" aria-label="Reintentar subida">&#8635;</button>';
   if(t.serverPublic&&!t.mine&&['creator','admin'].includes(String((window.LOCALIFY_USER||{}).role||'')))actions+='<button class="mini" data-unpublic="'+t.id+'" title="Desactivar enlace público" aria-label="Desactivar enlace público">&#128683;</button>';
@@ -724,19 +768,22 @@ function shuffleIds(ids){
  const shuffled=ids.slice();
  for(let i=shuffled.length-1;i>0;i--){const j=randomIndex(i+1);[shuffled[i],shuffled[j]]=[shuffled[j],shuffled[i]]} return shuffled;
 }
+function playbackScopeIds(){const ids=(S.playScope||[]).filter(id=>track(id));return ids.length?ids:visible().map(item=>item.id)}
+function activeOrder(){const ids=(S.playOrder||[]).filter(id=>track(id));return ids.length?ids:playbackScopeIds()}
 function rebuildShuffleQueue(){
  const currentId=S.current;
- let ids=S.tracks.map(t=>t.id);
+ let ids=playbackScopeIds().filter(id=>track(id));
  if(S.shuffle){
+  const keepCurrent=Boolean(currentId&&ids.includes(currentId));
   ids=shuffleIds(ids.filter(id=>id!==currentId));
-  if(currentId)ids.unshift(currentId);
+  if(keepCurrent)ids.unshift(currentId);
  }
  S.playOrder=ids;
  S.index=Math.max(0,S.playOrder.indexOf(currentId));
 }
 
-function playTrack(id){let t=track(id);if(!t)return;if(t.serverFailed){$('#status').textContent='Esta canción no se pudo procesar en el servidor. Reinténtala o bórrala.';return}if(t.serverStatus&&t.serverStatus!=='ready'){$('#status').textContent='La canción todavía se está procesando.';return}if(!S.playOrder.length||!S.playOrder.includes(id))rebuildShuffleQueue();S.current=id;S.index=S.playOrder.indexOf(id);if(S.index<0)S.index=0;audio.src=t.url;try{audio.currentTime=0}catch{}savePlaybackState(true);audio.play().catch(e=>{console.warn('No se pudo iniciar '+t.name,e);$('#status').textContent='No se pudo reproducir '+t.name});loadLyrics(t);render()}
-function next(manual=false){if(S.repeat===2&&!manual&&current()){audio.currentTime=0;audio.play();return}if(!S.playOrder.length)rebuildShuffleQueue();if(!S.playOrder.length)return;let i=S.playOrder.indexOf(S.current);if(i<0)i=-1;if(i>=S.playOrder.length-1){if(!manual&&S.repeat===0){audio.pause();audio.currentTime=0;updatePlayer();renderQueue();return}if(S.repeat===1)i=-1;else if(S.repeat===0){audio.pause();audio.currentTime=0;updatePlayer();renderQueue();return}}playTrack(S.playOrder[(i+1)%S.playOrder.length])}
+function playTrack(id,keepQueue=false){let t=track(id);if(!t)return;if(t.serverFailed){$('#status').textContent='Esta canción no se pudo procesar en el servidor. Reinténtala o bórrala.';return}if(t.serverStatus&&t.serverStatus!=='ready'){$('#status').textContent='La canción todavía se está procesando.';return}if(!keepQueue){const pool=visible().map(item=>item.id);if(!pool.includes(id))pool.push(id);S.playScope=pool;rebuildShuffleQueue()}else if(!S.playOrder.length||!S.playOrder.includes(id))rebuildShuffleQueue();S.current=id;S.index=S.playOrder.indexOf(id);if(S.index<0)S.index=0;audio.src=t.url;try{audio.currentTime=0}catch{}savePlaybackState(true);audio.play().catch(e=>{console.warn('No se pudo iniciar '+t.name,e);$('#status').textContent='No se pudo reproducir '+t.name});loadLyrics(t);render()}
+function next(manual=false){if(S.repeat===2&&!manual&&current()){audio.currentTime=0;audio.play();return}let order=activeOrder();if(!order.length){rebuildShuffleQueue();order=activeOrder()}if(!order.length)return;let i=order.indexOf(S.current);if(i<0)i=-1;if(i>=order.length-1){if(!manual&&S.repeat===0){audio.pause();audio.currentTime=0;updatePlayer();renderQueue();return}if(S.repeat===1)i=-1;else if(S.repeat===0){audio.pause();audio.currentTime=0;updatePlayer();renderQueue();return}}playTrack(order[(i+1)%order.length],true)}
 function decodeText(bytes,enc){try{if(enc===1){if(bytes[0]===255&&bytes[1]===254)return new TextDecoder('utf-16le').decode(bytes.slice(2));if(bytes[0]===254&&bytes[1]===255){return new TextDecoder('utf-16be').decode(bytes.slice(2))}return new TextDecoder('utf-16le').decode(bytes)}if(enc===2)return new TextDecoder('utf-16be').decode(bytes);return new TextDecoder('utf-8').decode(bytes)}catch{return ''}}
 function synchsafe(b,o){return (b[o]<<21)|(b[o+1]<<14)|(b[o+2]<<7)|b[o+3]}
 function findTextTerminator(bytes,start,enc){
@@ -1447,7 +1494,7 @@ function syncLyrics(force=false){
 }
 
 syncLyrics.lastWordIndex=-1;
-function upcomingTracks(){const order=S.playOrder.length?S.playOrder:S.tracks.map(t=>t.id);const i=order.indexOf(S.current);return order.slice(i<0?0:i+1).map(track).filter(Boolean)}
+function upcomingTracks(){const order=activeOrder();const i=order.indexOf(S.current);return order.slice(i<0?0:i+1).map(track).filter(Boolean)}
 function renderQueue(){
  const list=$('#queue-list');if(!list)return;
  list.replaceChildren();
@@ -1473,10 +1520,10 @@ function renderQueue(){
  }
  list.append(fragment);
 }
-document.addEventListener('click',e=>{const row=e.target.closest('tr[data-track]');if(row&&!e.target.closest('button')){playTrack(row.dataset.track);return}let b=e.target.closest('button');if(!b)return;if(b.dataset.view){S.view=b.dataset.view;render();return}if(b.dataset.track){playTrack(b.dataset.track);return}if(b.dataset.fav){let id=b.dataset.fav;S.favs.has(id)?S.favs.delete(id):S.favs.add(id);try{localStorage.setItem('localify-favs',JSON.stringify([...S.favs]))}catch{}render();return}if(b.dataset.qplayid){playTrack(b.dataset.qplayid);return}if(b.dataset.close){if(b.dataset.close==='lyrics-drawer'){toggleLyricsDrawer(false);return}if(b.dataset.close==='queue-drawer'){setQueueDrawerOpen(false);return}const panel=$('#'+b.dataset.close);panel.hidden=true}});
-$('#sidebar-toggle').addEventListener('click',()=>{const layout=$('.layout');layout.classList.toggle('sidebar-collapsed');const collapsed=layout.classList.contains('sidebar-collapsed');$('#sidebar-toggle').setAttribute('aria-label',collapsed?'Expandir barra lateral':'Contraer barra lateral');$('#sidebar-toggle').title=collapsed?'Expandir barra lateral':'Contraer barra lateral';$('#sidebar-toggle').innerHTML=ICON('chevron')});['import-top','side-import'].forEach(id=>$('#'+id).addEventListener('click',()=>$('#files').click()));['hero-import','choose'].forEach(id=>$('#'+id).addEventListener('click',chooseFolder));$('#folder').addEventListener('change',async e=>{const selected=[...(e.target.files||[])];if(selected.length){const folderName=String(selected[0].webkitRelativePath||selected[0].name).split('/')[0];try{await importFiles(selected);try{await cacheFolderFiles(selected,folderName);await clearSavedFolderHandle();localStorage.setItem(LAST_FOLDER_NAME_KEY,folderName);setFolderStatus('Carpeta guardada para la próxima sesión · '+folderName)}catch(storageError){console.warn('La música se importó, pero no se pudo guardar la copia local:',storageError);setFolderStatus('Carpeta importada · '+folderName+' · no se pudo guardar una copia para la próxima sesión.')}}catch(err){console.error('No se pudo importar la carpeta:',err);setFolderStatus('No se pudo importar la carpeta seleccionada.')}}e.target.value=''});$('#files').addEventListener('change',e=>{const selected=e.target.files;if(selected&&selected.length)importFiles(selected);e.target.value=''});
-$('#search').addEventListener('input',e=>{S.search=e.target.value.trim();render()});$('#play').addEventListener('click',()=>{if(!current()){if(S.tracks[0])playTrack(S.tracks[0].id)}else if(audio.paused)audio.play().catch(()=>{});else audio.pause();updatePlayer()});
-$('#next').addEventListener('click',()=>next(true));$('#prev').addEventListener('click',()=>{if(audio.currentTime>3)audio.currentTime=0;else if(S.playOrder.length){let i=S.playOrder.indexOf(S.current);if(i<0)i=0;playTrack(S.playOrder[(i-1+S.playOrder.length)%S.playOrder.length])}});$('#shuffle').addEventListener('click',()=>{S.shuffle=!S.shuffle;rebuildShuffleQueue();updatePlayer();renderQueue();$('#shuffle').setAttribute('aria-pressed',String(S.shuffle));$('#shuffle').title=S.shuffle?'Aleatorio activado':'Aleatorio desactivado'});$('#repeat').addEventListener('click',()=>{S.repeat=(S.repeat+1)%3;updatePlayer()});$('#fav-current').addEventListener('click',()=>{if(current()){let id=S.current;S.favs.has(id)?S.favs.delete(id):S.favs.add(id);try{localStorage.setItem('localify-favs',JSON.stringify([...S.favs]))}catch{}render()}});
+document.addEventListener('click',e=>{const row=e.target.closest('tr[data-track]');if(row&&!e.target.closest('button')){playTrack(row.dataset.track);return}let b=e.target.closest('button');if(!b)return;if(b.dataset.view){S.view=b.dataset.view;render();return}if(b.dataset.track){playTrack(b.dataset.track);return}if(b.dataset.fav){let id=b.dataset.fav;S.favs.has(id)?S.favs.delete(id):S.favs.add(id);try{localStorage.setItem(scopedStorageKey('localify-favs'),JSON.stringify([...S.favs]))}catch{}render();return}if(b.dataset.qplayid){playTrack(b.dataset.qplayid,true);return}if(b.dataset.close){if(b.dataset.close==='lyrics-drawer'){toggleLyricsDrawer(false);return}if(b.dataset.close==='queue-drawer'){setQueueDrawerOpen(false);return}const panel=$('#'+b.dataset.close);panel.hidden=true}});
+$('#sidebar-toggle').addEventListener('click',()=>{const layout=$('.layout');layout.classList.toggle('sidebar-collapsed');const collapsed=layout.classList.contains('sidebar-collapsed');$('#sidebar-toggle').setAttribute('aria-label',collapsed?'Expandir barra lateral':'Contraer barra lateral');$('#sidebar-toggle').title=collapsed?'Expandir barra lateral':'Contraer barra lateral';$('#sidebar-toggle').innerHTML=ICON('chevron')});['import-top','side-import'].forEach(id=>$('#'+id).addEventListener('click',()=>$('#files').click()));['hero-import','choose'].forEach(id=>$('#'+id).addEventListener('click',chooseFolder));$('#folder').addEventListener('change',async e=>{const selected=[...(e.target.files||[])];if(selected.length){const folderName=String(selected[0].webkitRelativePath||selected[0].name).split('/')[0];try{await importFiles(selected);try{await cacheFolderFiles(selected,folderName);await clearSavedFolderHandle();localStorage.setItem(scopedStorageKey(LAST_FOLDER_NAME_KEY),folderName);setFolderStatus('Carpeta guardada para la próxima sesión · '+folderName)}catch(storageError){console.warn('La música se importó, pero no se pudo guardar la copia local:',storageError);setFolderStatus('Carpeta importada · '+folderName+' · no se pudo guardar una copia para la próxima sesión.')}}catch(err){console.error('No se pudo importar la carpeta:',err);setFolderStatus('No se pudo importar la carpeta seleccionada.')}}e.target.value=''});$('#files').addEventListener('change',e=>{const selected=e.target.files;if(selected&&selected.length)importFiles(selected);e.target.value=''});
+$('#search').addEventListener('input',e=>{S.search=e.target.value.trim();render()});$('#play').addEventListener('click',()=>{if(!current()){const first=visible()[0];if(first)playTrack(first.id)}else if(audio.paused)audio.play().catch(()=>{});else audio.pause();updatePlayer()});
+$('#next').addEventListener('click',()=>next(true));$('#prev').addEventListener('click',()=>{if(audio.currentTime>3)audio.currentTime=0;else{const order=activeOrder();if(order.length){let i=order.indexOf(S.current);if(i<0)i=0;playTrack(order[(i-1+order.length)%order.length],true)}}});$('#shuffle').addEventListener('click',()=>{S.shuffle=!S.shuffle;rebuildShuffleQueue();updatePlayer();renderQueue();$('#shuffle').setAttribute('aria-pressed',String(S.shuffle));$('#shuffle').title=S.shuffle?'Aleatorio activado':'Aleatorio desactivado'});$('#repeat').addEventListener('click',()=>{S.repeat=(S.repeat+1)%3;updatePlayer()});$('#fav-current').addEventListener('click',()=>{if(current()){let id=S.current;S.favs.has(id)?S.favs.delete(id):S.favs.add(id);try{localStorage.setItem('localify-favs',JSON.stringify([...S.favs]))}catch{}render()}});
 $('#seek').addEventListener('input',e=>{if(audio.duration>0)audio.currentTime=audio.duration*Number(e.target.value)/1000});$('#volume').addEventListener('input',e=>{audio.volume=Number(e.target.value);$('#volume-toggle').setAttribute('aria-label','Volumen: '+Math.round(audio.volume*100)+'%')});$('#volume-toggle').addEventListener('click',()=>{const panel=$('.right'),open=panel.classList.toggle('volume-open');$('#volume-toggle').setAttribute('aria-expanded',String(open));if(open)$('#volume').focus()});audio.volume=.8;function refreshPlaybackClock(){const t=current();if(t&&Number.isFinite(audio.duration)&&audio.duration>0&&t.duration!==audio.duration){t.duration=audio.duration;render()}if(Number.isFinite(audio.duration)&&audio.duration>0)$('#seek').value=Math.max(0,Math.min(1000,Math.round(audio.currentTime/audio.duration*1000)));updatePlayer();syncLyrics();syncLyricsTransport();savePlaybackState()}audio.addEventListener('loadedmetadata',refreshPlaybackClock);audio.addEventListener('durationchange',refreshPlaybackClock);audio.addEventListener('timeupdate',refreshPlaybackClock);audio.addEventListener('seeked',refreshPlaybackClock);audio.addEventListener('playing',refreshPlaybackClock);audio.addEventListener('play',refreshPlaybackClock);audio.addEventListener('pause',refreshPlaybackClock);audio.addEventListener('pause',()=>savePlaybackState(true));audio.addEventListener('ended',()=>next(false));let ffmpegInstance=null,ffmpegPromise=null;
 const proxyMode=/proxypal/i.test(location.hostname)||/proxypal/i.test(document.referrer);
 async function decodeFallback(t){
@@ -1734,7 +1781,7 @@ $('#lyrics-toggle').addEventListener('click',e=>{e.preventDefault();e.stopPropag
 $('#lyrics-play').addEventListener('click',()=>$('#play').click());
 $('#lyrics-prev').addEventListener('click',()=>$('#prev').click());
 $('#lyrics-next').addEventListener('click',()=>$('#next').click());$$('[data-close]').forEach(button=>button.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(button.dataset.close==='lyrics-drawer')toggleLyricsDrawer(false);else if(button.dataset.close==='queue-drawer')setQueueDrawerOpen(false)}));document.addEventListener('keydown',e=>{if(e.key==='Escape'){toggleLyricsDrawer(false);setQueueDrawerOpen(false);$('.right').classList.remove('volume-open');$('#volume-toggle').setAttribute('aria-expanded','false')}});document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#search').focus()}if(e.code==='Space'&&!['INPUT','TEXTAREA'].includes(document.activeElement.tagName)){e.preventDefault();$('#play').click()}});
-window.LocalifyServer={getTracks:()=>S.tracks,render,setView:v=>{S.view=v;render()},importFiles,addUploadedTrack,sortTracks,readMetadata:readId3Lyrics,parseLrc,playTrack,current};try{S.favs=new Set(JSON.parse(localStorage.getItem('localify-favs')||'[]'))}catch{}if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';$('#purge-local-cache')?.addEventListener('click',()=>void purgeLocalCache());render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});void purgeLegacyHugeCache().finally(()=>restoreSavedFolder()).then(()=>{restorePlaybackState();void refreshLocalCacheButton()});
+window.LocalifyServer={getTracks:()=>S.tracks,render,setView:v=>{S.view=v;render()},importFiles,addUploadedTrack,sortTracks,readMetadata:readId3Lyrics,parseLrc,playTrack,current};if(proxyMode)$('#status').textContent='Modo proxy detectado · algunas funciones avanzadas pueden estar limitadas';$('#purge-local-cache')?.addEventListener('click',()=>void purgeLocalCache());render();window.addEventListener('pagehide',()=>savePlaybackState(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')savePlaybackState(true)});function bootLocalify(){try{S.favs=new Set(JSON.parse(localStorage.getItem(scopedStorageKey('localify-favs'))||'[]'))}catch{}render();void (window.LocalifyUserStorage?.cleanupLegacy?.()||Promise.resolve()).catch(()=>{}).then(()=>purgeLegacyHugeCache()).finally(()=>restoreSavedFolder()).then(()=>{restorePlaybackState();void refreshLocalCacheButton()})}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',bootLocalify,{once:true});else bootLocalify();
 })();
 </script>
 

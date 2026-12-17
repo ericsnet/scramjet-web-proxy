@@ -1,0 +1,114 @@
+/* --------------------------- errores de formulario --------------------------- */
+
+input.field-invalid,
+select.field-invalid,
+textarea.field-invalid,
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+	border-color: var(--danger, #ef8a8a) !important;
+	background: color-mix(in srgb, var(--danger, #ef8a8a) 7%, var(--input, #181818)) !important;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #ef8a8a) 16%, transparent) !important;
+	outline: none;
+}
+
+input.field-invalid:focus,
+select.field-invalid:focus,
+textarea.field-invalid:focus,
+input[aria-invalid="true"]:focus,
+select[aria-invalid="true"]:focus,
+textarea[aria-invalid="true"]:focus {
+	border-color: var(--danger, #ef8a8a) !important;
+	box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger, #ef8a8a) 24%, transparent) !important;
+}
+
+.cselect.has-error .cselect-button,
+.cselect:has(select[aria-invalid="true"]) .cselect-button {
+	border-color: var(--danger, #ef8a8a) !important;
+	background: color-mix(in srgb, var(--danger, #ef8a8a) 7%, var(--surface-2, #202020)) !important;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger, #ef8a8a) 16%, transparent) !important;
+}
+
+.role-option:has(input[aria-invalid="true"]),
+.group-choice:has(input[aria-invalid="true"]),
+label.check:has(input[aria-invalid="true"]),
+label.day:has(input[aria-invalid="true"]) {
+	border-color: color-mix(in srgb, var(--danger, #ef8a8a) 55%, transparent);
+	background: color-mix(in srgb, var(--danger, #ef8a8a) 8%, transparent);
+}
+
+input[aria-invalid="true"] {
+	accent-color: var(--danger, #ef8a8a);
+}
+
+.field-error {
+	display: flex;
+	align-items: flex-start;
+	gap: 7px;
+	margin: 6px 0 0;
+	padding: 0;
+	color: var(--danger, #ef8a8a);
+	font-size: 12.5px;
+	font-weight: 550;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
+.field-error::before {
+	content: "!";
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 16px;
+	width: 16px;
+	height: 16px;
+	margin-top: 1px;
+	border-radius: 50%;
+	background: var(--danger, #ef8a8a);
+	color: var(--bg-2, #101010);
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.form-error-summary {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	margin: 0 0 14px;
+	padding: 10px 12px;
+	border: 1px solid color-mix(in srgb, var(--danger, #ef8a8a) 38%, transparent);
+	border-left: 4px solid var(--danger, #ef8a8a);
+	border-radius: var(--r-sm, 10px);
+	background: var(--danger-soft);
+	color: var(--danger, #ef8a8a);
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.45;
+}
+
+.form-error-mark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 18px;
+	width: 18px;
+	height: 18px;
+	margin-top: 1px;
+	border-radius: 50%;
+	background: var(--danger, #ef8a8a);
+	color: var(--bg-2, #101010);
+	font-size: 12px;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.msg.error[role="alert"] {
+	border-left: 4px solid var(--danger, #ef8a8a);
+	font-weight: 550;
+}
+
+.chat-composer .field-error {
+	flex: 1 0 100%;
+	margin: 4px 0 0;
+}

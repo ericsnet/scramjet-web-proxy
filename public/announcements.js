@@ -130,6 +130,7 @@
 	}
 
 	async function load() {
+		if (modal) return;
 		try {
 			const response = await fetch("/api/announcements/unseen", {
 				credentials: "same-origin",
@@ -143,4 +144,8 @@
 	}
 
 	load();
+	setInterval(load, 60_000);
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden) load();
+	});
 })();

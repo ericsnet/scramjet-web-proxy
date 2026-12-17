@@ -48,6 +48,7 @@ function userEntry(username) {
 }
 
 export function recordHttp(req, res, startedAt) {
+	if (req.user?.testUser || req._testUser) return;
 	const pathname = String(req.path || req.originalUrl || "").split("?")[0];
 	if (!pathname || SKIP_PATH.test(pathname)) return;
 	// No registrar el propio polling del panel ni su JavaScript.

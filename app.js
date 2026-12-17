@@ -1,4 +1,18 @@
 import { sharedDataReady, sharedDataReadOnly, strictReadOnly } from "./data-guard.js";
+import {
+	applySnapshotDelta,
+	ensureSharedSnapshot,
+	hasWorldFiles,
+	normalizeSnapshot,
+	readSnapshotMeta,
+	snapshotMetaFile,
+	snapshotRecordDelta,
+	snapshotUpdatedAt,
+	snapshotVersion,
+	sharedSnapshotFile,
+} from "./eaglercraft-worlds.js";
+import { formErrorMiddleware } from "./form-error-middleware.js";
+import { handleSandboxRequest } from "./sandbox.js";
 import { sendMaintenancePage } from "./maintenance.js";
 
 import http from "node:http";
@@ -22,6 +36,7 @@ import {
 	destroySessionsOf,
 	destroyOtherSessions,
 	getSession,
+	activeTestSession,
 	verifyLogin,
 	verifyUserPassword,
 	recordFailedLogin,
@@ -99,6 +114,7 @@ import {
 	tokensPage,
 	securityPage,
 	securityAlertPage,
+	userReviewPage,
 	trafficPage,
 	monitorPage,
 	settingsPage,
@@ -131,6 +147,7 @@ import {
 	localifyPage,
 	publicMusicPage,
 	announcementsPage,
+	concursoPage,
 	bookmarksPage,
 	historyPage,
 	chatPage,
@@ -139,6 +156,7 @@ import {
 	recordActivity,
 	getActivity,
 	countActivity,
+	activityUsersForSearch,
 	activityCounts,
 	clearActivity,
 	clearActivityExcept,
@@ -190,6 +208,45 @@ import {
 	listGames,
 	submitGameScore,
 } from "./games.js";
+import {
+	getConcursoState,
+	getConcursoPublicState,
+	getConcursoLive,
+	concursoIsPublic,
+	concursoJoin,
+	concursoLeave,
+	concursoOpen,
+	concursoCloseAndDraw,
+	concursoStartNow,
+	concursoFinishNow,
+	concursoScheduleStart,
+	concursoCancelStart,
+	concursoRedraw,
+	concursoUpdateSettings,
+	concursoSetParticipantKit,
+	concursoKitRequestState,
+	concursoKitRequestPlayerAction,
+	concursoKitRequestStaffAction,
+	concursoSetAnnouncement,
+	concursoSetHandicap,
+	concursoReportRound,
+	concursoReopenRound,
+	concursoForfeit,
+	concursoReschedule,
+	concursoReflow,
+	concursoCallMatch,
+	concursoAddComment,
+	concursoTick,
+	concursoSetVarReview,
+	concursoCreatePrize,
+	concursoPrizeMessage,
+	concursoDecidePrize,
+	concursoAccessKind,
+	concursoCreateDemo,
+	concursoExitDemo,
+	flushConcurso,
+	MODIFIERS,
+} from "./concurso.js";
 import { availableShortcuts, resolveShortcuts } from "./shortcuts.js";
 import {
 	joinRoom as joinBeachRoom,
@@ -216,6 +273,7 @@ import {
 	listAgenda,
 	listAgendaAdmin,
 	listAgendaDeleted,
+	listConcursoAgenda,
 	reportAgendaEntry,
 	restoreAgendaEntry,
 	setAgendaDone,
@@ -232,6 +290,8 @@ import {
 	updateAnnouncement,
 	deleteAnnouncement,
 	toggleAnnouncement,
+	setAnnouncementVisibility,
+	announcementState,
 } from "./announcements.js";
 import {
 	claimDevice,
@@ -256,6 +316,7 @@ import {
 } from "./usage.js";
 import { listTemplates, addTemplate, deleteTemplate } from "./templates.js";
 import { listSchedules, addSchedule, deleteSchedule, activeJob } from "./schedules.js";
+import { rconBroadcast, rconTitle, rconPrivate } from "./rcon.js";
 import {
 	getVault,
 	initVault,
@@ -346,6 +407,7 @@ import {
 	hasAnyRole,
 	normalizeRoleList,
 	highestRole,
+	roleLevel,
 	canManageRole,
 	canAssignRole,
 	canCreateInvites,
@@ -368,6 +430,16 @@ import {
 	recordSuccessfulLogin,
 	flushSecurity,
 } from "./security.js";
+import {
+	evaluateSecurityAlerts,
+	securityJevStatus,
+} from "./security-jev.js";
+import {
+	getUserReviewDay,
+	getUserReviewStatus,
+	getUserReviewSummary,
+	runUserReview,
+} from "./user-review.js";
 import {
 	refreshCategories,
 	categoryBlocked,
@@ -668,6 +740,28 @@ app.use((req, res, next) => {
 		"El almacenamiento compartido no está disponible. Puedes consultar la web, pero no se pueden guardar mensajes, favoritos ni ningún otro cambio.",
 	);
 });
+// Las cuentas de prueba nunca entran en las rutas reales: se atienden en un
+// sandbox en memoria antes de los parsers de cuerpo y de cualquier acceso a
+// datos. Solo se dejan pasar logout, healthz y el favicon estático.
+app.use((req, res, next) => {
+	const testUsername = activeTestSession(req);
+	if (!testUsername) return next();
+	if (!isAllowedHost(hostName(req))) {
+		return res.status(421).type("text/plain").send("Destino no válido");
+	}
+	if (
+		req.path === "/logout" ||
+		req.path === "/healthz" ||
+		req.path === "/favicon.png" ||
+		req.path === "/favicon.ico" ||
+		req.path === "/apple-touch-icon.png"
+	) {
+		req._testUser = testUsername;
+		return next();
+	}
+	const testUser = getUser(testUsername);
+	return handleSandboxRequest(req, res, { user: testUser });
+});
 // El snapshot de los mundos de Eaglercraft puede pesar varios MB, asi que
 // este endpoint tiene su propio limite antes del parser general. Se exige
 // sesion antes de aceptar el cuerpo para no permitir subidas anonimas grandes.
@@ -690,8 +784,11 @@ app.use("/api/admin/announcements", (req, res, next) => {
 app.use("/api/admin/announcements", express.urlencoded({ extended: false, limit: "512kb" }));
 // La reparación de metadatos puede incluir una portada en base64.
 app.use("/api/localify/tracks/metadata", express.json({ limit: "2mb" }));
+// Las vistas en directo envían instantáneas HTML de la página o de la web proxificada.
+app.use("/api/screen/frame", express.json({ limit: "4mb" }));
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
+app.use(formErrorMiddleware());
 
 app.use((req, res, next) => {
 	res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -1100,6 +1197,7 @@ function notifyNewDevice(username, req, ip) {
 }
 
 function audit(req, action, target = "", detail = "") {
+	if (req.user?.testUser) return;
 	addAudit({
 		actor: req.user?.username || "sistema",
 		action,
@@ -1369,6 +1467,18 @@ function requireAuth(req, res, next) {
 		}
 		const nextUrl = encodeURIComponent(req.originalUrl || "/");
 		return res.redirect(303, `/login?next=${nextUrl}`);
+	}
+
+	if (session.testUser) {
+		req.user = session;
+		return handleSandboxRequest(req, res, {
+			user: {
+				username: session.username,
+				role: session.role,
+				roles: session.roles,
+				group: session.group || "",
+			},
+		});
 	}
 
 	if (isUserBanned(session.username)) {
@@ -2002,6 +2112,171 @@ function sendUserEvent(username, event, data) {
 	return count;
 }
 
+const SCREEN_WATCH_OFFLINE_MS = 20_000;
+const SCREEN_PRESENCE_TTL_MS = 120_000;
+const screenWatches = new Map();
+const screenPresence = new Map();
+
+function canModerateScreens(user) {
+	if (!user) return false;
+	const roles =
+		Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role || "user"];
+	return roles.some((role) => ["creator", "admin", "moderator"].includes(String(role)));
+}
+
+function screenRank(user) {
+	if (!user) return 0;
+	const roles =
+		Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role || "user"];
+	return roleLevel(highestRole(roles));
+}
+
+function canViewScreenTarget(viewer, target) {
+	if (!viewer || !target || !canModerateScreens(viewer)) return false;
+	return screenRank(viewer) > screenRank(target);
+}
+
+function canModerateScreenRequest(req) {
+	const user = req.user ? getUser(req.user.username) : null;
+	return canModerateScreens(user || req.user);
+}
+
+function touchScreenPresence(username, clientId = "tab", now = Date.now()) {
+	const key = String(username || "").toLowerCase();
+	if (!key) return;
+	let tabs = screenPresence.get(key);
+	if (!tabs) {
+		tabs = new Map();
+		screenPresence.set(key, tabs);
+	}
+	const id = String(clientId || "tab").slice(0, 80) || "tab";
+	tabs.set(id, now);
+	for (const [tabId, at] of tabs) {
+		if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
+	}
+	if (!tabs.size) screenPresence.delete(key);
+}
+
+function leaveScreenPresence(username, clientId = "", now = Date.now()) {
+	const key = String(username || "").toLowerCase();
+	const tabs = screenPresence.get(key);
+	if (!tabs) return;
+	const id = String(clientId || "").slice(0, 80);
+	if (id) tabs.delete(id);
+	else tabs.clear();
+	for (const [tabId, at] of tabs) {
+		if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
+	}
+	if (!tabs.size) screenPresence.delete(key);
+}
+
+function isScreenTargetOnline(username, now = Date.now()) {
+	const key = String(username || "").toLowerCase();
+	if (!key) return false;
+	if (sessionStreams.has(key)) return true;
+	const tabs = screenPresence.get(key);
+	if (!tabs || !tabs.size) return false;
+	let online = false;
+	for (const [tabId, at] of tabs) {
+		if (now - Number(at || 0) <= SCREEN_PRESENCE_TTL_MS) online = true;
+		else tabs.delete(tabId);
+	}
+	if (!tabs.size) screenPresence.delete(key);
+	return online;
+}
+
+function activeScreenWatchFor(username) {
+	const key = String(username || "").toLowerCase();
+	let latest = null;
+	for (const watch of screenWatches.values()) {
+		if (String(watch.to || "").toLowerCase() !== key) continue;
+		if (!latest || Number(watch.createdAt || 0) > Number(latest.createdAt || 0)) {
+			latest = watch;
+		}
+	}
+	return latest;
+}
+
+function stopScreenWatch(watchId, { notifyTarget = true, notifyCreator = false, reason = "stopped" } = {}) {
+	const watch = screenWatches.get(String(watchId || ""));
+	if (!watch) return false;
+	screenWatches.delete(watch.watchId);
+	if (notifyTarget) {
+		sendUserEvent(watch.to, "screen-watch-stop", { watchId: watch.watchId, reason });
+	}
+	if (notifyCreator) {
+		sendUserEvent(watch.from, "screen-watch-ended", { watchId: watch.watchId, reason });
+	}
+	return true;
+}
+
+function closeOldScreenWatches(creatorName) {
+	const key = String(creatorName || "").toLowerCase();
+	for (const watch of [...screenWatches.values()]) {
+		if (String(watch.from || "").toLowerCase() !== key) continue;
+		stopScreenWatch(watch.watchId, { notifyTarget: true, notifyCreator: false, reason: "replaced" });
+	}
+}
+
+function pruneScreenWatches(now = Date.now()) {
+	for (const watch of [...screenWatches.values()]) {
+		const viewer = getUser(watch.from);
+		const target = getUser(watch.to);
+		if (!viewer || !target || !canViewScreenTarget(viewer, target)) {
+			stopScreenWatch(watch.watchId, {
+				notifyTarget: true,
+				notifyCreator: true,
+				reason: "forbidden",
+			});
+			continue;
+		}
+		const online = isScreenTargetOnline(watch.to, now);
+		const seen = Math.max(watch.lastSeen || 0, watch.lastFrameAt || 0, watch.createdAt || 0);
+		if (!online && now - seen > SCREEN_WATCH_OFFLINE_MS) {
+			stopScreenWatch(watch.watchId, { notifyTarget: false, notifyCreator: true, reason: "offline" });
+		}
+	}
+	for (const [key, tabs] of [...screenPresence]) {
+		for (const [tabId, at] of [...tabs]) {
+			if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
+		}
+		if (!tabs.size) screenPresence.delete(key);
+	}
+}
+
+function onlineModerationUsers(excludeName, viewerUser = null) {
+	const exclude = String(excludeName || "").toLowerCase();
+	const viewer = viewerUser || getUser(excludeName);
+	const names = new Map();
+	const add = (key) => {
+		if (!key || key === exclude) return;
+		const user = getUser(key);
+		if (!user || user.effectivelyBlocked) return;
+		if (viewer && !canViewScreenTarget(viewer, user)) return;
+		names.set(String(user.username).toLowerCase(), user.username);
+	};
+	for (const key of sessionStreams.keys()) add(key);
+	for (const key of screenPresence.keys()) {
+		if (isScreenTargetOnline(key)) add(key);
+	}
+	return [...names.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+const screenControlBuckets = new Map();
+
+function screenControlRateOk(username) {
+	const key = String(username || "").toLowerCase();
+	const now = Date.now();
+	const bucket = (screenControlBuckets.get(key) || []).filter((at) => now - at < 60_000);
+	if (bucket.length >= 1_500) return false;
+	bucket.push(now);
+	screenControlBuckets.set(key, bucket);
+	return true;
+}
+
+const screenWatchTimer = setInterval(() => pruneScreenWatches(), 10_000);
+if (screenWatchTimer.unref) screenWatchTimer.unref();
+
 function sendSessionEnd(res, reason) {
 	try {
 		res.write(`event: session-end\ndata: ${JSON.stringify({ reason })}\n\n`);
@@ -2623,19 +2898,35 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 		);
 	}
 
+	const testLoginAccount = !!getUser(username)?.testUser;
 	const user = await verifyLogin(username, password);
 	if (!user) {
 		recordFailedLogin(username);
 		recordIpFailure(ip);
 		recordAccountIpFailure(ip, username);
 		metric("logins_failed_total");
-		addAudit({
-			actor: username || "desconocido",
-			action: "login.fail",
+		if (!testLoginAccount) {
+			addAudit({
+				actor: username || "desconocido",
+				action: "login.fail",
+				ip,
+				userAgent: clientUa(req),
+			});
+		}
+		return res.redirect(303, `/login?error=1&next=${encodeURIComponent(next)}`);
+	}
+	if (user.testUser) {
+		if (isUserBanned(user.username) || user.blocked) {
+			return res.redirect(303, `/login?error=blocked&next=${encodeURIComponent(next)}`);
+		}
+		clearFailedLogins(username);
+		const session = createSession(user.username, {
 			ip,
 			userAgent: clientUa(req),
 		});
-		return res.redirect(303, `/login?error=1&next=${encodeURIComponent(next)}`);
+		for (const revokedId of session.revoked || []) closeSessionConnections(revokedId);
+		sendLoginRedirect(req, res, session, safeNext(next), clearMfaCookie(req));
+		return;
 	}
 	if (isUserBanned(user.username)) {
 		metric("logins_blocked_total");
@@ -2756,16 +3047,18 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 app.post("/logout", sameOrigin, (req, res) => {
 	const session = getSession(req);
 	if (session) {
-		addAudit({
-			actor: session.username,
-			action: "logout",
-			ip: clientIp(req),
-			userAgent: clientUa(req),
-		});
-		unsubscribeDevicePush({
-			deviceId: req._deviceId || "",
-			username: session.username,
-		});
+		if (!session.testUser) {
+			addAudit({
+				actor: session.username,
+				action: "logout",
+				ip: clientIp(req),
+				userAgent: clientUa(req),
+			});
+			unsubscribeDevicePush({
+				deviceId: req._deviceId || "",
+				username: session.username,
+			});
+		}
 		destroySession(session.token);
 		closeSessionConnections(session.id);
 	}
@@ -3084,8 +3377,15 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 	const password = String(req.body.password || "");
 	const confirm = String(req.body.confirm || "");
 	const groupId = String(req.body.group || "").trim();
-	const group = groupId ? getGroup(groupId) : null;
-	const values = { username, group: groupId };
+	const course = String(req.body.curso || "").trim();
+	const letter = String(req.body.letra || "").trim().toUpperCase();
+	let group = groupId ? getGroup(groupId) : null;
+	if (!group && course && /^[A-F]$/.test(letter)) {
+		const wanted = `${course}${letter}`.toLowerCase();
+		group =
+			listGroups().find((entry) => String(entry.name).toLowerCase() === wanted) || null;
+	}
+	const values = { username, curso: course, letra: letter, group: groupId };
 	const fail = (message, status = 400) => {
 		const csrf = ensureCsrf(req, res);
 		res.status(status)
@@ -3109,7 +3409,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 		return fail("La contraseña debe tener entre 8 y 128 caracteres.");
 	}
 	if (password !== confirm) return fail("Las contraseñas no coinciden.");
-	if (!group) return fail("Elige un grupo de clase válido.");
+	if (!group) return fail("Elige un curso y una letra de grupo válidos.");
 
 	const created = createUser(username, password, "user");
 	if (created.error) {
@@ -3176,6 +3476,14 @@ app.get("/custom-select.js", (req, res) => {
 app.get("/usage.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/usage.js"));
+});
+app.get("/form-error-rules.js", (req, res) => {
+	res.set("Cache-Control", "no-cache");
+	res.type("application/javascript").sendFile(path.join(__dirname, "public", "form-error-rules.js"));
+});
+app.get("/form-errors.js", (req, res) => {
+	res.set("Cache-Control", "no-cache");
+	res.type("application/javascript").sendFile(path.join(__dirname, "public", "form-errors.js"));
 });
 app.get("/password-manager.css", (req, res) => {
 	res.set("Cache-Control", "public, max-age=3600");
@@ -3385,6 +3693,263 @@ app.get("/api/chat/presence", (req, res) => {
 	// polling periódico del chat.
 	markChatOpen(req.user.username);
 	res.set("Cache-Control", "no-store").status(204).end();
+});
+
+app.get("/api/screen/users", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	if (!canModerateScreenRequest(req)) {
+		return res.status(403).json({ error: "forbidden", message: "Solo creador, administradores y moderadores pueden usar esta herramienta." });
+	}
+	const viewer = getUser(req.user.username) || req.user;
+	res.json({
+		users: onlineModerationUsers(req.user.username, viewer).map((username) => ({
+			username,
+			online: true,
+		})),
+	});
+});
+
+app.post("/api/screen/presence", sameOrigin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	const clientId = String(req.body?.id || "tab").slice(0, 80) || "tab";
+	touchScreenPresence(req.user.username, clientId);
+	let watch = activeScreenWatchFor(req.user.username);
+	if (watch) {
+		const viewer = getUser(watch.from);
+		const target = getUser(req.user.username);
+		if (!viewer || !target || !canViewScreenTarget(viewer, target)) {
+			stopScreenWatch(watch.watchId, {
+				notifyTarget: false,
+				notifyCreator: true,
+				reason: "forbidden",
+			});
+			watch = null;
+		}
+	}
+	res.json({
+		ok: true,
+		watch: watch ? { watchId: watch.watchId, from: watch.from } : null,
+	});
+});
+
+app.post("/api/screen/presence/leave", (req, res) => {
+	const clientId = String(req.body?.id || "").slice(0, 80);
+	leaveScreenPresence(req.user.username, clientId);
+	res.status(204).end();
+});
+
+app.post("/api/screen/watch", sameOrigin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	if (!canModerateScreenRequest(req)) {
+		return res.status(403).json({ error: "forbidden", message: "Solo creador, administradores y moderadores pueden usar esta herramienta." });
+	}
+	const action = String(req.body?.action || "start");
+	const key = String(req.user.username || "").toLowerCase();
+	if (action === "stop") {
+		const watchId = String(req.body?.watchId || "").slice(0, 80);
+		const watch = screenWatches.get(watchId);
+		if (watch && String(watch.from || "").toLowerCase() === key) {
+			stopScreenWatch(watchId, { notifyTarget: true, reason: "creator-stopped" });
+		}
+		return res.json({ ok: true });
+	}
+	if (action !== "start") {
+		return res.status(400).json({ error: "invalid-action", message: "Acción no válida." });
+	}
+	const target = getUser(String(req.body?.to || "").trim());
+	if (!target) return res.status(404).json({ error: "notfound", message: "Ese usuario no existe." });
+	if (String(target.username).toLowerCase() === key) {
+		return res.status(400).json({ error: "self", message: "No puedes mirar tu propia pantalla." });
+	}
+	const viewer = getUser(req.user.username) || req.user;
+	if (!canViewScreenTarget(viewer, target)) {
+		return res.status(403).json({
+			error: "forbidden",
+			message:
+				"Solo puedes mirar la pantalla de usuarios de rango inferior al tuyo.",
+		});
+	}
+	if (target.effectivelyBlocked) {
+		return res.status(403).json({ error: "blocked", message: "Ese usuario está bloqueado." });
+	}
+	if (!isScreenTargetOnline(target.username)) {
+		return res.status(409).json({
+			error: "offline",
+			message: "Ese usuario no está conectado ahora mismo.",
+		});
+	}
+	closeOldScreenWatches(req.user.username);
+	const watchId = crypto.randomBytes(12).toString("base64url");
+	const now = Date.now();
+	const watch = {
+		watchId,
+		from: req.user.username,
+		to: target.username,
+		createdAt: now,
+		lastSeen: now,
+		lastFrameAt: 0,
+		updatedAt: 0,
+		frame: null,
+	};
+	screenWatches.set(watchId, watch);
+	// La petición se entrega al instante por SSE. Si esa conexión no está
+	// disponible, la pestaña del usuario la recoge en su siguiente ping de
+	// presencia; por eso no se cancela la vigilancia si SSE no entrega nada.
+	sendUserEvent(target.username, "screen-watch", {
+		watchId,
+		from: req.user.username,
+		at: now,
+	});
+	res.json({ ok: true, watchId, to: target.username });
+});
+
+app.post("/api/screen/frame", sameOrigin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	const watchId = String(req.body?.watchId || "").slice(0, 80);
+	const watch = screenWatches.get(watchId);
+	if (
+		!watch ||
+		String(watch.to || "").toLowerCase() !== String(req.user.username || "").toLowerCase()
+	) {
+		return res.status(404).json({ error: "notfound", message: "La vista en directo ya no está activa." });
+	}
+	const watchViewer = getUser(watch.from);
+	const watchTarget = getUser(watch.to);
+	if (
+		!watchViewer ||
+		!watchTarget ||
+		!canViewScreenTarget(watchViewer, watchTarget)
+	) {
+		stopScreenWatch(watchId, {
+			notifyTarget: true,
+			notifyCreator: true,
+			reason: "forbidden",
+		});
+		return res.status(403).json({ error: "forbidden", message: "La vista en directo ya no está permitida." });
+	}
+	const html = String(req.body?.html || "");
+	if (!html) return res.status(400).json({ error: "empty", message: "La instantánea está vacía." });
+	if (html.length > 3_000_000) {
+		return res.status(413).json({ error: "too-large", message: "La página es demasiado grande." });
+	}
+	const mode = req.body?.mode === "web" ? "web" : "page";
+	const label = String(req.body?.label || "").slice(0, 180);
+	const scrollX = Math.max(0, Math.min(1_000_000, Number(req.body?.scrollX) || 0));
+	const scrollY = Math.max(0, Math.min(1_000_000, Number(req.body?.scrollY) || 0));
+	const width = Math.max(0, Math.min(10_000, Number(req.body?.width) || 0));
+	const height = Math.max(0, Math.min(10_000, Number(req.body?.height) || 0));
+	const now = Date.now();
+	watch.lastSeen = now;
+	watch.lastFrameAt = now;
+	watch.updatedAt = now;
+	watch.frame = { html, mode, label, scrollX, scrollY, width, height };
+	res.json({ ok: true, updatedAt: now });
+});
+
+app.get("/api/screen/frame", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	if (!canModerateScreenRequest(req)) {
+		return res.status(403).json({ error: "forbidden", message: "Solo creador, administradores y moderadores pueden usar esta herramienta." });
+	}
+	const watchId = String(req.query.watchId || "").slice(0, 80);
+	const watch = screenWatches.get(watchId);
+	if (
+		!watch ||
+		String(watch.from || "").toLowerCase() !== String(req.user.username || "").toLowerCase()
+	) {
+		return res.status(404).json({ error: "notfound", message: "La vista en directo ya no está activa." });
+	}
+	const viewer = getUser(req.user.username);
+	const target = getUser(watch.to);
+	if (!viewer || !target || !canViewScreenTarget(viewer, target)) {
+		stopScreenWatch(watchId, {
+			notifyTarget: true,
+			notifyCreator: false,
+			reason: "forbidden",
+		});
+		return res.status(403).json({
+			error: "forbidden",
+			message: "Ya no tienes permiso para mirar la pantalla de este usuario.",
+		});
+	}
+	const online = isScreenTargetOnline(watch.to);
+	const latest = Math.max(watch.lastSeen || 0, watch.lastFrameAt || 0, watch.createdAt || 0);
+	if (!online && Date.now() - latest > SCREEN_WATCH_OFFLINE_MS) {
+		stopScreenWatch(watchId, { notifyTarget: false, notifyCreator: false, reason: "offline" });
+		return res.json({ active: false, reason: "offline", to: watch.to });
+	}
+	if (!watch.frame) {
+		if (Date.now() - (watch.createdAt || 0) > 20_000) {
+			stopScreenWatch(watchId, { notifyTarget: true, notifyCreator: false, reason: "timeout" });
+			return res.json({ active: false, reason: "timeout", to: watch.to });
+		}
+		return res.json({ active: true, waiting: true, to: watch.to });
+	}
+	const since = Number(req.query.since) || 0;
+	if (since && since === watch.updatedAt) {
+		return res.json({ active: true, unchanged: true, updatedAt: watch.updatedAt, to: watch.to });
+	}
+	res.json({
+		active: true,
+		to: watch.to,
+		updatedAt: watch.updatedAt,
+		...watch.frame,
+	});
+});
+
+app.post("/api/screen/control", sameOrigin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	if (!canModerateScreenRequest(req)) {
+		return res.status(403).json({ error: "forbidden", message: "Solo creador, administradores y moderadores pueden usar esta herramienta." });
+	}
+	if (!screenControlRateOk(req.user.username)) {
+		return res.status(429).json({ error: "rate", message: "Demasiados controles seguidos." });
+	}
+	const watchId = String(req.body?.watchId || "").slice(0, 80);
+	const watch = screenWatches.get(watchId);
+	if (
+		!watch ||
+		String(watch.from || "").toLowerCase() !== String(req.user.username || "").toLowerCase()
+	) {
+		return res.status(404).json({ error: "notfound", message: "La vista en directo ya no está activa." });
+	}
+	const viewer = getUser(req.user.username);
+	const target = getUser(watch.to);
+	if (!viewer || !target || !canViewScreenTarget(viewer, target)) {
+		stopScreenWatch(watchId, {
+			notifyTarget: true,
+			notifyCreator: false,
+			reason: "forbidden",
+		});
+		return res.status(403).json({
+			error: "forbidden",
+			message: "Ya no tienes permiso para controlar la pantalla de este usuario.",
+		});
+	}
+	const event = req.body?.event;
+	if (!event || typeof event !== "object" || Array.isArray(event)) {
+		return res.status(400).json({ error: "invalid-event", message: "Evento de control no válido." });
+	}
+	const type = String(event.type || "");
+	if (!["click", "move", "input", "key", "scroll", "drag", "wheel"].includes(type)) {
+		return res.status(400).json({ error: "invalid-type", message: "Tipo de control no válido." });
+	}
+	let size = 0;
+	try {
+		size = JSON.stringify(event).length;
+	} catch {
+		return res.status(400).json({ error: "invalid-event", message: "Evento de control no válido." });
+	}
+	if (size > 12_000) {
+		return res.status(413).json({ error: "too-large", message: "El evento de control es demasiado grande." });
+	}
+	watch.lastControlAt = Date.now();
+	const delivered = sendUserEvent(watch.to, "screen-control", {
+		watchId,
+		from: req.user.username,
+		event,
+	});
+	res.json({ ok: true, delivered });
 });
 
 const INVITE_NOTICES = {
@@ -3603,7 +4168,16 @@ app.post("/api/account/group", sameOrigin, (req, res) => {
 		return res.redirect(303, next);
 	}
 	const groupId = String(req.body.group || "").trim();
-	const group = groupId ? getGroup(groupId) : null;
+	let group = groupId ? getGroup(groupId) : null;
+	if (!group) {
+		const course = String(req.body.curso || "").trim();
+		const letter = String(req.body.letra || "").trim().toUpperCase();
+		if (course && /^[A-F]$/.test(letter)) {
+			const wanted = `${course}${letter}`.toLowerCase();
+			group =
+				listGroups().find((entry) => String(entry.name).toLowerCase() === wanted) || null;
+		}
+	}
 	if (!group) {
 		return res.redirect(
 			303,
@@ -3703,6 +4277,7 @@ app.get("/api/me", (req, res) => {
 	res.json({
 		username: req.user.username,
 		role: req.user.role,
+		roles: Array.isArray(user?.roles) && user.roles.length ? user.roles : [req.user.role],
 		mustChangePassword: req.user.mustChangePassword,
 		icon: user?.icon || null,
 		blockedSites: user?.blockedSites || [],
@@ -3721,6 +4296,25 @@ app.get("/api/session/events", (req, res) => {
 	res.write("retry: 2000\n\n");
 	const entry = registerSessionStream(req.user.username, req.user.id, res);
 	res.write(`event: ready\ndata: ${JSON.stringify({ username: req.user.username })}\n\n`);
+	const viewerKey = String(req.user.username || "").toLowerCase();
+	for (const watch of screenWatches.values()) {
+		if (String(watch.to || "").toLowerCase() !== viewerKey) continue;
+		const watchViewer = getUser(watch.from);
+		const watchTarget = getUser(watch.to);
+		if (
+			!watchViewer ||
+			!watchTarget ||
+			!canViewScreenTarget(watchViewer, watchTarget)
+		) {
+			continue;
+		}
+		try {
+			watch.lastSeen = Date.now();
+			res.write(
+				`event: screen-watch\ndata: ${JSON.stringify({ watchId: watch.watchId, from: watch.from })}\n\n`,
+			);
+		} catch {}
+	}
 	const heartbeat = setInterval(() => {
 		try {
 			res.write(": keep-alive\n\n");
@@ -4416,6 +5010,7 @@ app.get("/api/chat/support/:channelId/ai-context", sameOrigin, (req, res) => {
 		userContext: context || {},
 		presetHistory: channel.support.history || [],
 		summary: channel.support.ai?.summary || "",
+		classification: channel.support.ai?.lastClassification || null,
 		settings: getSettings(),
 	});
 	res.set("Cache-Control", "no-store");
@@ -4493,6 +5088,20 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 				cost: channel.support.ai.usage?.cost || 0,
 				lastError: channel.support.ai.lastError || null,
 				lastAt: channel.support.ai.lastAt || null,
+				lastClassification: channel.support.ai.lastClassification || null,
+				classifications: Array.isArray(channel.support.ai.classifications)
+					? channel.support.ai.classifications.slice(-10).map((item) => ({
+							at: item.at || "",
+							text: String(item.text || "").slice(0, 180),
+							status: item.status || "",
+							type: item.type || "",
+							label: item.label || "",
+							probability: Number(item.probability) || 0,
+							confidence: Number(item.confidence) || 0,
+							disrespectProbability: Number(item.disrespectProbability) || 0,
+							error: item.error || "",
+						}))
+					: [],
 			}
 		: null;
 	const canManage = canManageUser(req, target);
@@ -5061,7 +5670,7 @@ app.get("/agenda", requireFeature("agenda"), (req, res) => {
 		rangeStart: bounds.gridStart,
 		rangeEnd: bounds.gridEnd,
 		includePersonal: true,
-	});
+	}).filter((entry) => concursoIsPublic(req.user) || !entry.locked);
 	const subjects = agendaSubjects(group?.id || "", req.user.username);
 	const types = agendaTypes(group?.id || "", req.user.username);
 	const memberCount = group
@@ -5078,6 +5687,7 @@ app.get("/agenda", requireFeature("agenda"), (req, res) => {
 			types,
 			filters: { month, day, subject, type },
 			memberCount,
+			concursoEntries: concursoIsPublic(req.user) ? listConcursoAgenda() : [],
 			notice: AGENDA_OK[req.query.ok] || "",
 			error: AGENDA_ERRORS[req.query.error] || "",
 		}),
@@ -5185,7 +5795,7 @@ app.get("/api/agenda", (req, res) => {
 			Date.now(),
 			14,
 			req.user.username,
-		),
+		).filter((entry) => concursoIsPublic(req.user) || !entry.locked),
 	});
 });
 
@@ -5695,6 +6305,11 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 			"Ese juego no existe o ya no está disponible.",
 		);
 	}
+	recordActivity(req.user.username, {
+		url: `/games/play/${encodeURIComponent(game.id)}`,
+		game: game.title,
+		gameId: game.id,
+	});
 	const canPickGroup = isAdminRole(req.user.role);
 	const groupId = canPickGroup
 		? String(req.query.group || req.user.group || "")
@@ -5709,6 +6324,10 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 			ranking: gameGroupRanking(game.id, groupId).slice(0, 10),
 			group,
 			privateAccess: privateUserAllowed(req.user.username),
+			concursoAccess:
+				isStaffRole(req.user.role) ||
+				(getConcursoPublicState(req.user).status === "live" &&
+					concursoIsPublic(req.user)),
 		}),
 	);
 });
@@ -5752,6 +6371,36 @@ app.get("/api/localify/tracks/:id/stream", requireAuth, (req, res) => {
 	res.set("Cache-Control", "private, no-store");
 	res.type("audio/mp4");
 	res.sendFile(file);
+});
+
+app.get("/api/localify/tracks/:id/download", requireAuth, (req, res) => {
+	const track = getLocalifyTrack(req.params.id, req.user);
+	if (!track) return res.status(404).json({ error: "notfound" });
+	if (track.status !== "ready") {
+		return res.status(409).json({
+			error: "processing",
+			message: "La canción todavía se está procesando.",
+		});
+	}
+	const root = path.resolve(LOCALIFY_AUDIO_DIR);
+	const file = path.resolve(root, track.audioFile || "");
+	if (!file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	const artist =
+		track.artist && track.artist !== "Artista desconocido" ? track.artist : "";
+	const title = [artist, track.title || track.originalName || "cancion"]
+		.filter(Boolean)
+		.join(" - ");
+	const safeName =
+		String(title)
+			.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
+			.trim()
+			.slice(0, 160) || "cancion";
+	res.set("Cache-Control", "private, no-store");
+	res.set("X-Content-Type-Options", "nosniff");
+	res.type("audio/mp4");
+	res.download(file, `${safeName}.m4a`);
 });
 
 app.get("/api/localify/tracks/:id/cover", requireAuth, (req, res) => {
@@ -5913,113 +6562,687 @@ app.get("/games/credits", requireAuth, requireFeature("games"), (req, res) => {
 	);
 });
 
+function parseConcursoDays(text) {
+	return String(text || "")
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.map((line) => {
+			const [date, start, end] = line.split(",").map((part) => part.trim());
+			return { date, start, end };
+		})
+		.filter((day) => day.date && day.start && day.end);
+}
+
+function parseConcursoJson(value) {
+	try {
+		const parsed = JSON.parse(String(value || "[]"));
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+
+function parseConcursoPatterns(text) {
+	return String(text || "")
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.map((line) => {
+			const parts = line.split(",").map((part) => part.trim());
+			if (parts.length < 5) return null;
+			const [weekdays, start, end, from, until] = parts;
+			return {
+				weekdays: weekdays
+					.split(/\s+/)
+					.map(Number)
+					.filter((value) => Number.isInteger(value) && value >= 0 && value <= 6),
+				start,
+				end,
+				from,
+				until,
+			};
+		})
+		.filter(Boolean);
+}
+
+function concursoBack(res, result, ok) {
+	if (result?.error) {
+		return res.redirect(303, `/concurso?error=${encodeURIComponent(result.error)}`);
+	}
+	return res.redirect(303, `/concurso?ok=${encodeURIComponent(ok || "ok")}`);
+}
+
+app.get("/concurso", requireAuth, (req, res) => {
+	if (!concursoIsPublic(req.user)) return res.redirect(303, "/");
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		concursoPage({
+			user: req.user,
+			state: getConcursoPublicState(req.user),
+			notice: String(req.query.ok || ""),
+			error: String(req.query.error || ""),
+		}),
+	);
+});
+
+app.get("/api/concurso", requireAuth, (req, res) => {
+	if (!concursoIsPublic(req.user)) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "no-store");
+	res.json(getConcursoPublicState(req.user));
+});
+
+app.get("/api/concurso/live", requireAuth, (req, res) => {
+	if (!concursoIsPublic(req.user)) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "no-store");
+	res.json({ ...getConcursoLive(), viewer: req.user.username });
+});
+
+app.post("/api/concurso/join", sameOrigin, (req, res) => {
+	if (!concursoIsPublic(req.user)) return concursoBack(res, { error: "notfound" });
+	const result = concursoJoin(req.user.username, req.user.role);
+	if (result.ok) audit(req, "concurso.join", req.user.username, "");
+	return concursoBack(res, result, "joined");
+});
+
+app.post("/api/concurso/leave", sameOrigin, (req, res) => {
+	if (!concursoIsPublic(req.user)) return concursoBack(res, { error: "notfound" });
+	const result = concursoLeave(req.user.username);
+	if (result.ok) audit(req, "concurso.leave", req.user.username, "");
+	return concursoBack(res, result, "left");
+});
+
+app.get("/torneo", requireAuth, (req, res) => {
+	const queryIndex = req.originalUrl.indexOf("?");
+	res.redirect(
+		303,
+		"/concurso" + (queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : ""),
+	);
+});
+
+app.get("/api/concurso/kit-request", requireAuth, (req, res) => {
+	if (!concursoIsPublic(req.user)) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "no-store");
+	res.json(concursoKitRequestState(req.user));
+});
+
+app.post("/api/concurso/kit-request", requireAuth, sameOrigin, (req, res) => {
+	if (!concursoIsPublic(req.user)) {
+		return res.redirect(303, "/concurso?error=notfound");
+	}
+	const action = String(req.body?.action || "");
+	const payload = {
+		kitId: String(req.body?.kitId || ""),
+		requestId: String(req.body?.requestId || ""),
+		text: String(req.body?.text || ""),
+	};
+	const result = action.startsWith("staff-")
+		? concursoKitRequestStaffAction(req.user, action, payload)
+		: concursoKitRequestPlayerAction(req.user.username, action, payload);
+	if (!result.error) {
+		audit(
+			req,
+			`concurso.kit-request.${action}`,
+			payload.requestId || req.user.username,
+			payload.kitId || "",
+		);
+	}
+	return res.redirect(
+		303,
+		result.error
+			? `/concurso?error=${encodeURIComponent(result.error)}#kit-request`
+			: "/concurso?ok=kit-request#kit-request",
+	);
+});
+
+app.post("/api/concurso/action", sameOrigin, (req, res) => {
+	const action = String(req.body?.action || "");
+	const matchId = String(req.body?.matchId || "");
+	const staff = isStaffRole(req.user.role);
+	const admin = isAdminRole(req.user.role);
+	const state = getConcursoState();
+	if (action === "comment") {
+		if (!staff) return concursoBack(res, { error: "forbidden" });
+		const result = concursoAddComment(req.user.username, req.body?.text);
+		if (result.ok) audit(req, "concurso.comment", "", String(req.body?.text || "").slice(0, 120));
+		return concursoBack(res, result, "comment");
+	}
+	if (action === "prize-create") {
+		if (
+			String(req.user.username || "").toLowerCase() !==
+			String(state.champion || "").toLowerCase()
+		) {
+			return concursoBack(res, { error: "forbidden" });
+		}
+		const result = concursoCreatePrize(req.body?.text, req.user.username);
+		if (result.ok) audit(req, "concurso.prize.create", "", "");
+		return concursoBack(res, result, "prize");
+	}
+	if (action === "prize-message") {
+		if (
+			!staff &&
+			String(req.user.username || "").toLowerCase() !==
+				String(state.champion || "").toLowerCase()
+		) {
+			return concursoBack(res, { error: "forbidden" });
+		}
+		const result = concursoPrizeMessage(req.body?.text, req.user.username);
+		if (result.ok) audit(req, "concurso.prize.message", "", "");
+		return concursoBack(res, result, "prize");
+	}
+	if (action === "prize-decide") {
+		if (!admin) return concursoBack(res, { error: "forbidden" });
+		const result = concursoDecidePrize(req.body?.status, req.user.username);
+		if (result.ok) audit(req, "concurso.prize.decide", "", String(req.body?.status || ""));
+		return concursoBack(res, result, "prize");
+	}
+	if (!admin) return concursoBack(res, { error: "forbidden" });
+
+	let result = { error: "action" };
+	if (action === "open") {
+		result = concursoOpen(req.user.username);
+	} else if (action === "close") {
+		result = concursoCloseAndDraw(req.user.username);
+	} else if (action === "redraw") {
+		result = concursoRedraw(req.user.username);
+	} else if (action === "start") {
+		result = concursoStartNow(req.user.username);
+	} else if (action === "finish") {
+		result = concursoFinishNow(req.user.username);
+	} else if (action === "schedule-start") {
+		result = concursoScheduleStart(req.body?.at, req.user.username);
+	} else if (action === "cancel-start") {
+		result = concursoCancelStart();
+	} else if (action === "settings") {
+		const modifiers = Array.isArray(req.body?.modifier)
+			? req.body.modifier
+			: req.body?.modifier
+				? [req.body.modifier]
+				: [];
+		result = concursoUpdateSettings({
+			name: req.body?.name,
+			groups: req.body?.groups,
+			qualifiersPerGroup: req.body?.qualifiersPerGroup,
+			bestOf: req.body?.bestOf,
+			roundMinutes: req.body?.roundMinutes,
+			entryMinutes: req.body?.entryMinutes,
+			breakMinutes: req.body?.breakMinutes,
+			finalBreakMinutes: req.body?.finalBreakMinutes,
+			autoStart: Boolean(req.body?.autoStart),
+			autoResults: Boolean(req.body?.autoResults),
+			autoAnnounce: Boolean(req.body?.autoAnnounce),
+			days:
+				req.body?.daysJson !== undefined
+					? parseConcursoJson(req.body.daysJson)
+					: parseConcursoDays(req.body?.days),
+			patterns:
+				req.body?.patternsJson !== undefined
+					? parseConcursoJson(req.body.patternsJson)
+					: parseConcursoPatterns(req.body?.patterns),
+			cancelled:
+				req.body?.cancelledJson !== undefined
+					? parseConcursoJson(req.body.cancelledJson).map(String)
+					: String(req.body?.cancelled || "")
+							.split(/\r?\n/)
+							.map((value) => value.trim())
+							.filter(Boolean),
+			enabledModifiers: modifiers,
+			publicFrom: req.body?.publicFrom
+				? new Date(req.body.publicFrom).toISOString()
+				: null,
+			arena: {
+				minX: Number(req.body?.minX),
+				maxX: Number(req.body?.maxX),
+				minZ: Number(req.body?.minZ),
+				maxZ: Number(req.body?.maxZ),
+			},
+		});
+		if (!result.error && req.body?.announcementAt !== undefined) {
+			const at = req.body.announcementAt
+				? new Date(req.body.announcementAt).toISOString()
+				: null;
+			let announcementId = state.announcementId || "";
+			if (at) {
+				if (announcementId) {
+					setAnnouncementVisibility(announcementId, { visibleFrom: at });
+				} else {
+					const created = createAnnouncement({
+						title: state.name,
+						html: `<p>Ya está abierto el <strong>${state.name}</strong>. Consulta las inscripciones, el cuadro y los horarios.</p><p><a href="/concurso">Ver el torneo</a></p>`,
+						active: true,
+						author: req.user.username,
+						visibleFrom: at,
+					});
+					announcementId = created.announcement?.id || "";
+				}
+			}
+			concursoSetAnnouncement(at, announcementId);
+		}
+	} else if (action === "kit") {
+		const username = String(req.body?.username || "");
+		const kitId = String(req.body?.kitId || "");
+		if (!kitId) return concursoBack(res, { error: "kit" }, "kit");
+		result = concursoSetParticipantKit(username, kitId, req.user.username);
+		if (result.ok) {
+			audit(
+				req,
+				"concurso.kit",
+				username,
+				result.participant?.kitId || kitId,
+			);
+		}
+	} else if (action === "announcement") {
+		const at = req.body?.announcementAt
+			? new Date(req.body.announcementAt).toISOString()
+			: null;
+		let announcementId = state.announcementId || "";
+		if (at) {
+			if (announcementId) {
+				setAnnouncementVisibility(announcementId, { visibleFrom: at });
+			} else {
+				const created = createAnnouncement({
+					title: state.name,
+					html: `<p>Ya está abierto el <strong>${state.name}</strong>. Consulta las inscripciones, el cuadro y los horarios.</p><p><a href="/concurso">Ver el torneo</a></p>`,
+					active: true,
+					author: req.user.username,
+					visibleFrom: at,
+				});
+				announcementId = created.announcement?.id || "";
+			}
+		}
+		result = concursoSetAnnouncement(at, announcementId);
+	} else if (action === "demo-create") {
+		if (String(req.body?.confirm || "") !== "demo") {
+			return concursoBack(res, { error: "confirm" }, "demo-create");
+		}
+		result = concursoCreateDemo();
+	} else if (action === "demo-exit") {
+		result = concursoExitDemo();
+	} else if (action === "reflow") {
+		result = concursoReflow();
+	} else if (action === "call") {
+		result = concursoCallMatch(matchId);
+	} else if (action === "round") {
+		result = concursoReportRound(matchId, String(req.body?.winner || ""));
+	} else if (action === "reopen") {
+		result = concursoReopenRound(matchId);
+	} else if (action === "forfeit") {
+		result = concursoForfeit(matchId, String(req.body?.winner || ""), "incomparecencia");
+	} else if (action === "reschedule") {
+		result = concursoReschedule(
+			matchId,
+			req.body?.at ? new Date(req.body.at).toISOString() : "",
+			req.body?.reason,
+		);
+	} else if (action === "handicap") {
+		result = concursoSetHandicap(
+			matchId,
+			String(req.body?.player || ""),
+			String(req.body?.modifier || ""),
+		);
+	} else if (action === "var-pause") {
+		result = concursoSetVarReview(
+			"pause",
+			matchId,
+			String(req.body?.reason || "Revisión del VAR"),
+			req.user.username,
+		);
+	} else if (action === "var-resume") {
+		result = concursoSetVarReview("resume", matchId, "", req.user.username);
+	}
+	if (!result.error) {
+		audit(req, `concurso.${action}`, matchId || "", String(req.body?.reason || "").slice(0, 120));
+	}
+	return concursoBack(res, result, action);
+});
+
 // El cliente Eaglercraft es un HTML de ~36 MB; cachearlo evita descargarlo
 // entero en cada visita sin impedir actualizarlo con una recarga forzada.
 app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, res) => {
-	res.set("Cache-Control", "public, max-age=3600");
+	res.set("Cache-Control", "public, max-age=0, must-revalidate");
 	res.type("html").sendFile(
 		path.join(__dirname, "public/games/vendor/eaglercraft/index.html"),
 	);
 });
 
+app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (req, res) => {
+	res.set("Cache-Control", "public, max-age=0, must-revalidate");
+	res.type("html").sendFile(
+		path.join(__dirname, "public/games/vendor/eaglercraft-fly/index.html"),
+	);
+});
+
 const EAGLER_SNAPSHOT_DIR = path.join(__dirname, "data", "eaglercraft", "worlds");
+const EAGLER_PRIVATE_OWNER = String(process.env.EAGLER_PRIVATE_OWNER || "eric").toLowerCase();
 
-function eaglerSnapshotFile(username) {
-	const key = crypto
-		.createHash("sha256")
-		.update(String(username || "").toLowerCase())
-		.digest("hex");
-	return path.join(EAGLER_SNAPSHOT_DIR, key + ".json");
-}
-
-// Serialización estable: el orden de las claves no cambia la versión.
-function stableStringify(value) {
-	if (value === null || typeof value !== "object") return JSON.stringify(value);
-	if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-	const keys = Object.keys(value).sort();
-	return `{${keys
-		.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
-		.join(",")}}`;
-}
-
-// La versión no incluye savedAt: dos capturas del mismo mundo deben coincidir.
-function snapshotVersion(data) {
-	const canonical = stableStringify({
-		version: data.version,
-		db: data.db,
-		schemaVersion: data.schemaVersion,
-		stores: data.stores,
-	});
-	return crypto.createHash("sha256").update(canonical).digest("hex");
-}
-
-function snapshotMetaFile(file) {
-	return file + ".meta.json";
-}
-
-function readSnapshotMeta(file) {
+// Los mundos singleplayer se comparten entre todas las cuentas. Al arrancar,
+// si aún no existe la copia compartida, se fusionan los snapshots por cuenta
+// (conservando los antiguos) y se renombran los mundos con nombres repetidos.
+let sharedWorldsMigratedLogged = false;
+function eaglerSnapshotFile() {
+	const file = sharedSnapshotFile(EAGLER_SNAPSHOT_DIR);
+	if (fs.existsSync(file)) return file;
 	try {
-		return JSON.parse(fs.readFileSync(snapshotMetaFile(file), "utf8"));
+		const shared = ensureSharedSnapshot(EAGLER_SNAPSHOT_DIR, {
+			priorityOwner: EAGLER_PRIVATE_OWNER,
+			users: listUsers(),
+		});
+		if (shared.migrated && !sharedWorldsMigratedLogged) {
+			sharedWorldsMigratedLogged = true;
+			console.log(
+				`[eaglercraft] mundos compartidos: ${shared.worlds?.length || 0} mundos desde ${shared.sources?.length || 0} cuentas`,
+			);
+		}
+	} catch (err) {
+		console.error("[eaglercraft] no se pudieron preparar los mundos compartidos:", err.message);
+	}
+	return file;
+}
+eaglerSnapshotFile();
+
+// Historial de deltas entre versiones de la biblioteca compartida. Permite
+// que un cliente que ya tiene una versión antigua descargue solo lo cambiado
+// en vez de los 18 MB completos.
+const EAGLER_DELTA_DIR = path.join(EAGLER_SNAPSHOT_DIR, "deltas");
+const EAGLER_DELTA_MAX_FILES = 150;
+const EAGLER_DELTA_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const EAGLER_DELTA_MAX_CHAIN_BYTES = 8 * 1024 * 1024;
+const EAGLER_DELTA_MAX_CHAIN_STEPS = 64;
+const EAGLER_VERSION_RE = /^[a-f0-9]{64}$/;
+
+function eaglerDeltaFile(from, to) {
+	return path.join(EAGLER_DELTA_DIR, `${from}_${to}.json`);
+}
+
+async function pruneEaglerDeltas() {
+	let names = [];
+	try {
+		names = await fs.promises.readdir(EAGLER_DELTA_DIR);
+	} catch {
+		return;
+	}
+	const entries = [];
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const file = path.join(EAGLER_DELTA_DIR, name);
+		try {
+			const stat = await fs.promises.stat(file);
+			entries.push({ file, mtime: stat.mtimeMs });
+		} catch {}
+	}
+	entries.sort((a, b) => b.mtime - a.mtime);
+	const now = Date.now();
+	for (let i = 0; i < entries.length; i++) {
+		if (i < EAGLER_DELTA_MAX_FILES && now - entries[i].mtime < EAGLER_DELTA_MAX_AGE_MS) {
+			continue;
+		}
+		await fs.promises.unlink(entries[i].file).catch(() => {});
+	}
+}
+
+async function rememberEaglerDelta(fromSnapshot, fromVersion, toSnapshot, toVersion) {
+	if (
+		!EAGLER_VERSION_RE.test(String(fromVersion || "")) ||
+		!EAGLER_VERSION_RE.test(String(toVersion || "")) ||
+		fromVersion === toVersion
+	) {
+		return;
+	}
+	try {
+		const delta = snapshotRecordDelta(fromSnapshot, toSnapshot);
+		if (!delta || (!delta.puts.length && !delta.deletes.length)) return;
+		const payload = JSON.stringify({
+			from: fromVersion,
+			to: toVersion,
+			at: new Date().toISOString(),
+			puts: delta.puts,
+			deletes: delta.deletes,
+		});
+		if (Buffer.byteLength(payload) > 6 * 1024 * 1024) return;
+		await fs.promises.mkdir(EAGLER_DELTA_DIR, { recursive: true, mode: 0o700 });
+		const file = eaglerDeltaFile(fromVersion, toVersion);
+		const tmp = file + ".tmp";
+		await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+		await fs.promises.rename(tmp, file);
+		await pruneEaglerDeltas();
+	} catch (err) {
+		console.warn("[eaglercraft] no se pudo guardar el delta:", err.message);
+	}
+}
+
+async function findEaglerDeltaChain(have, current) {
+	if (!EAGLER_VERSION_RE.test(have) || !EAGLER_VERSION_RE.test(current)) return null;
+	let names;
+	try {
+		names = await fs.promises.readdir(EAGLER_DELTA_DIR);
 	} catch {
 		return null;
 	}
-}
-
-function snapshotUpdatedAt(file, meta) {
-	if (meta?.updatedAt) return meta.updatedAt;
-	try {
-		return fs.statSync(file).mtime.toISOString();
-	} catch {
-		return "";
+	const byFrom = new Map();
+	for (const name of names) {
+		if (!name.endsWith(".json")) continue;
+		const base = name.slice(0, -5);
+		if (base.length !== 129 || base[64] !== "_") continue;
+		const from = base.slice(0, 64);
+		const to = base.slice(65);
+		if (!EAGLER_VERSION_RE.test(from) || !EAGLER_VERSION_RE.test(to)) continue;
+		byFrom.set(from, { to, file: path.join(EAGLER_DELTA_DIR, name) });
 	}
+	const deltas = [];
+	let cursor = have;
+	let bytes = 0;
+	for (let step = 0; step < EAGLER_DELTA_MAX_CHAIN_STEPS; step++) {
+		const next = byFrom.get(cursor);
+		if (!next) return null;
+		let raw;
+		try {
+			raw = await fs.promises.readFile(next.file, "utf8");
+		} catch {
+			return null;
+		}
+		bytes += Buffer.byteLength(raw);
+		if (bytes > EAGLER_DELTA_MAX_CHAIN_BYTES) return null;
+		try {
+			deltas.push(JSON.parse(raw));
+		} catch {
+			return null;
+		}
+		cursor = next.to;
+		if (cursor === current) return { deltas, version: current };
+	}
+	return null;
 }
 
-app.get("/api/eaglercraft/snapshot/meta", (req, res) => {
+app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
 	res.set("Cache-Control", "no-store");
 	const file = eaglerSnapshotFile(req.user.username);
 	if (!fs.existsSync(file)) return res.json({ empty: true });
 	try {
-		const stat = fs.statSync(file);
-		const data = JSON.parse(fs.readFileSync(file, "utf8"));
+		const stat = await fs.promises.stat(file);
 		const meta = readSnapshotMeta(file) || {};
-		res.json({
-			version: snapshotVersion(data),
-			updatedAt: snapshotUpdatedAt(file, meta),
-			savedBy: meta.savedBy || "",
-			size: stat.size,
-		});
+		let version = meta.version || "";
+		let savedBy = meta.savedBy || "";
+		let updatedAt = meta.updatedAt || stat.mtime.toISOString();
+		if (!version) {
+			const raw = await fs.promises.readFile(file, "utf8");
+			const data = JSON.parse(raw);
+			version = snapshotVersion(data);
+			updatedAt = stat.mtime.toISOString();
+		}
+		res.json({ version, updatedAt, savedBy, size: stat.size });
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-meta", message: err.message });
 	}
 });
 
-app.get("/api/eaglercraft/snapshot", (req, res) => {
+app.get("/api/eaglercraft/snapshot", async (req, res) => {
 	try {
 		const file = eaglerSnapshotFile(req.user.username);
 		res.set("Cache-Control", "no-store");
 		res.set("X-Eaglercraft-User", req.user.username);
 		if (!fs.existsSync(file)) return res.json({ empty: true });
-		const stat = fs.statSync(file);
+		const stat = await fs.promises.stat(file);
 		if (!stat.isFile() || stat.size > 64 * 1024 * 1024) {
 			return res.json({ empty: true });
 		}
-		const raw = fs.readFileSync(file, "utf8");
-		const data = JSON.parse(raw);
 		const meta = readSnapshotMeta(file) || {};
-		const version = snapshotVersion(data);
+		let version = meta.version || "";
+		if (!version) {
+			const raw = await fs.promises.readFile(file, "utf8");
+			const data = JSON.parse(raw);
+			version = snapshotVersion(data);
+		}
 		res.set("ETag", `"${version}"`);
 		res.set("X-Eaglercraft-Version", version);
-		res.set("X-Eaglercraft-Updated-At", snapshotUpdatedAt(file, meta));
+		res.set("X-Eaglercraft-Updated-At", meta.updatedAt || stat.mtime.toISOString());
 		if (meta.savedBy) res.set("X-Eaglercraft-Saved-By", meta.savedBy);
 		const ifNoneMatch = String(req.get("If-None-Match") || "").replace(/^"|"$/g, "");
 		if (ifNoneMatch && ifNoneMatch === version) return res.status(304).end();
-		res.type("application/json").send(raw);
+		const haveVersion = String(req.get("X-Eaglercraft-Have-Version") || "").trim();
+		if (EAGLER_VERSION_RE.test(haveVersion) && haveVersion !== version) {
+			const chain = await findEaglerDeltaChain(haveVersion, version);
+			if (chain) {
+				res.set("X-Eaglercraft-Delta-Chain", "1");
+				res.set("X-Eaglercraft-Version", version);
+				res.set("X-Eaglercraft-Updated-At", meta.updatedAt || stat.mtime.toISOString());
+				return res.json({
+					deltaChain: true,
+					baseVersion: haveVersion,
+					version,
+					deltas: chain.deltas,
+				});
+			}
+		}
+		res.type("application/json");
+		res.sendFile(file, (err) => {
+			if (!err || res.headersSent) return;
+			try {
+				res.status(500).json({ error: "snapshot-read", message: err.message });
+			} catch {}
+		});
 	} catch (err) {
-		res.status(500).json({ error: "snapshot-read", message: err.message });
+		try {
+			res.status(500).json({ error: "snapshot-read", message: err.message });
+		} catch {}
 	}
 });
 
-app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
+// Serializa las escrituras de la biblioteca compartida: dos pestañas pueden
+// mandar un delta a la vez y no queremos que una pise a la otra.
+let eaglerWriteChain = Promise.resolve();
+function withEaglerSnapshotLock(task) {
+	const run = eaglerWriteChain.then(task, task);
+	eaglerWriteChain = run.catch(() => {});
+	return run;
+}
+
+async function writeEaglerSnapshot(file, snapshot, savedBy) {
+	// Se guarda en la misma forma canónica que produce el cliente al fusionar:
+	// así su hash local coincide con el del servidor y puede usar deltas.
+	const normalized = normalizeSnapshot(snapshot);
+	const payload = JSON.stringify(normalized);
+	if (Buffer.byteLength(payload) > 60 * 1024 * 1024) {
+		const err = new Error("snapshot-too-large");
+		err.status = 413;
+		throw err;
+	}
+	const nextVersion = snapshotVersion(normalized);
+	const tmp = file + ".tmp";
+	await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+	// La copia de seguridad completa es cara (18 MB): basta con refrescarla
+	// de vez en cuando, no en cada autoguardado.
+	try {
+		const bak = file + ".bak";
+		let backup = true;
+		try {
+			const stat = await fs.promises.stat(bak);
+			backup = Date.now() - stat.mtimeMs > 10 * 60 * 1000;
+		} catch {}
+		if (backup && fs.existsSync(file)) await fs.promises.copyFile(file, bak);
+	} catch {}
+	await fs.promises.rename(tmp, file);
+	const now = new Date().toISOString();
+	const meta = {
+		version: nextVersion,
+		updatedAt: now,
+		savedBy: String(savedBy || "").slice(0, 80),
+		size: Buffer.byteLength(payload),
+	};
+	await fs.promises.writeFile(snapshotMetaFile(file), JSON.stringify(meta), { mode: 0o600 });
+	return { version: nextVersion, updatedAt: now, size: meta.size, snapshot: normalized };
+}
+
+async function handleEaglerSnapshotDelta(req, res) {
+	const delta = req.body;
+	if (
+		!delta ||
+		delta.version !== 1 ||
+		delta.delta !== true ||
+		typeof delta.db !== "string" ||
+		!Array.isArray(delta.puts) ||
+		!Array.isArray(delta.deletes)
+	) {
+		return res.status(400).json({ error: "invalid-delta" });
+	}
+	const file = eaglerSnapshotFile(req.user.username);
+	const base = String(delta.baseVersion || "").trim();
+	return withEaglerSnapshotLock(async () => {
+		try {
+			if (!fs.existsSync(file)) {
+				res.set("X-Eaglercraft-Version", "");
+				return res.status(409).json({ error: "conflict", version: "" });
+			}
+			const raw = await fs.promises.readFile(file, "utf8");
+			let current;
+			try {
+				current = JSON.parse(raw);
+			} catch {
+				return res.status(500).json({ error: "snapshot-corrupt" });
+			}
+			const meta = readSnapshotMeta(file) || {};
+			const currentVersion = meta.version || snapshotVersion(current);
+			if (!base || base !== currentVersion) {
+				res.set("X-Eaglercraft-Version", currentVersion);
+				return res.status(409).json({
+					error: "conflict",
+					version: currentVersion,
+					updatedAt: snapshotUpdatedAt(file, meta),
+				});
+			}
+			if (delta.db !== current.db) {
+				return res.status(400).json({ error: "delta-db" });
+			}
+			if (
+				delta.schemaVersion !== undefined &&
+				Number(delta.schemaVersion) !== Number(current.schemaVersion)
+			) {
+				return res.status(400).json({ error: "delta-schema" });
+			}
+			const result = applySnapshotDelta(current, delta);
+			if (result.error) return res.status(400).json({ error: result.error });
+			if (!hasWorldFiles(result.snapshot)) {
+				return res.status(400).json({ error: "invalid-snapshot" });
+			}
+			const version = snapshotVersion(result.snapshot);
+			const written = await writeEaglerSnapshot(
+				file,
+				result.snapshot,
+				req.get("X-Eaglercraft-Client"),
+			);
+			await rememberEaglerDelta(current, currentVersion, written.snapshot, written.version);
+			res.set("X-Eaglercraft-Version", written.version);
+			res.set("X-Eaglercraft-Updated-At", written.updatedAt);
+			res.json({ ok: true, delta: true, version: written.version, updatedAt: written.updatedAt });
+		} catch (err) {
+			res.status(err.status || 500).json({ error: "snapshot-write", message: err.message });
+		}
+	});
+}
+
+app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
+	if (req.body && req.body.delta === true) {
+		return handleEaglerSnapshotDelta(req, res);
+	}
 	const snapshot = req.body;
 	if (
 		!snapshot ||
@@ -6030,20 +7253,18 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 	) {
 		return res.status(400).json({ error: "invalid-snapshot" });
 	}
-	let payload;
+	let version;
 	try {
-		payload = JSON.stringify(snapshot);
+		if (!hasWorldFiles(snapshot)) {
+			return res.status(400).json({ error: "invalid-snapshot" });
+		}
+		version = snapshotVersion(snapshot);
 	} catch {
 		return res.status(400).json({ error: "invalid-snapshot" });
 	}
-	if (payload.length > 60 * 1024 * 1024) {
-		return res.status(413).json({ error: "snapshot-too-large" });
-	}
 	try {
-		fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
+		await fs.promises.mkdir(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
 		const file = eaglerSnapshotFile(req.user.username);
-		const metaFile = snapshotMetaFile(file);
-		const version = snapshotVersion(snapshot);
 		const force = String(req.get("X-Eaglercraft-Force") || "") === "1";
 		const baseVersion = String(
 			req.get("X-Eaglercraft-Base-Version") || req.get("If-Match") || "",
@@ -6051,64 +7272,83 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, (req, res) => {
 			.replace(/^"|"$/g, "")
 			.trim();
 
-		let currentVersion = "";
-		let currentMeta = null;
-		if (fs.existsSync(file)) {
-			try {
-				currentVersion = snapshotVersion(JSON.parse(fs.readFileSync(file, "utf8")));
-				currentMeta = readSnapshotMeta(file);
-			} catch {}
-		}
+		await withEaglerSnapshotLock(async () => {
+			let currentVersion = "";
+			let currentMeta = readSnapshotMeta(file);
+			if (currentMeta?.version && fs.existsSync(file)) {
+				currentVersion = currentMeta.version;
+			} else if (fs.existsSync(file)) {
+				try {
+					const raw = await fs.promises.readFile(file, "utf8");
+					currentVersion = snapshotVersion(JSON.parse(raw));
+					currentMeta = readSnapshotMeta(file);
+				} catch {}
+			}
 
-		if (currentVersion && currentVersion === version) {
-			res.set("X-Eaglercraft-Version", version);
-			return res.json({
+			if (currentVersion && currentVersion === version) {
+				res.set("X-Eaglercraft-Version", version);
+				return res.json({
+					ok: true,
+					unchanged: true,
+					version,
+					updatedAt: snapshotUpdatedAt(file, currentMeta),
+				});
+			}
+
+			if (
+				!force &&
+				currentVersion !== version &&
+				baseVersion !== "*" &&
+				baseVersion !== currentVersion
+			) {
+				res.set("X-Eaglercraft-Version", currentVersion);
+				return res.status(409).json({
+					error: "conflict",
+					version: currentVersion,
+					updatedAt: snapshotUpdatedAt(file, currentMeta),
+				});
+			}
+
+			console.log(
+				"[eaglercraft] snapshot POST",
+				req.user.username,
+				snapshot.stores.reduce((total, store) => total + (store.records?.length || 0), 0),
+				"registros",
+			);
+			let previousSnapshot = null;
+			if (currentVersion && fs.existsSync(file)) {
+				try {
+					previousSnapshot = JSON.parse(await fs.promises.readFile(file, "utf8"));
+				} catch {}
+			}
+			const written = await writeEaglerSnapshot(
+				file,
+				snapshot,
+				req.get("X-Eaglercraft-Client"),
+			);
+			if (previousSnapshot) {
+				await rememberEaglerDelta(
+					previousSnapshot,
+					currentVersion,
+					written.snapshot,
+					written.version,
+				);
+			}
+			res.set("ETag", `"${written.version}"`);
+			res.set("X-Eaglercraft-Version", written.version);
+			res.set("X-Eaglercraft-Updated-At", written.updatedAt);
+			res.json({
 				ok: true,
-				unchanged: true,
-				version,
-				updatedAt: snapshotUpdatedAt(file, currentMeta),
+				unchanged: false,
+				version: written.version,
+				updatedAt: written.updatedAt,
+				savedBy: String(req.get("X-Eaglercraft-Client") || "").slice(0, 80),
 			});
-		}
-
-		if (!force && currentVersion !== version && baseVersion !== "*" && baseVersion !== currentVersion) {
-			res.set("X-Eaglercraft-Version", currentVersion);
-			return res.status(409).json({
-				error: "conflict",
-				version: currentVersion,
-				updatedAt: snapshotUpdatedAt(file, currentMeta),
-			});
-		}
-
-		res.set("X-Eaglercraft-Version", version);
-
-		const tmp = file + ".tmp";
-		console.log("[eaglercraft] snapshot POST", req.user.username, Buffer.byteLength(payload));
-		fs.writeFileSync(tmp, payload, { mode: 0o600 });
-		if (fs.existsSync(file)) {
-			try {
-				fs.copyFileSync(file, file + ".bak");
-			} catch {}
-		}
-		fs.renameSync(tmp, file);
-		const now = new Date().toISOString();
-		const meta = {
-			version,
-			updatedAt: now,
-			savedBy: String(req.get("X-Eaglercraft-Client") || "").slice(0, 80),
-			size: Buffer.byteLength(payload),
-		};
-		fs.writeFileSync(metaFile, JSON.stringify(meta), { mode: 0o600 });
-		res.set("ETag", `"${version}"`);
-		res.set("X-Eaglercraft-Updated-At", now);
-		res.json({
-			ok: true,
-			unchanged: false,
-			version,
-			updatedAt: now,
-			savedBy: meta.savedBy,
 		});
 	} catch (err) {
-		res.status(500).json({ error: "snapshot-write", message: err.message });
+		if (!res.headersSent) {
+			res.status(err.status || 500).json({ error: "snapshot-write", message: err.message });
+		}
 	}
 });
 
@@ -6402,7 +7642,9 @@ app.get("/bookmarks", requireFeature("bookmarks"), (req, res) => {
 
 function historyFilters(req) {
 	const search = String(req.query.q || "").slice(0, 100);
-	const type = ["url", "search"].includes(String(req.query.type)) ? String(req.query.type) : "";
+	const type = ["url", "game", "search"].includes(String(req.query.type))
+		? String(req.query.type)
+		: "";
 	const fromDate = String(req.query.from || "").slice(0, 10);
 	const toDate = String(req.query.to || "").slice(0, 10);
 	const from = /^\d{4}-\d{2}-\d{2}$/.test(fromDate)
@@ -6466,9 +7708,13 @@ app.get("/history.csv", requireFeature("history"), (req, res) => {
 		if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
 		return `"${text.replaceAll('"', '""')}"`;
 	};
-	const lines = ["fecha,usuario,busqueda,url"];
+	const lines = ["fecha,usuario,busqueda,url,juego"];
 	for (const entry of rows) {
-		lines.push([entry.at, entry.username, entry.query, entry.url].map(csvEscape).join(","));
+		lines.push(
+			[entry.at, entry.username, entry.query, entry.url, entry.game || ""]
+				.map(csvEscape)
+				.join(","),
+		);
 	}
 	res.setHeader("Content-Type", "text/csv; charset=utf-8");
 	res.setHeader(
@@ -7002,6 +8248,8 @@ app.post("/api/admin/announcements", sameOrigin, requireAdmin, (req, res) => {
 			html,
 			active: req.body?.active === "1",
 			author: req.user.username,
+			visibleFrom: req.body?.visibleFrom || null,
+			visibleUntil: req.body?.visibleUntil || null,
 		});
 	} else if (action === "update") {
 		result = updateAnnouncement(id, {
@@ -7009,6 +8257,8 @@ app.post("/api/admin/announcements", sameOrigin, requireAdmin, (req, res) => {
 			html,
 			active: req.body?.active === "1",
 			resetSeen: req.body?.resetSeen === "1",
+			visibleFrom: req.body?.visibleFrom || null,
+			visibleUntil: req.body?.visibleUntil || null,
 		});
 	} else if (action === "delete") {
 		result = deleteAnnouncement(id);
@@ -7082,24 +8332,33 @@ app.post("/api/admin/tokens/:id/revoke", requireAdmin, sameOrigin, (req, res) =>
 	res.redirect(303, "/admin/tokens?ok=revoked");
 });
 
-app.get("/admin/security", requireAdmin, (req, res) => {
+app.get("/admin/security", requireAdmin, async (req, res) => {
 	const includeDismissed = req.query.all === "1";
 	const notices = {
 		banned: "Bloqueo aplicado.",
 		unbanned: "Bloqueo retirado.",
 		dismissed: "Alerta descartada.",
+		jev: "Evaluación de Jev actualizada.",
 	};
 	const errors = {
 		"invalid-ip": "La IP no es válida.",
 		notfound: "Esa IP o alerta ya no existe.",
 		"self-ban": "No puedes banear tu propio dispositivo, usuario o IP actual.",
+		jev: "No se pudo actualizar la evaluación de Jev.",
 	};
 	touchQuarantineView();
+	const rawAlerts = listSecurityAlerts({ includeDismissed });
+	const evaluated = await evaluateSecurityAlerts(rawAlerts);
+	const hiddenReviewUsers =
+		req.user.role === "creator" ? [] : [...creatorNameSet()];
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		securityPage({
 			user: req.user,
-			alerts: listSecurityAlerts({ includeDismissed }),
+			alerts: evaluated.alerts,
+			jevStatus: evaluated.status,
+			jevFailures: evaluated.failures,
+			userReview: getUserReviewSummary({ hideUsernames: hiddenReviewUsers }),
 			bans: listBans(),
 			summary: securitySummary(),
 			currentIp: clientIp(req),
@@ -7116,13 +8375,106 @@ app.get("/admin/security", requireAdmin, (req, res) => {
 	);
 });
 
-app.get("/admin/security/alerts/:id", requireAdmin, (req, res) => {
+app.get("/admin/security/review", requireAdmin, (req, res) => {
+	const { date, availableDates, day } = getUserReviewDay(
+		String(req.query.date || ""),
+	);
+	const hidden =
+		req.user.role === "creator" ? new Set() : creatorNameSet();
+	if (day?.users) {
+		for (const name of Object.keys(day.users)) {
+			if (hidden.has(String(name).toLowerCase())) delete day.users[name];
+		}
+		const visibleEntries = Object.values(day.users);
+		day.total = visibleEntries.length;
+		day.completed = visibleEntries.filter((entry) => entry?.status === "ok").length;
+		day.failed = visibleEntries.filter((entry) => entry?.status !== "ok").length;
+	}
+	const notices = {
+		reviewed: "Revisión con Jev completada.",
+	};
+	const errors = {
+		"missing-key": "Falta OPENCODE_API_KEY; no se pudo ejecutar la revisión.",
+		notfound: "Ese usuario no existe.",
+		"test-user": "Las cuentas de prueba no se revisan con Jev.",
+		busy: "Ya se está revisando ese usuario.",
+		run: "No se pudo completar la revisión con Jev.",
+	};
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		userReviewPage({
+			user: req.user,
+			date,
+			availableDates,
+			day,
+			status: getUserReviewStatus(),
+			users: hideCreatorData(
+				req,
+				listUsers().filter((entry) => !entry.testUser),
+				(entry) => entry.username,
+			),
+			notice: notices[req.query.ok] || "",
+			error: errors[req.query.error] || "",
+		}),
+	);
+});
+
+app.post("/api/admin/security/review/run", requireAdmin, sameOrigin, async (req, res) => {
+	const username = String(req.body.username || "").trim();
+	if (!username) return res.redirect(303, "/admin/security/review?error=notfound");
+	try {
+		const result = await runUserReview(username);
+		if (result.ok) {
+			audit(
+				req,
+				"security.user-review.run",
+				result.username,
+				`Jev 1.14 · ${result.entry?.verdict || "ok"}`,
+			);
+			return res.redirect(303, "/admin/security/review?ok=reviewed");
+		}
+		const code =
+			result.error === "missing-key" ||
+			result.error === "notfound" ||
+			result.error === "test-user" ||
+			result.error === "busy"
+				? result.error
+				: "run";
+		if (result.error !== "missing-key") {
+			audit(
+				req,
+				"security.user-review.run",
+				result.username || username,
+				`Error: ${String(result.message || result.error || "desconocido").slice(0, 120)}`,
+			);
+		}
+		return res.redirect(303, `/admin/security/review?error=${code}`);
+	} catch (error) {
+		console.error("Revisión de usuario con Jev:", error?.message || error);
+		return res.redirect(303, "/admin/security/review?error=run");
+	}
+});
+
+app.get("/admin/security/alerts/:id", requireAdmin, async (req, res) => {
 	const alert = listSecurityAlerts({ includeDismissed: true, limit: 1000 }).find(
 		(item) => item.id === req.params.id,
 	);
 	if (!alert) return res.redirect(303, "/admin/security?error=notfound");
+	const evaluated = await evaluateSecurityAlerts([alert], {
+		evaluateDismissed: true,
+	});
+	const notices = { jev: "Evaluación de Jev actualizada." };
+	const errors = { jev: "No se pudo actualizar la evaluación de Jev." };
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(securityAlertPage({ user: req.user, alert }));
+	res.type("html").send(
+		securityAlertPage({
+			user: req.user,
+			alert: evaluated.alerts[0],
+			jevStatus: evaluated.status,
+			notice: notices[req.query.ok] || "",
+			error: errors[req.query.error] || "",
+		}),
+	);
 });
 
 app.post("/api/admin/security/ban", requireAdmin, sameOrigin, (req, res) => {
@@ -7179,6 +8531,31 @@ app.post("/api/admin/security/dismiss", requireAdmin, sameOrigin, (req, res) => 
 	if (result.error) return res.redirect(303, `/admin/security?error=${result.error}`);
 	audit(req, "security.dismiss", String(req.body.id || ""));
 	res.redirect(303, "/admin/security?ok=dismissed");
+});
+
+app.post("/api/admin/security/jev/refresh", requireAdmin, sameOrigin, async (req, res) => {
+	const alertId = String(req.body.id || "").trim();
+	if (alertId) {
+		const alert = listSecurityAlerts({ includeDismissed: true, limit: 1000 }).find(
+			(item) => item.id === alertId,
+		);
+		if (!alert) return res.redirect(303, "/admin/security?error=notfound");
+		const result = await evaluateSecurityAlerts([alert], {
+			force: true,
+			evaluateDismissed: true,
+		});
+		audit(req, "security.jev.refresh", alertId);
+		const outcome = result.failures.length ? "error" : "ok";
+		return res.redirect(
+			303,
+			`/admin/security/alerts/${encodeURIComponent(alertId)}?${outcome}=jev`,
+		);
+	}
+	const alerts = listSecurityAlerts({ includeDismissed: false });
+	const result = await evaluateSecurityAlerts(alerts, { force: true });
+	audit(req, "security.jev.refresh", "", `${alerts.length} alertas`);
+	const outcome = result.failures.length ? "error" : "ok";
+	return res.redirect(303, `/admin/security?${outcome}=jev`);
 });
 
 function monitorSnapshot(req) {
@@ -7256,7 +8633,13 @@ function monitorSnapshot(req) {
 				.sort((a, b) => b.bytes - a.bytes)
 				.slice(0, 8),
 			current: current
-				? { url: current.url || "", query: current.query || "", at: current.at }
+				? {
+						url: current.url || "",
+						query: current.query || "",
+						game: current.game || "",
+						gameId: current.gameId || "",
+						at: current.at,
+					}
 				: null,
 		};
 	}).sort((a, b) => Number(b.online) - Number(a.online) || new Date(b.lastActiveAt) - new Date(a.lastActiveAt));
@@ -7267,6 +8650,8 @@ function monitorSnapshot(req) {
 			username: entry.username,
 			url: entry.url || "",
 			query: entry.query || "",
+			game: entry.game || "",
+			gameId: entry.gameId || "",
 			at: entry.at,
 		}));
 	return {
@@ -7423,10 +8808,11 @@ app.get("/admin/activity", requireStaff, (req, res) => {
 				: "";
 	const error =
 		req.query.error === "forbidden"
-			? "No puedes borrar la actividad del creador."
+			? "No puedes borrar el historial de administradores, del creador ni el tuyo propio."
 			: req.query.error === "notfound"
 				? "Esa entrada ya no existe."
 				: "";
+	const search = String(req.query.q || "").trim().slice(0, 200);
 	const settings = getSettings();
 	const counts = activityCounts();
 	if (req.user.role !== "creator") {
@@ -7434,6 +8820,13 @@ app.get("/admin/activity", requireStaff, (req, res) => {
 		for (const username of Object.keys(counts)) {
 			if (creators.has(username.toLowerCase())) delete counts[username];
 		}
+	}
+	let matchedUsers = search ? activityUsersForSearch({ search }) : [];
+	if (req.user.role !== "creator") {
+		const creators = creatorNameSet();
+		matchedUsers = matchedUsers.filter(
+			(entry) => !creators.has(String(entry.username || "").toLowerCase()),
+		);
 	}
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
@@ -7443,14 +8836,26 @@ app.get("/admin/activity", requireStaff, (req, res) => {
 			counts,
 			activity: hideCreatorData(
 				req,
-				getActivity({ username: filter, limit: 500 }),
+				getActivity({ username: filter, search, limit: 500 }),
 				(e) => e.username,
 			),
 			filter,
+			search,
+			matchedUsers,
 			notice,
 			retention: settings.activityPerUser,
 			activityEnabled: settings.activityEnabled,
 			canManage: isAdminRole(req.user.role),
+			protectedHistory:
+				req.user.role === "creator"
+					? []
+					: listUsers()
+							.filter(
+								(u) =>
+									isAdminRole(u) ||
+									String(u.username).toLowerCase() === String(req.user.username).toLowerCase(),
+							)
+							.map((u) => u.username),
 			notice,
 			error,
 		}),
@@ -7462,7 +8867,14 @@ app.post("/api/admin/activity/:id/delete", requireAdmin, sameOrigin, (req, res) 
 	const wanted = String(req.body.user || "").trim();
 	const suffix = wanted ? `&user=${encodeURIComponent(wanted)}` : "";
 	if (!entry) return res.redirect(303, `/admin/activity?error=notfound${suffix}`);
-	if (getUser(entry.username)?.role === "creator" && req.user.role !== "creator") {
+	const entryUser = getUser(entry.username);
+	const protectedFromAdmin =
+		req.user.role !== "creator" &&
+		(entryUser
+			? isAdminRole(entryUser) ||
+				String(entryUser.username).toLowerCase() === String(req.user.username).toLowerCase()
+			: false);
+	if (protectedFromAdmin) {
 		return res.redirect(303, `/admin/activity?error=forbidden${suffix}`);
 	}
 	const result = deleteActivity(entry.username, entry.id);
@@ -7474,17 +8886,38 @@ app.post("/api/admin/activity/:id/delete", requireAdmin, sameOrigin, (req, res) 
 app.post("/api/admin/activity/clear", requireAdmin, sameOrigin, (req, res) => {
 	const wanted = String(req.body.user || "").trim();
 	const target = wanted ? getUser(wanted) : null;
-	if (target?.role === "creator" && req.user.role !== "creator") {
-		return res.redirect(303, "/admin/activity?error=forbidden");
+	if (target && req.user.role !== "creator") {
+		const isSelf =
+			String(target.username).toLowerCase() === String(req.user.username).toLowerCase();
+		if (isSelf || isAdminRole(target)) {
+			return res.redirect(
+				303,
+				`/admin/activity?error=forbidden&user=${encodeURIComponent(target.username)}`,
+			);
+		}
 	}
 	if (target) {
 		clearActivity(target.username);
 	} else if (req.user.role === "creator") {
 		clearActivity();
 	} else {
-		clearActivityExcept([...creatorNameSet()]);
+		const keep = new Set(creatorNameSet());
+		keep.add(String(req.user.username).toLowerCase());
+		for (const entry of listUsers()) {
+			if (isAdminRole(entry)) keep.add(String(entry.username).toLowerCase());
+		}
+		clearActivityExcept([...keep]);
 	}
-	audit(req, "activity.clear", target ? target.username : "", target ? "historial del usuario" : "todo el historial");
+	audit(
+		req,
+		"activity.clear",
+		target ? target.username : "",
+		target
+			? "historial del usuario"
+			: req.user.role === "creator"
+				? "todo el historial"
+				: "historial de usuarios (sin administradores)",
+	);
 	const suffix = target ? `&user=${encodeURIComponent(target.username)}` : "";
 	res.redirect(303, `/admin/activity?ok=cleared${suffix}`);
 });
@@ -7529,6 +8962,7 @@ app.get("/admin/users.csv", requireAdmin, (req, res) => {
 
 app.get("/admin/activity.csv", requireAdmin, sameSiteRequest, (req, res) => {
 	const wanted = String(req.query.user || "").trim();
+	const search = String(req.query.q || "").trim().slice(0, 200);
 	const target = wanted ? getUser(wanted) : null;
 	if (target?.role === "creator" && req.user.role !== "creator") {
 		return res.status(403).type("text/plain").send("No autorizado.");
@@ -7537,6 +8971,7 @@ app.get("/admin/activity.csv", requireAdmin, sameSiteRequest, (req, res) => {
 		req,
 		getActivity({
 			username: target ? target.username : "",
+			search,
 			limit: 10000,
 		}),
 		(e) => e.username,
@@ -7546,10 +8981,10 @@ app.get("/admin/activity.csv", requireAdmin, sameSiteRequest, (req, res) => {
 		if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
 		return `"${text.replaceAll('"', '""')}"`;
 	};
-	const lines = ["fecha,usuario,busqueda,url"];
+	const lines = ["fecha,usuario,busqueda,url,juego"];
 	for (const entry of rows) {
 		lines.push(
-			[entry.at, entry.username, entry.query, entry.url]
+			[entry.at, entry.username, entry.query, entry.url, entry.game || ""]
 				.map(csvEscape)
 				.join(","),
 		);
@@ -7924,13 +9359,19 @@ app.post("/api/admin/support-ai/test", requireAdmin, sameOrigin, async (req, res
 			timeoutMs: settings.supportAiTimeoutMs,
 			maxPerHour: 10,
 		});
-		audit(req, "support.ai.test", "", result.model || settings.supportAiModel);
+		audit(
+			req,
+			"support.ai.test",
+			"",
+			`${result.model || settings.supportAiModel}${result.classification?.status === "ok" ? ` · Jev: ${result.classification.type}` : ""}`,
+		);
 		res.json({
 			ok: true,
 			reply: result.reply,
 			action: result.action,
 			usage: result.usage,
 			model: result.model,
+			classification: result.classification,
 		});
 	} catch (error) {
 		audit(req, "support.ai.test", "", String(error.message || error).slice(0, 200));
@@ -8404,6 +9845,14 @@ app.get("/admin/system", requireCreator, async (req, res) => {
 			url,
 			backups: listBackups(),
 			notice: ADMIN_OK[String(req.query.ok || "")] || "",
+			error:
+				{
+					"download-password": "Contraseña incorrecta. No se pudo descargar la copia.",
+					"download-notfound": "La copia seleccionada ya no existe.",
+					"restore-confirm": "Confirmación incorrecta. Escribe RESTAURAR.",
+					"restore-password": "Contraseña incorrecta. No se pudo restaurar la copia.",
+					"restore-invalid": "Copia no válida o inexistente.",
+				}[String(req.query.error || "")] || "",
 		}),
 	);
 });
@@ -8412,10 +9861,10 @@ app.post("/api/admin/backup/download", requireAdmin, sameOrigin, async (req, res
 	const name = String(req.body.name || "");
 	const password = String(req.body.password || "");
 	if (!(await verifyUserPassword(req.user.username, password))) {
-		return res.status(403).type("text/plain").send("Contraseña incorrecta.");
+		return res.redirect(303, "/admin/system?error=download-password");
 	}
 	const full = backupPath(name);
-	if (!full) return res.status(404).type("text/plain").send("Copia no encontrada.");
+	if (!full) return res.redirect(303, "/admin/system?error=download-notfound");
 	audit(req, "backup.download", path.basename(full));
 	res.download(full, path.basename(full));
 });
@@ -8431,13 +9880,13 @@ app.post("/api/admin/backup/restore", requireAdmin, sameOrigin, async (req, res)
 	const password = String(req.body.password || "");
 	const confirm = String(req.body.confirm || "");
 	if (confirm !== "RESTAURAR") {
-		return res.status(400).type("html").send("Confirmación incorrecta. Escribe RESTAURAR.");
+		return res.redirect(303, "/admin/system?error=restore-confirm");
 	}
 	if (!(await verifyUserPassword(req.user.username, password))) {
-		return res.status(403).type("html").send("Contraseña incorrecta.");
+		return res.redirect(303, "/admin/system?error=restore-password");
 	}
 	const result = restoreBackup(name);
-	if (result.error) return res.status(400).type("html").send("Copia no válida o inexistente.");
+	if (result.error) return res.redirect(303, "/admin/system?error=restore-invalid");
 	audit(req, "backup.restore", name);
 	res
 		.status(200)
@@ -8454,13 +9903,23 @@ app.post("/api/admin/users", requireAdmin, sameOrigin, (req, res) => {
 			return res.redirect(303, "/admin?error=forbidden");
 		}
 	}
+	const testUser =
+		req.body.testUser === "1" ||
+		req.body.testUser === "on" ||
+		req.body.testUser === true;
 	const result = createUser(
 		req.body.username,
 		String(req.body.password || ""),
 		roles,
+		{ testUser },
 	);
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
-	audit(req, "user.create", result.user.username, `roles: ${roles.join(", ")}`);
+	audit(
+		req,
+		"user.create",
+		result.user.username,
+		`roles: ${roles.join(", ")}${testUser ? " · cuenta de prueba (sandbox)" : ""}`,
+	);
 	res.redirect(303, "/admin?ok=created");
 });
 
@@ -9135,6 +10594,7 @@ function shutdown() {
 	flushUsage();
 	flushAgenda();
 	flushAnnouncements();
+	flushConcurso();
 	flushPush();
 	flushAccessTokens();
 	process.exit(0);
@@ -9142,11 +10602,100 @@ function shutdown() {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
+async function handleConcursoEvent(raw) {
+	const event = raw?.event || raw;
+	if (!event?.type) return;
+	const state = getConcursoState();
+	const match =
+		state.matches.find((item) => item.id === event.matchId) ||
+		state.matches.find((item) => item.id === state.currentMatchId) ||
+		null;
+	if (event.type === "match-called" && match) {
+		const deadline = state.format.entryMinutes || 5;
+		const body = `Tienes ${deadline} minutos para entrar en Multijugador → Torneo Pvp.`;
+		for (const player of [match.playerA, match.playerB].filter(Boolean)) {
+			sendToUser(player, {
+				title: "Torneo Pvp · te toca",
+				body,
+				icon: "/icon.png",
+				url: "/concurso",
+				tag: `concurso-${match.id}`,
+			}).catch(() => {});
+		}
+		await rconBroadcast(
+			`[Torneo Pvp] Combate: ${match.playerA} vs ${match.playerB}. Entra en Multijugador → Torneo Pvp.`,
+		).catch(() => {});
+		for (const player of [match.playerA, match.playerB].filter(Boolean)) {
+			rconTitle(player, "Te toca", `${match.playerA} vs ${match.playerB}`).catch(() => {});
+		}
+	}
+	if (event.type === "round-started" && match) {
+		const label = MODIFIERS[event.modifier]?.label || event.modifier || "";
+		await rconBroadcast(
+			`[Torneo Pvp] ${match.playerA} vs ${match.playerB} · Asalto ${event.round}${label ? ` · ${label}` : ""}`,
+		).catch(() => {});
+		for (const player of [match.playerA, match.playerB].filter(Boolean)) {
+			rconTitle(player, `Asalto ${event.round}`, label).catch(() => {});
+		}
+	}
+	if (event.type === "tournament-started" && state.automation?.autoAnnounce !== false) {
+		await rconBroadcast(
+			"[Torneo Pvp] El torneo ha comenzado. Entra en Multijugador → Torneo Pvp.",
+		).catch(() => {});
+	}
+	if (event.type === "tournament-finished" && state.automation?.autoAnnounce !== false) {
+		await rconBroadcast(`[Torneo Pvp] Campeón: ${event.champion || "por decidir"}.`).catch(() => {});
+		createAnnouncement({
+			title: `${state.name} · campeón`,
+			html: `<p>El campeón del <strong>${state.name}</strong> es <strong>${event.champion || "por decidir"}</strong>.</p><p><a href="/concurso">Ver el torneo</a></p>`,
+			active: true,
+			author: "sistema",
+		});
+	}
+	if (event.type === "round-timeout") {
+		await rconBroadcast(
+			`[Torneo Pvp] Tiempo agotado en el asalto ${event.round}. El staff decide.`,
+		).catch(() => {});
+	}
+	if (event.type === "entry-timeout") {
+		await rconBroadcast(
+			"[Torneo Pvp] Nadie se presentó al combate. El staff decide.",
+		).catch(() => {});
+	}
+	if (event.type === "schedule-reflowed") {
+		await rconBroadcast(
+			"[Torneo Pvp] El horario se ha reajustado. Consulta tu agenda.",
+		).catch(() => {});
+	}
+	if (event.type === "start-blocked") {
+		console.warn("[concurso] inicio bloqueado:", event.reason);
+	}
+}
+
+let concursoTicking = false;
+async function tickConcurso() {
+	if (concursoTicking) return;
+	concursoTicking = true;
+	try {
+		const live = getConcursoLive().live;
+		const events = concursoTick(Date.now(), live?.available ? live : null);
+		for (const event of events) await handleConcursoEvent(event);
+	} catch (err) {
+		console.error("[concurso] tick:", err.message);
+	} finally {
+		concursoTicking = false;
+	}
+}
+setInterval(tickConcurso, 15_000).unref();
+setTimeout(tickConcurso, 5_000).unref();
+
 const EAGLER_HOST = process.env.EAGLER_HOST || "127.0.0.1";
 const EAGLER_PORT = Number(process.env.EAGLER_PORT) || 25565;
 const EAGLER_PRIVATE_HOST = process.env.EAGLER_PRIVATE_HOST || "192.168.1.250";
 const EAGLER_PRIVATE_PORT = Number(process.env.EAGLER_PRIVATE_PORT) || 25566;
-const EAGLER_PRIVATE_OWNER = String(process.env.EAGLER_PRIVATE_OWNER || "eric").toLowerCase();
+const EAGLER_CONCURSO_HOST =
+	process.env.EAGLER_CONCURSO_HOST || "192.168.1.250";
+const EAGLER_CONCURSO_PORT = Number(process.env.EAGLER_CONCURSO_PORT) || 25567;
 const EAGLER_PRIVATE_USERS_FILE = path.join(
 	__dirname,
 	"data",
@@ -9319,6 +10868,14 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 	const session = getSession(req);
 	const settings = getSettings();
 	const currentUser = session ? getUser(session.username) : null;
+	if (session?.testUser || currentUser?.testUser) {
+		rejectUpgrade(
+			socket,
+			"403 Forbidden",
+			"Las cuentas de prueba no tienen acceso a servidores reales",
+		);
+		return;
+	}
 	if (
 		!session ||
 		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||
@@ -9358,6 +10915,18 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 		return;
 	}
 
+	let concursoKind = "";
+	if (options.concurso) {
+		concursoKind = concursoAccessKind(
+			session.username,
+			currentUser?.role || session.role,
+		);
+		if (concursoKind === "blocked") {
+			rejectUpgrade(socket, "403 Forbidden", "El torneo aún no ha empezado");
+			return;
+		}
+	}
+
 	const targetHost = options.host || EAGLER_HOST;
 	const targetPort = options.port || EAGLER_PORT;
 	const upstream = net.connect(targetPort, targetHost, () => {
@@ -9374,7 +10943,8 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 				lower === "authorization" ||
 				lower === "proxy-connection" ||
 				lower === "x-proxy-user" ||
-				lower === "x-proxy-role"
+				lower === "x-proxy-role" ||
+				lower === "x-proxy-concurso"
 			) {
 				continue;
 			}
@@ -9387,6 +10957,7 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 			.slice(0, 64);
 		headers.push(`X-Proxy-User: ${proxyUser}`);
 		headers.push(`X-Proxy-Role: ${eaglerRole(currentUser)}`);
+		if (concursoKind) headers.push(`X-Proxy-Concurso: ${concursoKind}`);
 		upstream.write(`GET / HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`);
 		if (head && head.length) upstream.write(head);
 		upstream.pipe(socket);
@@ -9421,6 +10992,14 @@ server.on("upgrade", (req, socket, head) => {
 		});
 		return;
 	}
+	if (req.url && req.url.startsWith("/eagler-concurso/")) {
+		handleEaglerUpgrade(req, socket, head, {
+			concurso: true,
+			host: EAGLER_CONCURSO_HOST,
+			port: EAGLER_CONCURSO_PORT,
+		});
+		return;
+	}
 	if (req.url && req.url.startsWith("/eagler/")) {
 		handleEaglerUpgrade(req, socket, head);
 		return;
@@ -9446,6 +11025,11 @@ server.on("upgrade", (req, socket, head) => {
 	const session = getSession(req);
 	const settings = getSettings();
 	const currentUser = session ? getUser(session.username) : null;
+	if (session?.testUser || currentUser?.testUser) {
+		socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+		socket.destroy();
+		return;
+	}
 	if (
 		!session ||
 		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||

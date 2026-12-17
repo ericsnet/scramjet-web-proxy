@@ -21,7 +21,10 @@ README.local.md
 .backup-eaglercraft-*/
 eaglercraft-plugin/target/
 eaglercraft-roles-plugin/target/
+eaglercraft-concurso-plugin/target/
 eaglercraft-roles-plugin/libs/*
 !eaglercraft-roles-plugin/libs/README.md
 
 __pycache__/
+
+.rcon

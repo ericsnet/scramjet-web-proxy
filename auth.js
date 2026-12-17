@@ -23,8 +23,8 @@ export function isSecureRequest(req) {
 }
 const LEGACY_SESSION_COOKIE = "pw_session";
 const HEARTBEAT_PATH =
-	/^\/(?:api\/(?:chat\/(?:notifications|messages|channels|unread|read|typing)|me|lang|config|admin\/(?:monitor|traffic)))$/;
-const HEARTBEAT_ANY_METHOD = /^\/api\/chat\/read$/;
+	/^\/(?:api\/(?:chat\/(?:notifications|messages|channels|unread|read|typing)|me|lang|config|admin\/(?:monitor|traffic)|screen\/(?:users|frame)))$/;
+const HEARTBEAT_ANY_METHOD = /^\/(?:api\/chat\/read|api\/screen\/presence(?:\/leave)?)$/;
 
 function isHeartbeatRequest(req) {
 	const path = req.path || "";
@@ -167,6 +167,7 @@ function migrateUsers() {
 			groupOnboarded: false,
 			groupRules: true,
 			mfa: null,
+			testUser: false,
 		};
 		for (const [key, value] of Object.entries(defaults)) {
 			if (user[key] === undefined) {
@@ -238,6 +239,7 @@ function seedIfNeeded() {
 			lang: "",
 			schedule: null,
 			mfa: null,
+			testUser: false,
 		};
 	}
 	save();
@@ -311,6 +313,7 @@ export function listUsers() {
 				notify: normalizeNotify(u.notify),
 				schedule: u.schedule || null,
 				mfaEnabled: !!u.mfa?.enabled,
+				testUser: !!u.testUser,
 				mustChangePassword: !!u.mustChangePassword,
 				createdAt: u.createdAt,
 				lastLoginAt: u.lastLoginAt || null,
@@ -331,6 +334,7 @@ export function listUserChatMeta() {
 			username,
 			role: user.role,
 			roles: Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role],
+			testUser: !!user.testUser,
 			icon: avatarInfo(username),
 		};
 	});
@@ -394,7 +398,7 @@ export function validatePassword(password) {
 	return typeof password === "string" && password.length >= 8 && password.length <= 128;
 }
 
-export function createUser(username, password, role) {
+export function createUser(username, password, role, { testUser = false } = {}) {
 	const name = String(username || "").trim();
 	if (!validateUsername(name)) return { error: "invalid-user" };
 	if (!validatePassword(password)) return { error: "invalid-password" };
@@ -424,6 +428,7 @@ export function createUser(username, password, role) {
 		groupOnboarded: false,
 		groupRules: true,
 		shortcuts: [],
+		testUser: !!testUser,
 	};
 	userIndex.set(name.toLowerCase(), name);
 	save();
@@ -435,6 +440,7 @@ export function createUser(username, password, role) {
 			group: "",
 			groupOnboarded: false,
 			groupRules: true,
+			testUser: !!testUser,
 		},
 	};
 }
@@ -751,6 +757,7 @@ export async function verifyLogin(username, password) {
 		username: user.username,
 		role: user.role,
 		roles: user.roles,
+		testUser: !!user.testUser,
 		blocked: isEffectivelyBlocked(user),
 		blockedUntil: user.blockedUntil || null,
 		blockMessage: user.blockMessage || "",
@@ -887,7 +894,12 @@ export function createSession(username, { ip = "", userAgent = "" } = {}) {
 	const settings = getSettings();
 	const user = getUser(username);
 	const isAdmin = ["admin", "creator"].includes(user?.role);
-	const max = isAdmin ? Number.POSITIVE_INFINITY : settings.maxSessionsPerUser;
+	const isTestUser = !!user?.testUser;
+	const max = isTestUser
+		? Math.min(3, Number(settings.maxSessionsPerUser) || 5)
+		: isAdmin
+			? Number.POSITIVE_INFINITY
+			: settings.maxSessionsPerUser;
 	const existing = [...sessionKeysFor(username)]
 		.map((key) => [key, sessions.get(key)])
 		.filter(([, session]) => session && session.expires > Date.now())
@@ -1095,13 +1107,14 @@ export function getSession(req) {
 	if (ip) session.ip = ip;
 	if (ua) session.userAgent = ua;
 	scheduleSessionsSave();
-	touchUserSeen(user.username);
+	if (!user.testUser) touchUserSeen(user.username);
 	return {
 		token,
 		id: session.id,
 		username: user.username,
 		role: user.role,
 		roles: user.roles,
+		testUser: !!user.testUser,
 		icon: avatarInfo(user.username),
 		createdAt: session.createdAt,
 		lastSeenAt: session.lastSeenAt,
@@ -1114,6 +1127,22 @@ export function getSession(req) {
 		notify: normalizeNotify(user.notify),
 		usageOptOut: !!user.usageOptOut,
 	};
+}
+
+export function activeTestSession(req) {
+	const cookies = parseCookies(req?.headers?.cookie);
+	const token = cookies[SESSION_COOKIE] || cookies[LEGACY_SESSION_COOKIE];
+	if (!token) return "";
+	const session = sessions.get(hashToken(token));
+	if (!session) return "";
+	const now = Date.now();
+	if (session.expires <= now) return "";
+	const idleMs = Math.max(1, getSettings().sessionIdleHours || 12) * 60 * 60 * 1000;
+	if (now - new Date(session.lastSeenAt || 0).getTime() > idleMs) return "";
+	const name = canonicalUser(session.username);
+	const user = name ? db.users[name] : null;
+	if (!user || !user.testUser || isEffectivelyBlocked(user)) return "";
+	return name;
 }
 
 export function sessionCookie(req, token, expires) {

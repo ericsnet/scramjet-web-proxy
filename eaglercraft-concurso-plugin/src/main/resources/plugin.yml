@@ -1,0 +1,16 @@
+name: ProxyConcurso
+main: net.eric.proxyconcurso.ProxyConcursoPlugin
+version: 1.0.0
+description: Torneo Pvp del Proxy Web
+author: eric
+commands:
+  concurso:
+    description: Gestiona el servidor del Torneo Pvp
+    usage: /concurso
+permissions:
+  proxyconcurso.staff:
+    description: Entrar y usar el torneo como staff
+    default: op
+  proxyconcurso.manage:
+    description: Configurar arena y gestionar el torneo
+    default: op

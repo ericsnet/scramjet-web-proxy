@@ -159,7 +159,6 @@ roles:
     - essentials.gamemode
     - essentials.give
     - essentials.heal
-    - essentials.fly
     - essentials.ban
     - essentials.unban
     - essentials.tpall
@@ -249,8 +248,6 @@ roles:
     - essentials.firework
     - essentials.firework.fire
     - essentials.firework.multiple
-    - essentials.fly.safelogin
-    - essentials.fly.others
     - essentials.gamemode.all
     - essentials.gamemode.others
     - essentials.gamemode.survival
@@ -444,7 +441,6 @@ roles:
     - essentials.spawnmob.*
     - essentials.speed
     - essentials.speed.others
-    - essentials.speed.fly
     - essentials.speed.walk
     - essentials.speed.bypass
     - essentials.teleport.timer.bypass
@@ -666,7 +662,6 @@ roles:
     - essentials.gamemode
     - essentials.give
     - essentials.heal
-    - essentials.fly
     - essentials.ban
     - essentials.unban
     - essentials.tpall
@@ -758,8 +753,6 @@ roles:
     - essentials.firework
     - essentials.firework.fire
     - essentials.firework.multiple
-    - essentials.fly.safelogin
-    - essentials.fly.others
     - essentials.gamemode.all
     - essentials.gamemode.others
     - essentials.gamemode.survival
@@ -956,7 +949,6 @@ roles:
     - essentials.spawnmob.*
     - essentials.speed
     - essentials.speed.others
-    - essentials.speed.fly
     - essentials.speed.walk
     - essentials.speed.bypass
     - essentials.sudo

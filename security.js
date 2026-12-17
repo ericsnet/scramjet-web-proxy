@@ -497,6 +497,7 @@ function upsertAlert(tracker, ip, score, reasons, req, res, bot) {
 }
 
 function observe(req, res) {
+	if (req.user?.testUser || req._testUser) return;
 	const ip = clientIp(req);
 	if (!ip) return;
 	if (SKIP_PATH.test(req.path || "")) return;
@@ -724,6 +725,10 @@ export function listBans() {
 	return Object.entries(state.banned)
 		.map(([key, info]) => ({ key, ...info }))
 		.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+
+export function listSecurityLogins() {
+	return state.logins.map((entry) => ({ ...entry }));
 }
 
 export function listSecurityAlerts({ includeDismissed = false, limit = 200 } = {}) {

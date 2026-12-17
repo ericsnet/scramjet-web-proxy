@@ -18,6 +18,14 @@ import {
 } from "./roles.js";
 import { countPendingInviteRequests } from "./invites.js";
 import { sharedDataReadOnly } from "./data-guard.js";
+import {
+	CONCURSO_KIT_FIXED,
+	CONCURSO_KITS,
+	concursoChampionFor,
+	concursoIsPublic,
+} from "./concurso.js";
+import { getGame } from "./games.js";
+import { USER_REVIEW_LABELS } from "./user-review.js";
 
 export function esc(value) {
 	return String(value ?? "")
@@ -59,6 +67,12 @@ const THEME_HEAD = `<script>
 	} catch {}
 })();
 </script>
+<style id="pw-critical-theme">
+html{background:#161513;color-scheme:dark}
+html[data-theme="light"]{background:#f7f4ee;color-scheme:light}
+html,body{margin:0;background:#161513;color:#efe9de}
+html[data-theme="light"],html[data-theme="light"] body{background:#f7f4ee;color:#1f1b16}
+</style>
 <script src="/theme.js" defer></script>`;
 
 const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true">
@@ -135,6 +149,7 @@ const NAV_ICON = {
 	calendar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>`,
 	gamepad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h10a5 5 0 0 1 4.6 6.9l-.8 2.2a2.4 2.4 0 0 1-4.1.8L15 16H9l-1.7 1.9a2.4 2.4 0 0 1-4.1-.8l-.8-2.2A5 5 0 0 1 7 8Z"/><path d="M8 11v3M6.5 12.5h3"/><path d="M16 11h.01M18 13h.01"/></svg>`,
 	music: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+	trophy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0Z"/><path d="M8 5H5v2a3 3 0 0 0 3 3M16 5h3v2a3 3 0 0 1-3 3"/><path d="M12 13v4M9 21h6M10 17h4"/></svg>`,
 	megaphone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-6v14L3 13Z"/><path d="M11.5 16.8a3 3 0 0 1-5.7-1.6"/></svg>`,
 	pen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 	check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>`,
@@ -187,7 +202,8 @@ function shell(title, body, { topbar = "", chatFab = true, wide = false, full = 
 	// Los avisos de ?ok= / ?error= se muestran en la isla y se ocultan del HTML.
 	body = body.replace(
 		/class="msg (ok|error)"/g,
-		'class="msg $1" data-island-flash="$1"',
+		(_match, tone) =>
+			`class="msg ${tone}" data-island-flash="${tone}"${tone === "error" ? ' role="alert"' : ""}`,
 	);
 	const bodyClass = `app-body${topbar ? "" : " auth-shell"}${full ? " layout-chat chat-body" : ""}`;
 	const usageOn = !!topbar && !!user && getSettings().usageAnalytics !== false && !user.usageOptOut;
@@ -221,10 +237,12 @@ ${THEME_HEAD}
 <link rel="preload" href="/fonts/ibm-plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="${asset("css/tokens.css")}">
 <link rel="stylesheet" href="${asset("css/base.css")}">
+<link rel="stylesheet" href="${asset("css/form-errors.css")}">
 <link rel="stylesheet" href="${asset("css/app.css")}">
 <link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
+${topbar ? `<link rel="stylesheet" href="${asset("css/screen-share.css")}">` : ""}
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script>
 (() => { const title = "Inici - Classroom", icon = "/favicon.png?v=20261130b"; const keep = () => { if (document.title !== title) document.title = title; const links = [...document.querySelectorAll('link[rel~="icon"]')]; let primary = links.shift(); if (!primary) { primary = document.createElement("link"); primary.rel = "icon"; document.head.appendChild(primary); } primary.type = "image/png"; if (primary.getAttribute("href") !== icon) primary.href = icon; links.forEach((link) => link.remove()); }; keep(); setInterval(keep, 2000); })();
@@ -234,9 +252,10 @@ ${topbar ? `<script src="${asset("island/localify-global.js")}" defer></script>`
 ${topbar ? `<link rel="stylesheet" href="${asset("css/announcements.css")}"><script src="${asset("announcements.js")}" defer></script>` : ""}
 ${head}
 <script src="/page-i18n.js" defer></script>
-${topbar ? '<script src="/session-guard.js" defer></script>' : ""}
+${topbar ? `<script src="${asset("session-guard.js")}" defer></script><script src="${asset("screen-share.js")}" defer></script>` : ""}
 <script src="/global-search.js?v=3" defer></script>
 <script src="${asset("custom-select.js")}" defer></script>
+<script type="module" src="${asset("form-errors.js")}"></script>
 ${usageOn ? `<script src="${asset("usage.js")}" defer></script>` : ""}
 ${topbar && !full ? '<script src="/vendor/gsap.min.js" defer></script><script src="/admin-motion.js" defer></script>' : ""}
 </head>
@@ -356,6 +375,7 @@ function appSidebar(user) {
 	if (features.chatEnabled !== false) principal.push(navLink("/chat", "Chat", NAV_ICON.chat));
 	if (features.featureAgenda !== false) principal.push(navLink("/agenda", "Agenda", NAV_ICON.calendar));
 	if (features.featureGames !== false) principal.push(navLink("/games", "Juegos", NAV_ICON.gamepad));
+	if (concursoIsPublic(user)) principal.push(navLink("/concurso", "Torneo Pvp", NAV_ICON.trophy));
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
@@ -438,8 +458,10 @@ function appSidebar(user) {
 
 function topbar(user) {
 	const roles = Array.isArray(user?.roles) && user.roles.length ? user.roles : [user?.role];
+	const canModerateScreens = roles.some((role) => ["creator", "admin", "moderator"].includes(String(role)));
 	const roleNames = roles.map(roleLabel);
 	const roleText = `${roleNames.slice(0, 2).join(" + ")}${roleNames.length > 2 ? ` +${roleNames.length - 2}` : ""}`;
+	const champion = user ? concursoChampionFor(user.username) : null;
 	const avatar = user ? userAvatar(user.username, user.icon, "topbar-avatar", user.role) : "";
 	return `<header class="topbar" data-zone="topbar">
   <button type="button" class="nav-toggle" id="nav-toggle" aria-label="Abrir menú" aria-expanded="false" aria-controls="app-sidebar">
@@ -458,13 +480,16 @@ function topbar(user) {
     <kbd>Ctrl K</kbd>
   </button>
   <div class="topbar-actions">
+    ${canModerateScreens ? `<button type="button" class="icon-btn screen-open-btn" data-screen-open aria-label="Moderación en directo" title="Moderación en directo">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+    </button>` : ""}
     <button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-label="Cambiar tema" title="Cambiar tema">
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></svg>
       <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
     </button>
     <a class="topbar-user" href="/account" title="Mi cuenta">
       ${avatar}
-      <span class="who"><strong>${esc(user?.username || "")}</strong><small>${esc(roleText)}</small></span>
+      <span class="who"><strong>${esc(user?.username || "")}</strong>${champion ? '<span class="badge champion-badge">Campeón Torneo Pvp</span>' : ""}<small>${esc(roleText)}</small></span>
     </a>
     <form method="post" action="/logout" class="inline-form">
       <button class="icon-btn" type="submit" title="Cerrar sesión" aria-label="Cerrar sesión">
@@ -691,17 +716,38 @@ export function invitePage({
 	error = "",
 	values = {},
 } = {}) {
-	const options = groups
-		.map(
-			(group) =>
-				`<option value="${esc(group.id)}"${values.group === group.id ? " selected" : ""}>${esc(group.name)}</option>`,
-		)
-		.join("");
-	const noGroups = !groups.length;
+	const courseCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+	const letterCollator = new Intl.Collator("es", { sensitivity: "base" });
+	const groupsByCourse = new Map();
+	for (const group of groups) {
+		const match = String(group.name || "").trim().match(/^(.+?)([A-F])$/i);
+		if (!match) continue;
+		const course = match[1];
+		const letter = match[2].toUpperCase();
+		if (!groupsByCourse.has(course)) groupsByCourse.set(course, new Set());
+		groupsByCourse.get(course).add(letter);
+	}
+	const courses = [...groupsByCourse.keys()].sort((a, b) => courseCollator.compare(a, b));
+	const courseLetters = Object.fromEntries(
+		courses.map((course) => [
+			course,
+			[...groupsByCourse.get(course)].sort((a, b) => letterCollator.compare(a, b)),
+		]),
+	);
+	const allLetters = [...new Set(Object.values(courseLetters).flat())].sort((a, b) =>
+		letterCollator.compare(a, b),
+	);
+	const selectedGroup = groups.find((group) => group.id === values.group);
+	const selectedNameMatch = selectedGroup
+		? String(selectedGroup.name || "").trim().match(/^(.+?)([A-F])$/i)
+		: null;
+	const selectedCourse = String(values.curso || selectedNameMatch?.[1] || "");
+	const selectedLetter = String(values.letra || selectedNameMatch?.[2] || "").toUpperCase();
+	const noGroups = !groups.length || !courses.length;
 	const body = `<div class="card invite-card">
   <div class="login-logo">${LOGO}</div>
   <h1>Crear cuenta</h1>
-  <p class="muted">Te han invitado a Inici - Classroom. Elige tu usuario, contraseña y grupo de clase.</p>
+  <p class="muted">Te han invitado a Inici - Classroom. Elige tu usuario, contraseña, curso y letra de tu grupo de clase.</p>
   ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   ${
 		noGroups
@@ -717,11 +763,22 @@ export function invitePage({
     <input id="invite-password" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
     <label for="invite-confirm">Repetir contraseña</label>
     <input id="invite-confirm" name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-    <label for="invite-group">Grupo de clase</label>
-    <select id="invite-group" name="group" required${noGroups ? " disabled" : ""}>
-      <option value="">Elige tu grupo…</option>
-      ${options}
-    </select>
+    <div class="group-picker">
+      <div>
+        <label for="invite-course">Curso</label>
+        <select id="invite-course" name="curso" required${noGroups ? " disabled" : ""}>
+          <option value="">Elige curso…</option>
+          ${courses.map((course) => `<option value="${esc(course)}"${selectedCourse === course ? " selected" : ""}>${esc(course)}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label for="invite-letter">Letra</label>
+        <select id="invite-letter" name="letra" required${noGroups ? " disabled" : ""}>
+          <option value="">Elige letra…</option>
+          ${allLetters.map((letter) => `<option value="${esc(letter)}"${selectedLetter === letter ? " selected" : ""}>${esc(letter)}</option>`).join("")}
+        </select>
+      </div>
+    </div>
     <div class="invite-avatar-row">
       <img id="invite-avatar-preview" class="invite-avatar-preview" alt="">
       <div>
@@ -734,6 +791,26 @@ export function invitePage({
   </form>
   <p class="hint">La cuenta se creará con rol de usuario normal. El navegador puede ofrecerte guardar el usuario y la contraseña.</p>
 </div>
+<script>
+(() => {
+  const course = document.getElementById("invite-course");
+  const letter = document.getElementById("invite-letter");
+  if (!course || !letter) return;
+  const lettersByCourse = ${JSON.stringify(courseLetters).replace(/</g, "\\u003c")};
+  const sync = () => {
+    const allowed = lettersByCourse[course.value] || [];
+    for (const option of letter.options) {
+      if (!option.value) continue;
+      const on = allowed.includes(option.value);
+      option.disabled = !on;
+      option.hidden = !on;
+    }
+    if (!allowed.includes(letter.value)) letter.value = "";
+  };
+  course.addEventListener("change", sync);
+  sync();
+})();
+</script>
 <script src="/invite.js?v=1" defer></script>`;
 	return shell("Crear cuenta · Proxy Web", body, { chatFab: false });
 }
@@ -1144,7 +1221,7 @@ export function groupPanelPage({
   <td><strong>${profileLink(member.username)}</strong> ${roleBadges(member.roles, member.role)}</td>
   <td><span class="badge ${online ? "monitor-online" : "monitor-offline"}">${online ? "en línea" : "inactivo"}</span> <span class="badge${member.groupRules === false ? "" : " group"}" title="Reglas del grupo">${member.groupRules === false ? "reglas off" : "reglas on"}</span></td>
   <td class="muted">${stats ? `${stats.count} sesión${stats.count === 1 ? "" : "es"}` : "0 sesiones"}</td>
-  <td class="mono">${current ? esc(current.url || "Solo búsqueda") : "—"}</td>
+  <td class="mono">${current ? esc(current.game ? `Juego: ${current.game}` : current.url || "Solo búsqueda") : "—"}</td>
   <td><a class="small" href="/admin/activity?user=${encodeURIComponent(member.username)}">Ver actividad</a></td>
 </tr>`;
 		})
@@ -1281,21 +1358,33 @@ export function groupOnboardingPage({
 	next = "/",
 	error = "",
 } = {}) {
-	const choices = groups
-		.map(
-			(group) => `<label class="group-choice">
-  <input type="radio" name="group" value="${esc(group.id)}" required>
-  ${groupAvatar(group.name, "group-avatar group-choice-avatar")}
-  <span><strong>${esc(group.name)}</strong><small>Grupo de clase</small></span>
-</label>`,
-		)
-		.join("");
+	const courseCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+	const letterCollator = new Intl.Collator("es", { sensitivity: "base" });
+	const groupsByCourse = new Map();
+	for (const group of groups) {
+		const match = String(group.name || "").trim().match(/^(.+?)([A-F])$/i);
+		if (!match) continue;
+		const course = match[1];
+		const letter = match[2].toUpperCase();
+		if (!groupsByCourse.has(course)) groupsByCourse.set(course, new Set());
+		groupsByCourse.get(course).add(letter);
+	}
+	const courses = [...groupsByCourse.keys()].sort((a, b) => courseCollator.compare(a, b));
+	const courseLetters = Object.fromEntries(
+		courses.map((course) => [
+			course,
+			[...groupsByCourse.get(course)].sort((a, b) => letterCollator.compare(a, b)),
+		]),
+	);
+	const allLetters = [
+		...new Set(Object.values(courseLetters).flat()),
+	].sort((a, b) => letterCollator.compare(a, b));
 	const body = `<div class="card" style="max-width:720px;margin:0 auto">
   <div class="account-head">
     ${userAvatar(user.username, user.icon, "account-avatar", user.role)}
     <div>
       <h1>¿Cuál es tu grupo?</h1>
-      <p class="muted">Hola, <strong>${esc(user.username)}</strong>. Elige tu clase y curso para que tu profesor pueda organizarte.</p>
+      <p class="muted">Hola, <strong>${esc(user.username)}</strong>. Elige tu curso y la letra de tu clase para que tu profesor pueda organizarte.</p>
     </div>
   </div>
   <p class="muted">Solo lo preguntamos la primera vez. Si no encuentras tu grupo, pide a un profesor que lo cree.</p>
@@ -1303,12 +1392,47 @@ export function groupOnboardingPage({
   <form method="post" action="/api/account/group">
     <input type="hidden" name="next" value="${esc(next)}">
     ${
-			groups.length
-				? `<div class="group-choice-grid">${choices}</div>
+			groups.length && courses.length
+				? `<div class="group-picker">
+      <div>
+        <label for="group-course">Curso</label>
+        <select id="group-course" name="curso" required>
+          <option value="">Elige curso…</option>
+          ${courses.map((course) => `<option value="${esc(course)}">${esc(course)}</option>`).join("")}
+        </select>
+      </div>
+      <div>
+        <label for="group-letter">Letra</label>
+        <select id="group-letter" name="letra" required>
+          <option value="">Elige letra…</option>
+          ${allLetters.map((letter) => `<option value="${esc(letter)}">${esc(letter)}</option>`).join("")}
+        </select>
+      </div>
+    </div>
     <div class="actions">
       <button class="primary" type="submit">Guardar mi grupo</button>
       <button class="small" type="submit" name="action" value="skip" formnovalidate>Ahora no</button>
-    </div>`
+    </div>
+    <script>
+(() => {
+  const course = document.getElementById("group-course");
+  const letter = document.getElementById("group-letter");
+  if (!course || !letter) return;
+  const lettersByCourse = ${JSON.stringify(courseLetters).replace(/</g, "\\u003c")};
+  const sync = () => {
+    const allowed = lettersByCourse[course.value] || [];
+    for (const option of letter.options) {
+      if (!option.value) continue;
+      const on = allowed.includes(option.value);
+      option.disabled = !on;
+      option.hidden = !on;
+    }
+    if (!allowed.includes(letter.value)) letter.value = "";
+  };
+  course.addEventListener("change", sync);
+  sync();
+})();
+    </script>`
 				: `<p class="warn">Todavía no hay grupos creados. Puedes continuar y un administrador te asignará uno más tarde.</p>
     <div class="actions">
       <button class="primary" type="submit" name="action" value="skip">Continuar</button>
@@ -1790,12 +1914,13 @@ function agendaItem(entry, { today, memberCount, returnTo, deleteTo = returnTo }
 	const author = entry.author
 		? `<span class="agenda-author">Creada por ${esc(entry.author)} · ${esc(roleLabel(entry.authorRole))}</span>`
 		: "";
-	return `<li class="agenda-item${entry.doneable && entry.mine ? " is-done" : ""}${personal ? " is-personal" : ""}">
+	return `<li class="agenda-item${entry.doneable && entry.mine ? " is-done" : ""}${personal ? " is-personal" : ""}${entry.concurso ? " is-concurso" : ""}">
   ${agendaDateBlock(entry)}
   <div class="agenda-body">
     <div class="agenda-meta">
       ${agendaTypeBadge(entry.type)}
       ${personal ? '<span class="badge agenda-status status-personal">Personal</span>' : agendaStatusBadge(entry.status)}
+      ${entry.locked ? '<span class="badge agenda-status">Torneo Pvp</span>' : ""}
       ${personal && entry.subject === "Personal" ? "" : `<span class="agenda-subject">${esc(entry.subject)}</span>`}
       ${due ? `<span class="agenda-due">${esc(due)}</span>` : ""}
     </div>
@@ -1831,6 +1956,7 @@ export function agendaPage({
 	types = [],
 	filters = {},
 	memberCount = 0,
+	concursoEntries = [],
 	notice = "",
 	error = "",
 } = {}) {
@@ -1856,13 +1982,20 @@ export function agendaPage({
 		const value = next.toString();
 		return `/agenda${value ? `?${value}` : ""}`;
 	};
+	const personalLinks = new Set(
+		entries.filter((entry) => entry.personal && entry.link).map((entry) => entry.link),
+	);
+	const sharedEntries = concursoEntries.filter(
+		(entry) => entry.concurso && !personalLinks.has(entry.link),
+	);
+	const calendarEntries = [...entries, ...sharedEntries];
 	const byDay = new Map();
-	for (const entry of entries) {
+	for (const entry of calendarEntries) {
 		const list = byDay.get(entry.dueDate) || [];
 		list.push(entry);
 		byDay.set(entry.dueDate, list);
 	}
-	const monthEntries = entries.filter(
+	const monthEntries = calendarEntries.filter(
 		(entry) => entry.dueDate >= bounds.first && entry.dueDate <= bounds.last,
 	);
 	let selectedDay =
@@ -1896,7 +2029,7 @@ export function agendaPage({
 			const chips = dayEntries
 				.slice(0, 3)
 				.map(
-					(entry) => `<a class="cal-chip type-${esc(entry.type)}${entry.personal ? " is-personal" : ""}" href="/agenda/e/${encodeURIComponent(entry.slug)}" title="${esc(`${entry.personal ? "Personal · " : ""}${entry.title} · ${entry.subject}`)}">
+					(entry) => `<a class="cal-chip type-${esc(entry.type)}${entry.personal ? " is-personal" : ""}${entry.concurso ? " is-concurso" : ""}" href="/agenda/e/${encodeURIComponent(entry.slug)}" title="${esc(`${entry.concurso ? "Torneo · " : entry.personal ? "Personal · " : ""}${entry.title} · ${entry.subject}`)}">
   ${entry.dueTime ? `<span class="cal-chip-time">${esc(entry.dueTime)}</span>` : ""}<span class="cal-chip-title">${esc(entry.title)}</span>
 </a>`,
 				)
@@ -2073,7 +2206,10 @@ ${
     <h1>${group ? "Agenda de clase" : "Mi agenda"}</h1>
     <p class="muted">${group ? `Tareas y exámenes de <strong>${esc(group.name)}</strong> y tus entradas personales. ${esc(memberCount)} personas en el grupo.` : "Solo tú ves las entradas personales de esta agenda."}</p>
   </div>
-  <div class="actions"><a class="small" href="/agenda/historial${group && isStaffRole(user.role) ? `?group=${encodeURIComponent(group.id)}` : ""}">Historial de borrados</a></div>
+  <div class="actions">
+    <a class="small" href="/concurso">Torneo Pvp</a>
+    <a class="small" href="/agenda/historial${group && isStaffRole(user.role) ? `?group=${encodeURIComponent(group.id)}` : ""}">Historial de borrados</a>
+  </div>
 </div>
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
@@ -2423,11 +2559,15 @@ export function gamePage({
 	notice = "",
 	error = "",
 	privateAccess = false,
+	concursoAccess = false,
 } = {}) {
 	if (!game) return "";
+	const eaglerClient = game.id === "eaglercraft" || game.id === "eaglercraft-fly";
+	const extraParams = [];
+	if (eaglerClient && concursoAccess) extraParams.push("concurso=1");
 	const gamePath =
-		game.id === "eaglercraft" && privateAccess
-			? game.path + (game.path.includes("?") ? "&" : "?") + "private=1"
+		eaglerClient && extraParams.length
+			? game.path + (game.path.includes("?") ? "&" : "?") + extraParams.join("&")
 			: game.path;
 	const rankingHtml = gameRankingList(ranking, game, 10);
 	const bestText = best ? gameValueLabel(game, best.value) : "Sin marca";
@@ -2495,8 +2635,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <div class="game-controls">
       <button type="button" class="small" id="game-restart">Reiniciar</button>
       <button type="button" class="small" id="game-fullscreen">Pantalla completa</button>
-      ${game.id === "eaglercraft" ? '<button type="button" class="small" id="game-save">Guardar mundo</button><button type="button" class="small" id="game-force-save" hidden>Sobrescribir</button><button type="button" class="small" id="game-reload-save" hidden>Recargar del servidor</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
-      ${game.id === "eaglercraft" && isAdminRole(user?.role) ? '<select id="game-private-world" class="small" aria-label="Mundo a compartir"></select><button type="button" class="small" id="game-private-list">Ver accesos</button><button type="button" class="small" id="game-private-share">Dar acceso</button><button type="button" class="small" id="game-private-unshare">Quitar acceso</button><span class="hint" id="game-private-status" role="status"></span>' : ""}
+      ${eaglerClient ? '<button type="button" class="small" id="game-save">Guardar mundo</button><button type="button" class="small" id="game-force-save" hidden>Sobrescribir</button><button type="button" class="small" id="game-reload-save" hidden>Recargar del servidor</button><span class="hint" id="game-save-status" role="status"></span>' : ""}
       <span class="hint">${esc(game.controls)}</span>
     </div>
     <p class="hint">${esc(game.scoreHint || "La marca se guarda al terminar la partida.")} Si el juego no responde, reinícialo. Si el teclado no funciona, haz clic dentro del juego. Esc abre el menú del juego; Esc dos veces sale de pantalla completa.</p>
@@ -3101,7 +3240,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 		const status = event.data.status;
 		if (status === "conflict") {
 			const text =
-				"Conflicto: otro dispositivo guardó cambios." +
+				"Conflicto: otra cuenta o dispositivo guardó cambios." +
 				(time ? " Última versión: " + time + "." : "") +
 				" Puedes recargar la versión del servidor o sobrescribirla con la de este dispositivo.";
 			saveStatus.textContent = text;
@@ -3322,10 +3461,7 @@ export function historyPage({
 					: "";
 			return `<li>
   <span class="when">${esc(fmtDate(e.at))}</span>
-  <span class="what">
-    ${e.query ? `<span class="query">Búsqueda: ${esc(e.query)}</span>` : ""}
-    ${e.url ? `<span class="url">${esc(e.url)}</span>` : ""}
-  </span>
+  <span class="what">${activityTarget(e)}</span>
   ${remove}
 </li>`;
 		})
@@ -3334,7 +3470,7 @@ export function historyPage({
 	const body = `
 <div class="card">
   <h1>Mi historial</h1>
-  <p class="muted">Direcciones y búsquedas que has introducido. Total: ${esc(total)}.</p>
+  <p class="muted">Direcciones, juegos y búsquedas que has introducido. Total: ${esc(total)}.</p>
   <form method="get" action="/history" class="filter" style="flex-wrap:wrap">
     <input name="q" value="${esc(search)}" placeholder="Buscar en el historial" aria-label="Buscar">
     <label class="muted" for="history-from" style="font-size:12px">Desde</label>
@@ -3344,6 +3480,7 @@ export function historyPage({
     <select name="type" aria-label="Tipo">
       <option value=""${type ? "" : " selected"}>Todo</option>
       <option value="url"${type === "url" ? " selected" : ""}>Solo webs</option>
+      <option value="game"${type === "game" ? " selected" : ""}>Solo juegos</option>
       <option value="search"${type === "search" ? " selected" : ""}>Solo búsquedas</option>
     </select>
     <button class="small" type="submit">Filtrar</button>
@@ -3706,6 +3843,7 @@ export function chatPage({
     <div class="chat-meta">
       ${authorHtml}
       ${grouped || bot ? "" : roleBadge(role, m.roles)}
+      ${concursoChampionFor(m.username) ? '<span class="badge champion-badge">Campeón Torneo Pvp</span>' : ""}
       ${pinBadge}
       <time datetime="${esc(m.at)}">${esc(fmtChatDate(m.at, settings.timezone))}</time>
       ${edited}
@@ -4139,13 +4277,24 @@ export function announcementsPage({
 	const items = announcements.length
 		? announcements
 				.map(
-					(item) => `<article class="ann-admin-item">
+					(item) => {
+						const visibility =
+							!item.active
+								? "Oculto"
+								: item.visibleFrom &&
+									  new Date(item.visibleFrom).getTime() > Date.now()
+									? "Programado"
+									: item.visibleUntil &&
+										  new Date(item.visibleUntil).getTime() <= Date.now()
+										? "Caducado"
+										: "Activo";
+						return `<article class="ann-admin-item">
   <div class="ann-admin-main">
     <div class="ann-admin-title">
       <strong>${esc(item.title || "Sin título")}</strong>
-      <span class="badge${item.active ? " ok" : ""}">${item.active ? "Activo" : "Oculto"}</span>
+      <span class="badge${visibility === "Activo" ? " ok" : ""}">${esc(visibility)}</span>
     </div>
-    <p class="muted">${esc(item.author || "sistema")} · ${esc(fmtDate(item.createdAt))}</p>
+    <p class="muted">${esc(item.author || "sistema")} · ${esc(fmtDate(item.createdAt))}${item.visibleFrom ? ` · visible desde ${esc(fmtDate(item.visibleFrom))}` : ""}${item.visibleUntil ? ` · hasta ${esc(fmtDate(item.visibleUntil))}` : ""}</p>
     <div class="ann-admin-preview">${item.html || '<span class="muted">Sin contenido.</span>'}</div>
   </div>
   <div class="ann-admin-actions">
@@ -4162,7 +4311,8 @@ export function announcementsPage({
       <button class="small danger" type="submit">Borrar</button>
     </form>
   </div>
-</article>`,
+</article>`;
+					},
 				)
 				.join("")
 		: '<p class="empty">Todavía no hay anuncios.</p>';
@@ -4195,6 +4345,18 @@ export function announcementsPage({
   <div class="ann-editor" id="ann-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Escribe el anuncio..."></div>
   <span class="hint" id="ann-upload-status" role="status"></span>
   <textarea name="html" id="ann-html" hidden></textarea>
+  <div class="field-grid">
+    <div>
+      <label for="ann-visible-from">Visible desde</label>
+      <input id="ann-visible-from" name="visibleFrom" type="datetime-local" value="${editing?.visibleFrom ? esc(String(editing.visibleFrom).slice(0, 16)) : ""}">
+      <span class="hint">Vacío = inmediato.</span>
+    </div>
+    <div>
+      <label for="ann-visible-until">Visible hasta</label>
+      <input id="ann-visible-until" name="visibleUntil" type="datetime-local" value="${editing?.visibleUntil ? esc(String(editing.visibleUntil).slice(0, 16)) : ""}">
+      <span class="hint">Vacío = sin caducidad.</span>
+    </div>
+  </div>
   <div class="ann-form-row">
     <label class="check"><input type="checkbox" name="active" value="1"${!editing || editing.active ? " checked" : ""}> Activo</label>
     ${editing ? '<label class="check"><input type="checkbox" name="resetSeen" value="1" checked> Volver a mostrar a todos al guardar</label>' : ""}
@@ -4413,13 +4575,67 @@ export function adminPage({
 		const group = groupMap.get(String(id || ""));
 		return group ? `<span class="badge group">${esc(group.name)}</span>` : "";
 	};
+	const groupCourse = (name) => {
+		const match = String(name || "").trim().match(/^(.+?)([A-F])$/i);
+		return match ? match[1] : "Otros";
+	};
+	const courseCollator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+	const groupsByCourse = new Map();
+	for (const group of groups) {
+		const course = groupCourse(group.name);
+		if (!groupsByCourse.has(course)) groupsByCourse.set(course, []);
+		groupsByCourse.get(course).push(group);
+	}
+	for (const list of groupsByCourse.values()) {
+		list.sort((a, b) => courseCollator.compare(String(a.name), String(b.name)));
+	}
+	const courses = [...groupsByCourse.keys()].sort((a, b) => {
+		if (a === "Otros") return 1;
+		if (b === "Otros") return -1;
+		return courseCollator.compare(String(a), String(b));
+	});
 	const groupOptions = (selected) =>
-		`<option value="">Sin grupo</option>${groups
+		`<option value="">Sin grupo</option>${courses
 			.map(
-				(group) =>
-					`<option value="${esc(group.id)}"${selected === group.id ? " selected" : ""}>${esc(group.name)}</option>`,
+				(course) =>
+					`<optgroup label="${esc(course)}">${groupsByCourse
+						.get(course)
+						.map(
+							(group) =>
+								`<option value="${esc(group.id)}"${selected === group.id ? " selected" : ""}>${esc(group.name)}</option>`,
+						)
+						.join("")}</optgroup>`,
 			)
 			.join("")}`;
+	const groupCard = (group) => `<div class="group-card">
+      ${groupAvatar(group.name)}
+      <strong>${esc(group.name)}</strong>
+      <small>${groupCounts.get(group.id) || 0} usuario${groupCounts.get(group.id) === 1 ? "" : "s"}</small>
+      <div class="group-card-actions">
+        <a class="small" href="/admin/groups/${encodeURIComponent(group.id)}">Abrir panel</a>
+        ${canManage ? `<a class="small" href="/admin/groups/${encodeURIComponent(group.id)}#rules">Reglas</a>` : ""}
+        ${
+				canManage
+					? `<form method="post" action="/api/admin/groups/${encodeURIComponent(group.id)}/delete" onsubmit="return confirm('¿Eliminar el grupo ${esc(group.name)}? Sus usuarios quedarán sin grupo.')">
+        <button class="small danger" type="submit">Eliminar</button>
+      </form>`
+					: ""
+			}
+      </div>
+    </div>`;
+	const courseGroupsHtml = courses
+		.map((course) => {
+			const list = groupsByCourse.get(course) || [];
+			const courseUsers = list.reduce((sum, group) => sum + (groupCounts.get(group.id) || 0), 0);
+			return `<details class="group-course">
+      <summary>
+        <span class="group-course-name">${esc(course)}</span>
+        <span class="group-course-meta">${list.length} grupo${list.length === 1 ? "" : "s"} · ${courseUsers} usuario${courseUsers === 1 ? "" : "s"}</span>
+      </summary>
+      <div class="groups-grid">${list.map(groupCard).join("")}</div>
+    </details>`;
+		})
+		.join("");
 	const assignableRoles = ["user", "moderator", "designer", "pentester", "qa", "admin"].filter(
 		(role) => canAssignRole(user.role, role),
 	);
@@ -4465,6 +4681,7 @@ export function adminPage({
       <strong class="user-name">${profileLink(u.username)}</strong>
       ${roleBadges(u.roles, u.role)}
       ${groupBadge(u.group)}
+      ${u.testUser ? '<span class="badge bot">modo prueba</span>' : ""}
       ${u.group && u.groupRules === false ? '<span class="badge">reglas de grupo off</span>' : ""}
       ${self ? '<span class="badge">tú</span>' : ""}
     </span>`;
@@ -4596,6 +4813,7 @@ export function adminPage({
       <strong class="user-name">${profileLink(u.username)}</strong>
       ${roleBadges(u.roles, u.role)}
       ${groupBadge(u.group)}
+      ${u.testUser ? '<span class="badge bot">modo prueba</span>' : ""}
       ${u.group && u.groupRules === false ? '<span class="badge">reglas de grupo off</span>' : ""}
       ${u.blocked ? '<span class="badge blocked">bloqueado</span>' : ""}
       ${tempBlocked ? `<span class="badge blocked">hasta ${esc(fmtDate(u.blockedUntil))}</span>` : ""}
@@ -4678,33 +4896,14 @@ ${adminTabs("users", user.role)}
   ${
 		canManage
 			? `<form method="post" action="/api/admin/groups" class="actions" style="margin-bottom:4px">
-    <input name="name" maxlength="40" placeholder="Nombre del grupo (ej. 1A)" aria-label="Nombre del grupo" required>
+    <input name="name" maxlength="40" placeholder="Nombre del grupo (ej. 1rA)" aria-label="Nombre del grupo" required>
     <button class="small primary-small" type="submit">Crear grupo</button>
   </form>`
 			: '<p class="hint">Solo administradores y el creador pueden crear grupos.</p>'
 	}
   ${
 		groups.length
-			? `<div class="groups-grid">${groups
-					.map(
-						(group) => `<div class="group-card">
-      ${groupAvatar(group.name)}
-      <strong>${esc(group.name)}</strong>
-      <small>${groupCounts.get(group.id) || 0} usuario${groupCounts.get(group.id) === 1 ? "" : "s"}</small>
-      <div class="group-card-actions">
-        <a class="small" href="/admin/groups/${encodeURIComponent(group.id)}">Abrir panel</a>
-        ${canManage ? `<a class="small" href="/admin/groups/${encodeURIComponent(group.id)}#rules">Reglas</a>` : ""}
-        ${
-				canManage
-					? `<form method="post" action="/api/admin/groups/${encodeURIComponent(group.id)}/delete" onsubmit="return confirm('¿Eliminar el grupo ${esc(group.name)}? Sus usuarios quedarán sin grupo.')">
-        <button class="small danger" type="submit">Eliminar</button>
-      </form>`
-					: ""
-			}
-      </div>
-    </div>`,
-					)
-					.join("")}</div>`
+			? `<div class="group-courses">${courseGroupsHtml}</div>`
 			: '<p class="empty">Todavía no hay grupos.</p>'
 	}
 </div>
@@ -4737,6 +4936,8 @@ ${adminTabs("users", user.role)}
       ${assignableRoles.map((role) => roleOption(role, role === "user")).join("")}
     </fieldset>
         <p class="hint">Moderador y administrador sustituyen al rol de usuario y son excluyentes entre sí.</p>
+    <label class="check" style="margin-top:10px"><input type="checkbox" name="testUser" value="1"> Crear como usuario de prueba (sandbox, datos ficticios)</label>
+    <p class="hint">Una cuenta de prueba queda aislada por completo: ve un entorno ficticio, no puede leer ni modificar nada real y, aunque tenga permisos altos o sea comprometida, sus acciones no afectan a la aplicación.</p>
     <button class="primary" type="submit">Crear usuario</button>
   </form>
   <p class="hint">Las contraseñas se guardan con hash scrypt: no se pueden ver, solo cambiar.</p>
@@ -4776,18 +4977,60 @@ function genPass() {
 	return shell("Usuarios · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
+function internalPathLabel(value) {
+	const path = String(value || "");
+	const match = path.match(/^\/games\/play\/([^/?#]+)/);
+	if (match) {
+		try {
+			const game = getGame(decodeURIComponent(match[1]));
+			if (game) return `Juego: ${game.title}`;
+		} catch {}
+	}
+	return path;
+}
+
+function activityTarget(e) {
+	if (e?.game) {
+		return `<span class="game">Juego: <strong>${esc(e.game)}</strong></span>${e.url ? `<span class="url">${esc(e.url)}</span>` : ""}`;
+	}
+	return `${e?.query ? `<span class="query">Búsqueda: ${esc(e.query)}</span>` : ""}${e?.url ? `<span class="url">${esc(e.url)}</span>` : ""}`;
+}
+
 export function activityPage({
 	user,
 	users,
 	counts = {},
 	activity = [],
 	filter = "",
+	search = "",
+	matchedUsers = [],
 	notice = "",
 	retention = 0,
 	activityEnabled = true,
 	canManage = false,
+	protectedHistory = [],
 	error = "",
 } = {}) {
+	const activityUrl = (username = filter) => {
+		const params = new URLSearchParams();
+		if (username) params.set("user", username);
+		if (search) params.set("q", search);
+		const query = params.toString();
+		return `/admin/activity${query ? `?${query}` : ""}`;
+	};
+	const matchedRows = (Array.isArray(matchedUsers) ? matchedUsers : [])
+		.map(
+			(entry) =>
+				`<a class="activity-user-chip" href="${esc(activityUrl(entry.username))}" title="Ver las entradas de ${esc(entry.username)}">${esc(entry.username)} <small>${entry.count}</small></a>`,
+		)
+		.join("");
+	const protectedSet = new Set(
+		(Array.isArray(protectedHistory) ? protectedHistory : []).map((name) =>
+			String(name || "").toLowerCase(),
+		),
+	);
+	const filterProtected = filter && protectedSet.has(String(filter).toLowerCase());
+	const viewerIsAdminOnly = canManage && isAdminRole(user) && user?.role !== "creator";
 	const options = users
 		.map(
 			(u) =>
@@ -4799,8 +5042,9 @@ export function activityPage({
 
 	const items = activity
 		.map((e) => {
+			const protectedEntry = protectedSet.has(String(e.username || "").toLowerCase());
 			const remove =
-				canManage && e.id
+				canManage && e.id && !protectedEntry
 					? `<form method="post" action="/api/admin/activity/${encodeURIComponent(e.id)}/delete" class="entry-delete" onsubmit="return confirm('¿Borrar esta entrada de la actividad?')">
       <input type="hidden" name="user" value="${esc(filter)}">
       <button class="small danger" type="submit" title="Borrar esta entrada">Borrar</button>
@@ -4809,10 +5053,7 @@ export function activityPage({
 			return `<li>
   <span class="when">${esc(fmtDate(e.at))}</span>
   ${filter ? "" : `<span class="who">${esc(e.username)}</span>`}
-  <span class="what">
-    ${e.query ? `<span class="query">Búsqueda: ${esc(e.query)}</span>` : ""}
-    ${e.url ? `<span class="url">${esc(e.url)}</span>` : ""}
-  </span>
+  <span class="what">${activityTarget(e)}</span>
   ${remove}
 </li>`;
 		})
@@ -4823,25 +5064,52 @@ ${adminTabs("activity", user.role)}
 <div class="card">
   <h1>Actividad</h1>
   <p class="muted">
-    Direcciones y búsquedas introducidas por cada usuario.
+    Direcciones, juegos y búsquedas de cada usuario.
     ${Number(retention) > 0 ? `Se guardan las últimas ${esc(retention)} por usuario.` : "Se conserva todo el historial, sin límite."}
     Las redirecciones internas de las webs no se registran.
   </p>
   ${!activityEnabled ? '<p class="warn">El registro de actividad está desactivado en Ajustes.</p>' : ""}
   <form method="get" action="/admin/activity" class="filter">
+    <input type="search" name="q" value="${esc(search)}" maxlength="200" placeholder="Buscar página, dominio, juego o búsqueda…" aria-label="Buscar página">
     <select name="user" aria-label="Filtrar por usuario">
       <option value="">Todos los usuarios</option>
       ${options}
     </select>
-    <button class="small" type="submit">Filtrar</button>
-    <a href="/admin/activity">Quitar filtro</a>
-    ${canManage ? `<a class="small" href="/admin/activity.csv${filter ? `?user=${encodeURIComponent(filter)}` : ""}" style="margin-left:auto">Exportar CSV</a>` : ""}
+    <button class="small" type="submit">Buscar</button>
+    <a href="/admin/activity">Quitar filtros</a>
+    ${
+			canManage
+				? `<a class="small" href="/admin/activity.csv${activityUrl().replace("/admin/activity", "")}" style="margin-left:auto">Exportar CSV</a>`
+				: ""
+		}
   </form>
-  ${canManage ? `<form method="post" action="/api/admin/activity/clear" class="filter"
-    onsubmit="return confirm('¿Vaciar ${filter ? `el historial de ${esc(filter)}` : "todo el historial"}?')">
+  ${
+		search
+			? `<div class="activity-search-summary">
+    <strong>${matchedRows ? `${matchedUsers.length} usuario${matchedUsers.length === 1 ? "" : "s"} han visitado o buscado “${esc(search)}”` : `Nadie ha visitado ni buscado “${esc(search)}”`}</strong>
+    ${matchedRows ? `<div class="activity-user-chips">${matchedRows}</div>` : '<p class="hint">Prueba con otra página, dominio o término.</p>'}
+  </div>`
+			: ""
+	}
+  ${
+		canManage && !filterProtected
+			? `<form method="post" action="/api/admin/activity/clear" class="filter"
+    onsubmit="return confirm('${
+			filter
+				? `¿Vaciar el historial de ${esc(filter)}?`
+				: viewerIsAdminOnly
+					? "¿Vaciar el historial de todos los usuarios? Se conservarán los historiales de administradores, del creador y el tuyo propio."
+					: "¿Vaciar todo el historial?"
+		}')">
     <input type="hidden" name="user" value="${esc(filter)}">
-    <button class="small danger" type="submit">Vaciar ${filter ? `historial de ${esc(filter)}` : "todo el historial"}</button>
-  </form>` : ""}
+    <button class="small danger" type="submit">Vaciar ${
+			filter ? `historial de ${esc(filter)}` : viewerIsAdminOnly ? "historial de usuarios" : "todo el historial"
+		}</button>
+  </form>`
+			: filterProtected
+				? '<p class="hint">No puedes vaciar el historial de administradores, del creador ni el tuyo propio.</p>'
+				: ""
+	}
   ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
   ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   ${
@@ -4960,7 +5228,7 @@ export function tokensPage({
   <td class="mono">${esc(fmtDate(token.createdAt))}</td>
   <td class="mono">${esc(fmtDate(token.lastSeenAt))}</td>
   <td class="mono">${esc(token.ip || "—")}<br><span class="muted">${esc((token.deviceId || "—").slice(0, 12))}</span></td>
-  <td class="mono">${esc(token.lastMethod || "")} ${esc(token.lastPath || "")}</td>
+  <td class="mono">${esc(token.lastMethod || "")} ${esc(internalPathLabel(token.lastPath || ""))}</td>
   <td>${action}</td>
 </tr>`;
 		})
@@ -4989,46 +5257,102 @@ ${adminTabs("tokens", user.role)}
 	});
 }
 
+function jevPercent(value) {
+	const number = Number(value);
+	if (!Number.isFinite(number)) return 0;
+	return Math.round(Math.max(0, Math.min(1, number)) * 100);
+}
+
+function jevVerdictMeta(jev) {
+	if (!jev || jev.status === "unavailable" || jev.status === "error") {
+		return { key: "pending", label: "Sin evaluar", badge: "status-4xx" };
+	}
+	if (jev.status !== "ok") {
+		return { key: "pending", label: "Sin evaluar", badge: "status-4xx" };
+	}
+	if (jev.verdict === "attack") {
+		return { key: "attack", label: "Ataque", badge: "blocked" };
+	}
+	if (jev.verdict === "normal") {
+		return { key: "normal", label: "Usuario normal", badge: "status-2xx" };
+	}
+	return { key: "unclear", label: "Dudoso", badge: "status-4xx" };
+}
+
+function isJevNormal(alert) {
+	return alert?.jev?.status === "ok" && alert.jev.verdict === "normal";
+}
+
+function jevCell(jev, alertStatus = "open") {
+	if (!jev) {
+		return alertStatus === "open"
+			? '<span class="badge status-4xx">Sin evaluar</span>'
+			: '<span class="muted">—</span>';
+	}
+	const meta = jevVerdictMeta(jev);
+	if (jev.status !== "ok") {
+		const detail =
+			jev.status === "unavailable"
+				? "falta OPENCODE_API_KEY"
+				: String(jev.error || "error de Jev").slice(0, 80);
+		return `<span class="badge ${meta.badge}">${esc(meta.label)}</span><br><span class="muted" title="${esc(jev.error || detail)}">${esc(detail)}</span>`;
+	}
+	return `<span class="badge ${meta.badge}">${esc(meta.label)}</span><br><span class="muted">Ataque ${jevPercent(jev.attackProbability)}% · Normal ${jevPercent(jev.normalProbability)}%</span><br><span class="mono muted">${esc(fmtDate(jev.at))}</span>`;
+}
+
+function jevAlertTable(rows, emptyText = "") {
+	if (!rows) return emptyText ? `<p class="empty">${esc(emptyText)}</p>` : "";
+	return `<div class="scroll"><table>
+    <thead><tr><th>Detección</th><th>IP / usuario</th><th>Puntuación</th><th>Jev 1.14</th><th>Motivos</th><th>Última petición</th><th>Acciones</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
 export function securityPage({
 	user,
 	alerts = [],
+	jevStatus = {},
+	jevFailures = [],
 	bans = [],
 	summary = {},
 	currentIp = "",
 	currentDevice = "",
 	quarantineAttempts = [],
 	includeDismissed = false,
+	userReview = null,
 	notice = "",
 	error = "",
 } = {}) {
-	const alertRows = alerts
-		.map((a) => {
-			const reasons = (a.reasons || [])
-				.map((reason) => `<span class="badge">${esc(reason)}</span>`)
-				.join(" ");
-			const attack = (a.reasons || []).some((reason) =>
-				/^(Ruta de escaneo|Inyección|XSS|Path traversal|Exploit|Byte nulo|Destino local)/.test(
-					String(reason),
-				),
-			);
-			const kind =
-				a.kind === "bot"
-					? "bot"
-					: a.kind === "hack"
-						? "hacking"
-						: attack
+	const renderAlertRows = (list) =>
+		list
+			.map((a) => {
+				const reasons = (a.reasons || [])
+					.map((reason) => `<span class="badge">${esc(reason)}</span>`)
+					.join(" ");
+				const attack = (a.reasons || []).some((reason) =>
+					/^(Ruta de escaneo|Inyección|XSS|Path traversal|Exploit|Byte nulo|Destino local)/.test(
+						String(reason),
+					),
+				);
+				const kind =
+					a.kind === "bot"
+						? "bot"
+						: a.kind === "hack"
 							? "hacking"
-							: a.bot
-								? "bot"
-								: "alerta";
-			const badge = `<span class="badge ${kind === "bot" ? "bot" : "blocked"}">${kind}</span>`;
-			const botExtra = a.bot && kind === "hacking" ? ' <span class="badge bot">bot</span>' : "";
-			return `<tr>
+							: attack
+								? "hacking"
+								: a.bot
+									? "bot"
+									: "alerta";
+				const badge = `<span class="badge ${kind === "bot" ? "bot" : "blocked"}">${kind}</span>`;
+				const botExtra = a.bot && kind === "hacking" ? ' <span class="badge bot">bot</span>' : "";
+				return `<tr>
   <td>${badge}${botExtra}<br><span class="mono">${esc(fmtDate(a.lastSeen))}</span></td>
   <td><strong class="mono">${esc(a.ip)}</strong>${a.banned ? '<br><span class="badge blocked">bloqueado</span>' : ""}<br><span class="muted">${esc(a.username || "sin sesión")}</span>${a.device ? `<br><span class="mono" title="ID de dispositivo">${esc(a.device.slice(0, 10))}…</span>` : ""}</td>
   <td><strong>${esc(a.score)}</strong><br><span class="muted">${esc(a.count)} eventos</span></td>
+  <td>${jevCell(a.jev, a.status)}</td>
   <td>${reasons || "—"}</td>
-  <td class="mono">${esc(a.lastMethod || "")} ${esc(a.lastPath || "")}<br><span class="muted">${esc(a.userAgent || "sin user-agent")}</span></td>
+  <td class="mono">${esc(a.lastMethod || "")} ${esc(internalPathLabel(a.lastPath || ""))}<br><span class="muted">${esc(a.userAgent || "sin user-agent")}</span></td>
   <td><div class="actions">
     <a class="small" href="/admin/security/alerts/${encodeURIComponent(a.id)}">Ver movimientos${Array.isArray(a.events) && a.events.length ? ` (${a.events.length})` : ""}</a>
     ${
@@ -5081,8 +5405,8 @@ export function securityPage({
 		})()}
   </div></td>
 </tr>`;
-		})
-		.join("");
+			})
+			.join("");
 	const banRows = bans
 		.map(
 			(b) => `<tr>
@@ -5104,11 +5428,52 @@ export function securityPage({
 			(e) => `<tr><td class="mono">${esc(fmtDate(e.at))}</td><td><strong>${esc(e.actor)}</strong></td><td class="mono">${esc(e.target || "—")}</td><td>${esc(e.detail || "")}</td><td class="mono">${esc(e.ip || "—")}</td><td>${esc((e.userAgent || "").slice(0, 50))}</td></tr>`,
 		)
 		.join("");
+
+	const openAlerts = alerts.filter((a) => a.status === "open");
+	const normalOpen = openAlerts.filter(isJevNormal);
+	const possibleOpen = openAlerts.filter((a) => !isJevNormal(a));
+	const allRows = renderAlertRows(alerts);
+	const possibleRows = renderAlertRows(
+		includeDismissed ? alerts : possibleOpen,
+	);
+	const normalRows = renderAlertRows(normalOpen);
+	const failureMessages = [
+		...new Set(
+			(Array.isArray(jevFailures) ? jevFailures : [])
+				.map((failure) => String(failure?.message || "").trim())
+				.filter(Boolean),
+		),
+	].slice(0, 3);
+	const failuresWarning =
+		Array.isArray(jevFailures) && jevFailures.length
+			? `<p class="warn">No se pudieron evaluar ${esc(jevFailures.length)} alerta(s) con Jev 1.14: ${failureMessages.map(esc).join(" · ")}. Las alertas afectadas se muestran sin clasificar para revisión manual.</p>`
+			: "";
+	const reviewCounts = userReview?.counts || {};
+	const reviewTop = Array.isArray(userReview?.top) ? userReview.top : [];
+	const reviewCard = `<div class="card">
+  <div class="actions" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <h2>Revisión de usuarios con Jev 1.14</h2>
+      <p class="muted">Revisión manual, usuario por usuario: Jev analiza la actividad reciente de un usuario concreto para valorar si puede ser peligroso para la web y detectar patrones como ve mucho porno, juega mucho o envía muchos mensajes. No se ejecuta automáticamente.</p>
+    </div>
+    <a class="small" href="/admin/security/review">Ver revisión por usuario</a>
+  </div>
+  ${
+		userReview?.date
+			? `<p class="hint">Última revisión guardada: <strong>${esc(userReview.date)}</strong>${userReview.lastRunAt ? ` · ${esc(fmtDate(userReview.lastRunAt))}` : ""} · Peligrosos: <strong>${esc(reviewCounts.dangerous || 0)}</strong> · Normales: <strong>${esc(reviewCounts.normal || 0)}</strong> · Dudoso: <strong>${esc(reviewCounts.unclear || 0)}</strong> · Errores: <strong>${esc(reviewCounts.errors || 0)}</strong>${reviewTop.length ? ` · Revisar: ${reviewTop.map((item) => `${esc(item.username)} (${jevPercent(item.probability)}%)`).join(", ")}` : " · Sin usuarios marcados como peligrosos."}</p>`
+			: '<p class="hint">Todavía no hay ninguna revisión guardada. Entra para revisar usuarios manualmente.</p>'
+	}
+  ${userReview && !userReview.keyConfigured ? '<p class="warn">Falta OPENCODE_API_KEY; no se pueden ejecutar revisiones con Jev.</p>' : ""}
+  <div class="actions" style="margin-top:10px">
+    <a class="small" href="/admin/security/review">Abrir revisión manual</a>
+  </div>
+</div>`;
 	const body = `
 ${adminTabs("security", user.role)}
 <div class="stats">
   <div class="stat"><div class="k">Alertas abiertas</div><div class="v">${esc(summary.open || 0)}</div></div>
-  <div class="stat"><div class="k">Bots detectados</div><div class="v">${esc(summary.bots || 0)}</div></div>
+  <div class="stat"><div class="k">Posibles ataques (Jev)</div><div class="v">${esc(possibleOpen.length)}</div></div>
+  <div class="stat"><div class="k">Usuarios normales (Jev)</div><div class="v">${esc(normalOpen.length)}</div></div>
   <div class="stat"><div class="k">Bloqueos activos</div><div class="v">${esc(summary.banned || 0)}</div></div>
   <div class="stat"><div class="k">Últimas 24 h</div><div class="v">${esc(summary.last24h || 0)}</div></div>
 </div>
@@ -5117,24 +5482,46 @@ ${adminTabs("security", user.role)}
   <p class="muted">
     El escáner observa peticiones y comportamiento: rutas de escaneo, intentos de inyección, accesos no autorizados,
     enumeración de API, ráfagas, intervalos automatizados y user-agents de bot. No bloquea automáticamente.
+    Antes de mostrar una alerta abierta como posible ataque, <strong>Jev 1.14</strong> evalúa todo el historial registrado
+    de sus cuentas, IP y dispositivo (solicitudes, actividad, auditoría e inicios de sesión) para distinguir un ataque
+    de un usuario normal. Las clasificadas como usuario normal se separan para evitar falsos positivos.
     Puedes bloquear un <strong>dispositivo/navegador</strong>, una <strong>cuenta</strong> o una <strong>IP completa</strong>;
     la IP afecta a todos los dispositivos de esa conexión.
+  </p>
+  <p class="hint">
+    Modelo: <strong>${esc(jevStatus?.model || "jev-1.14")}</strong> · OpenCode Go: <strong>${jevStatus?.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</strong>.
+    Las evaluaciones se reutilizan unos minutos; pulsa «Reevaluar con Jev» para actualizarlas con el historial más reciente.
   </p>
   <div class="filter">
     <a class="small${includeDismissed ? "" : " active"}" href="/admin/security">Abiertas</a>
     <a class="small${includeDismissed ? " active" : ""}" href="/admin/security?all=1">Todas</a>
+    <form method="post" action="/api/admin/security/jev/refresh" style="margin-left:auto">
+      <button class="small" type="submit">Reevaluar con Jev</button>
+    </form>
   </div>
   ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
   ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+  ${failuresWarning}
   ${
-		alertRows
-			? `<div class="scroll"><table>
-    <thead><tr><th>Detección</th><th>IP / usuario</th><th>Puntuación</th><th>Motivos</th><th>Última petición</th><th>Acciones</th></tr></thead>
-    <tbody>${alertRows}</tbody>
-  </table></div>`
-			: '<p class="empty">No hay alertas de seguridad.</p>'
+		includeDismissed
+			? `<h2>Todas las alertas (${alerts.length})</h2>
+  <p class="muted">Incluye alertas abiertas y descartadas. Las abiertas se evalúan con Jev 1.14; las descartadas muestran su última evaluación guardada.</p>
+  ${jevAlertTable(allRows, "No hay alertas de seguridad.")}`
+			: `<h2>Posibles ataques (${possibleOpen.length})</h2>
+  <p class="muted">Alertas abiertas que Jev 1.14 no ha clasificado como usuario normal. Las que aparecen como «Dudoso» o «Sin evaluar» conviene revisarlas manualmente.</p>
+  ${jevAlertTable(allRows ? possibleRows : "", "No hay posibles ataques abiertos según Jev.")}`
 	}
 </div>
+${reviewCard}
+${
+	!includeDismissed && normalOpen.length
+		? `<div class="card">
+  <h2>Evaluados como usuario normal (${normalOpen.length})</h2>
+  <p class="muted">Jev 1.14 revisó el historial de estas alertas y concluyó que corresponden a usuarios normales. No se han borrado ni bloqueado; se muestran aparte para no confundirlas con ataques.</p>
+  ${jevAlertTable(normalRows)}
+</div>`
+		: ""
+}
 <div class="card">
   <h2>Bloqueos activos (${bans.length})</h2>
   ${banRows ? `<div class="scroll"><table><thead><tr><th>Objetivo</th><th>Tipo</th><th>Categoría</th><th>Por</th><th>Motivo</th><th>Fecha</th><th></th></tr></thead><tbody>${banRows}</tbody></table></div>` : '<p class="empty">No hay bloqueos activos.</p>'}
@@ -5147,7 +5534,13 @@ ${adminTabs("security", user.role)}
 	return shell("Seguridad · Administración", body, { user, topbar: topbar(user) });
 }
 
-export function securityAlertPage({ user, alert } = {}) {
+export function securityAlertPage({
+	user,
+	alert,
+	jevStatus = {},
+	notice = "",
+	error = "",
+} = {}) {
 	const events = Array.isArray(alert?.events) ? [...alert.events].reverse() : [];
 	const reasons = Array.isArray(alert?.reasons) ? alert.reasons : [];
 	const kind = alert?.kind === "bot" || alert?.bot
@@ -5155,6 +5548,40 @@ export function securityAlertPage({ user, alert } = {}) {
 		: alert?.kind === "hack"
 			? "hacking"
 			: "alerta";
+	const jev = alert?.jev || null;
+	const jevMeta = jev ? jevVerdictMeta(jev) : null;
+	let jevPanel = "";
+	if (jev?.status === "ok") {
+		const evidence = jev.evidence || {};
+		const evidenceText = [
+			`Solicitudes: ${Number(evidence.solicitudes) || 0}`,
+			`Cuentas: ${Number(evidence.cuentas) || 0}`,
+			Number(evidence.cuentas_misma_ip)
+				? `Cuentas en la misma IP: ${Number(evidence.cuentas_misma_ip)}`
+				: "",
+			`Actividades: ${Number(evidence.actividades) || 0}`,
+			`Acciones de auditoría: ${Number(evidence.acciones_auditoria) || 0}`,
+			Number(evidence.acciones_auditoria_por_ip)
+				? `Acciones de auditoría de la IP: ${Number(evidence.acciones_auditoria_por_ip)}`
+				: "",
+			`Inicios de sesión: ${Number(evidence.inicios_sesion) || 0}`,
+		]
+			.filter(Boolean)
+			.join(" · ");
+		jevPanel = `
+  <div class="filter" style="margin-top:12px">
+    <span class="badge ${jevMeta.badge}">${esc(jevMeta.label)}</span>
+    <span class="badge">Probabilidad de ataque: ${jevPercent(jev.attackProbability)}%</span>
+    <span class="badge">Probabilidad de usuario normal: ${jevPercent(jev.normalProbability)}%</span>
+    <span class="badge">${esc(jev.model || "jev-1.14")}</span>
+  </div>
+  <p class="muted" style="margin-top:10px">Evaluado ${esc(fmtDate(jev.at))} con todo el historial disponible: ${esc(evidenceText)}.</p>
+  ${jev.evidence?.recortado ? '<p class="warn">Por tamaño, se omitieron algunos registros antiguos al enviar el historial a Jev.</p>' : ""}`;
+	} else if (jev?.status === "error" || jev?.status === "unavailable") {
+		jevPanel = `<p class="warn" style="margin-top:12px">No se pudo evaluar con Jev 1.14: ${esc(jev.error || "error desconocido")}. La alerta se muestra sin clasificar para revisión manual.</p>`;
+	} else {
+		jevPanel = `<p class="muted" style="margin-top:12px">Todavía no hay una evaluación de Jev para esta alerta. Pulsa «Reevaluar con Jev» para generarla.</p>`;
+	}
 	const reasonCounts = new Map();
 	for (const event of events) {
 		for (const reason of event.reasons || []) {
@@ -5180,6 +5607,8 @@ export function securityAlertPage({ user, alert } = {}) {
 		.join("");
 	const body = `
 ${adminTabs("security", user.role)}
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
   <div class="actions" style="justify-content:space-between;align-items:flex-start">
     <div>
@@ -5193,11 +5622,191 @@ ${adminTabs("security", user.role)}
   ${alert?.status === "open" ? `<form method="post" action="/api/admin/security/dismiss" style="margin-top:14px"><input type="hidden" name="id" value="${esc(alert.id)}"><button class="small" type="submit">Descartar alerta</button></form>` : ""}
 </div>
 <div class="card">
+  <div class="actions" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <h2>Evaluación de Jev 1.14</h2>
+      <p class="muted">Clasificación automática de todo lo registrado para esta alerta como ataque o usuario normal.</p>
+    </div>
+    <form method="post" action="/api/admin/security/jev/refresh" style="margin:0">
+      <input type="hidden" name="id" value="${esc(alert.id)}">
+      <button class="small" type="submit">Reevaluar con Jev</button>
+    </form>
+  </div>
+  ${jevPanel}
+</div>
+<div class="card">
   <h2>Peticiones registradas (${events.length})</h2>
   ${rows ? `<div class="scroll"><table><thead><tr><th>Hora</th><th>Estado</th><th>Petición</th><th>Riesgo</th><th>Motivos</th><th>Navegador / dispositivo</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="empty">Todavía no hay movimientos detallados para esta alerta.</p>'}
   ${reasons.length ? `<p class="hint">Motivos agregados: ${reasons.map((reason) => `<span class="badge">${esc(reason)}</span>`).join(" ")}</p>` : ""}
 </div>`;
 	return shell("Movimientos · Seguridad", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function userReviewPage({
+	user,
+	date = "",
+	availableDates = [],
+	day = null,
+	status = {},
+	users = [],
+	notice = "",
+	error = "",
+} = {}) {
+	const reviewUsers = Array.isArray(users) ? users : [];
+	const entries = day?.users && typeof day.users === "object" ? day.users : {};
+	const byLower = new Map(
+		Object.entries(entries).map(([name, entry]) => [
+			name.toLowerCase(),
+			{ username: name, ...entry },
+		]),
+	);
+	const combined = [];
+	const seen = new Set();
+	for (const entryUser of reviewUsers) {
+		const key = String(entryUser.username || "").toLowerCase();
+		if (!key) continue;
+		seen.add(key);
+		const review = byLower.get(key) || null;
+		combined.push({
+			username: entryUser.username,
+			role: entryUser.role || "",
+			group: entryUser.group || "",
+			entry: review,
+		});
+	}
+	for (const [key, entry] of byLower) {
+		if (seen.has(key)) continue;
+		combined.push({
+			username: entry.username || key,
+			role: entry.role || "",
+			group: "",
+			entry,
+		});
+	}
+	const rank = (entry) => {
+		if (!entry) return 4;
+		if (entry.status !== "ok") return 3;
+		if (entry.verdict === "dangerous") return 0;
+		if (entry.verdict === "unclear") return 1;
+		return 2;
+	};
+	combined.sort((a, b) => {
+		const diff = rank(a.entry) - rank(b.entry);
+		if (diff) return diff;
+		const pa = Number(a.entry?.dangerousProbability) || 0;
+		const pb = Number(b.entry?.dangerousProbability) || 0;
+		if (pb !== pa) return pb - pa;
+		return String(a.username).localeCompare(String(b.username), "es");
+	});
+	const okEntries = combined.map((item) => item.entry).filter((entry) => entry?.status === "ok");
+	const stats = {
+		total: combined.length,
+		reviewed: okEntries.length,
+		dangerous: okEntries.filter((entry) => entry.verdict === "dangerous").length,
+		normal: okEntries.filter((entry) => entry.verdict === "normal").length,
+		unclear: okEntries.filter((entry) => entry.verdict === "unclear").length,
+		errors: combined.filter((item) => item.entry && item.entry.status !== "ok").length,
+		pending: combined.filter((item) => !item.entry).length,
+	};
+	const renderEntry = (entry) => {
+		if (!entry) {
+			return '<span class="badge">Pendiente</span><br><span class="muted">Sin revisar todavía</span>';
+		}
+		const at = entry.at ? `<br><span class="mono muted">${esc(fmtDate(entry.at))}</span>` : "";
+		if (entry.status !== "ok") {
+			return `<span class="badge status-4xx">Sin evaluar</span><br><span class="muted">${esc(entry.error || "Error de Jev")}</span>${at}`;
+		}
+		const dangerPct = jevPercent(entry.dangerousProbability);
+		const risk = Number.isFinite(Number(entry.riskScore))
+			? Number(entry.riskScore).toFixed(1)
+			: "—";
+		if (entry.verdict === "dangerous") {
+			return `<span class="badge blocked">Peligroso</span><br><span class="muted">Probabilidad ${dangerPct}% · riesgo ${risk}/3</span>${at}`;
+		}
+		if (entry.verdict === "normal") {
+			return `<span class="badge status-2xx">Normal</span><br><span class="muted">Probabilidad de peligro ${dangerPct}% · riesgo ${risk}/3</span>${at}`;
+		}
+		return `<span class="badge status-4xx">Dudoso</span><br><span class="muted">Probabilidad de peligro ${dangerPct}% · riesgo ${risk}/3</span>${at}`;
+	};
+	const renderLabels = (entry) => {
+		if (!entry || entry.status !== "ok") return '<span class="muted">—</span>';
+		const labels = Array.isArray(entry.labels) ? entry.labels : [];
+		if (!labels.length) return '<span class="muted">Sin etiquetas destacadas</span>';
+		return labels
+			.map((key) => {
+				const label = USER_REVIEW_LABELS[key] || key;
+				const probability = entry.probabilities?.[key];
+				const pct = Number.isFinite(Number(probability))
+					? ` · ${jevPercent(probability)}%`
+					: "";
+				return `<span class="badge" title="${esc(label)}">${esc(label)}${esc(pct)}</span>`;
+			})
+			.join(" ");
+	};
+	const renderMetrics = (entry) => {
+		if (!entry?.metrics) return '<span class="muted">—</span>';
+		const m = entry.metrics;
+		return `<span class="muted">7d: ${esc(m.web7d || 0)} webs · ${esc(m.busquedas7d || 0)} búsquedas · ${esc(m.juegos7d || 0)} juegos · ${esc(m.mensajes7d || 0)} mensajes</span><br><span class="muted">24 h: ${esc(m.actividad24h || 0)} actividad · ${esc(m.mensajes24h || 0)} mensajes${Number(m.mensajesSoporte7d) ? ` · soporte 7d: ${esc(m.mensajesSoporte7d)}` : ""}${Number(m.alertasAbiertas) ? ` · alertas: ${esc(m.alertasAbiertas)}` : ""}</span>`;
+	};
+	const rows = combined
+		.map(
+			({ username, role, group, entry }) => `<tr>
+  <td><strong>${esc(username)}</strong><br><span class="muted">${esc(role || "user")}${group ? ` · ${esc(group)}` : ""}</span><br><a class="small" href="/admin/activity?user=${encodeURIComponent(username)}">Ver actividad</a></td>
+  <td>${renderEntry(entry)}</td>
+  <td>${renderLabels(entry)}</td>
+  <td>${renderMetrics(entry)}</td>
+  <td>
+    <form method="post" action="/api/admin/security/review/run" style="margin:0">
+      <input type="hidden" name="username" value="${esc(username)}">
+      <button class="small" type="submit">${entry ? "Revisar de nuevo" : "Revisar con Jev"}</button>
+    </form>
+  </td>
+</tr>`,
+		)
+		.join("");
+	const select =
+		Array.isArray(availableDates) && availableDates.length > 1
+			? `<form method="get" action="/admin/security/review" class="filter" style="margin-top:8px"><label for="review-date">Fecha</label><select id="review-date" name="date" onchange="this.form.submit()">${availableDates.map((item) => `<option value="${esc(item)}"${item === date ? " selected" : ""}>${esc(item)}</option>`).join("")}</select></form>`
+			: "";
+	const statusLine = day
+		? `Última revisión guardada: <strong>${esc(date || day.date || "")}</strong>${day.finishedAt ? ` · ${esc(fmtDate(day.finishedAt))}` : ""}${day.usage ? ` · ${esc(day.usage.requests || 0)} consultas Jev · ${esc(day.usage.inputTokens || 0)} tokens` : ""}. Revisión manual bajo demanda: no se ejecuta automáticamente.`
+		: "Todavía no hay ninguna revisión guardada. Pulsa «Revisar con Jev» en un usuario para evaluarlo manualmente.";
+	const body = `
+${adminTabs("security", user.role)}
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <div class="actions" style="justify-content:space-between;align-items:flex-start">
+    <div>
+      <p class="muted"><a href="/admin/security">← Volver al escáner</a></p>
+      <h1>Revisión de usuarios con Jev 1.14</h1>
+      <p class="muted">
+        Revisión manual, usuario por usuario: al pulsar <strong>Revisar con Jev</strong>, Jev analiza la actividad reciente
+        de ese usuario (historial web, búsquedas, juegos, chat, soporte, seguridad y auditoría) para valorar si puede ser
+        peligroso para la web y detectar patrones como <strong>ve mucho porno</strong>, <strong>juega mucho</strong> o
+        <strong>envía muchos mensajes</strong>. No se ejecuta automáticamente. Las clasificaciones son orientativas y no
+        bloquean cuentas.
+      </p>
+    </div>
+    <span class="badge">Manual</span>
+  </div>
+  <p class="hint">${statusLine}</p>
+  ${status && !status.keyConfigured ? '<p class="warn">Falta OPENCODE_API_KEY; no se pueden ejecutar revisiones con Jev.</p>' : ""}
+  ${select}
+</div>
+<div class="stats">
+  <div class="stat"><div class="k">Usuarios</div><div class="v">${esc(stats.total)}</div></div>
+  <div class="stat"><div class="k">Peligrosos</div><div class="v">${esc(stats.dangerous)}</div></div>
+  <div class="stat"><div class="k">Normales</div><div class="v">${esc(stats.normal)}</div></div>
+  <div class="stat"><div class="k">Dudoso</div><div class="v">${esc(stats.unclear)}</div></div>
+  <div class="stat"><div class="k">Errores / pendientes</div><div class="v">${esc(stats.errors + stats.pending)}</div></div>
+</div>
+<div class="card">
+  <h2>Evaluación por usuario${date ? ` · ${esc(date)}` : ""}</h2>
+  <p class="muted">Ordenado por riesgo: primero los clasificados como peligrosos, luego dudosos, pendientes y normales. Usa «Revisar con Jev» en cada usuario para lanzar su revisión manual.</p>
+  ${rows ? `<div class="scroll"><table><thead><tr><th>Usuario</th><th>Evaluación Jev 1.14</th><th>Clasificaciones</th><th>Actividad reciente (24 h / 7 días)</th><th>Acciones</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="empty">No hay usuarios para revisar todavía.</p>'}
+</div>`;
+	return shell("Revisión de usuarios · Seguridad", body, { user, topbar: topbar(user), wide: true });
 }
 
 export function trafficPage({
@@ -5376,9 +5985,11 @@ export function monitorPage({ user, snapshot = {} } = {}) {
     <span class="monitor-time" title="Última actividad">${esc(fmtDate(entry.lastActiveAt || entry.lastSeenAt))}</span>
   </div>
   <div class="monitor-current">
-    <span class="monitor-label">Última web</span>
+    <span class="monitor-label">${current?.game ? "Último juego" : "Última web"}</span>
     ${current
-		? `<span class="monitor-url" title="${esc(current.url || current.query)}">${esc(current.url || "Solo búsqueda")}</span>${current.query ? `<span class="monitor-query">Búsqueda: ${esc(current.query)}</span>` : ""}`
+		? current.game
+			? `<span class="monitor-url">Juego: <strong>${esc(current.game)}</strong></span>${current.url ? `<span class="monitor-query">${esc(current.url)}</span>` : ""}`
+			: `<span class="monitor-url" title="${esc(current.url || current.query)}">${esc(current.url || "Solo búsqueda")}</span>${current.query ? `<span class="monitor-query">Búsqueda: ${esc(current.query)}</span>` : ""}`
 		: '<span class="monitor-url">Sin navegación registrada</span>'}
   </div>
   <div class="monitor-meta"><span>${esc((entry.ips || []).join(" · ") || "IP desconocida")}</span><span>${esc(entry.sessions)} sesión${entry.sessions === 1 ? "" : "es"}</span><span title="${esc(entry.userAgent || "")}">${esc((entry.userAgent || "").slice(0, 60))}</span></div>
@@ -5392,13 +6003,13 @@ export function monitorPage({ user, snapshot = {} } = {}) {
 	const recentRow = (entry) => `<tr>
   <td class="mono">${esc(fmtDate(entry.at))}</td>
   <td><strong>${esc(entry.username)}</strong></td>
-  <td class="mono">${esc(entry.url || "—")}${entry.query ? `<br><span class="muted">Búsqueda: ${esc(entry.query)}</span>` : ""}</td>
+  <td class="mono">${entry.game ? `Juego: <strong>${esc(entry.game)}</strong>${entry.url ? `<br><span class="muted">${esc(entry.url)}</span>` : ""}` : `${esc(entry.url || "—")}${entry.query ? `<br><span class="muted">Búsqueda: ${esc(entry.query)}</span>` : ""}`}</td>
 </tr>`;
 	const body = `
 ${adminTabs("monitor", user.role)}
 <div class="card">
   <div class="traffic-head">
-    <div><h1>Vigilancia</h1><p class="muted">Quién está usando el proxy ahora y qué está haciendo. Se actualiza automáticamente.</p></div>
+    <div><h1>Vigilancia</h1><p class="muted">Quién está usando el proxy ahora, qué webs visita y qué juegos está jugando. Se actualiza automáticamente.</p></div>
     <span class="traffic-live"><i></i> En directo</span>
   </div>
   <div class="stats">
@@ -5412,11 +6023,11 @@ ${adminTabs("monitor", user.role)}
 </div>
 <div class="card">
   <h2>Actividad reciente</h2>
-  <p class="muted">Últimas URLs y búsquedas registradas. El historial completo está en <a href="/admin/activity">Actividad</a>.</p>
+  <p class="muted">Últimas webs, juegos y búsquedas registradas. El historial completo está en <a href="/admin/activity">Actividad</a>.</p>
   <div class="scroll"><table class="monitor-recent"><thead><tr><th>Hora</th><th>Usuario</th><th>Web / búsqueda</th></tr></thead><tbody id="monitor-recent-body">${recent.map(recentRow).join("") || '<tr><td colspan="3" class="empty">Sin actividad reciente.</td></tr>'}</tbody></table></div>
   <p class="hint" id="monitor-updated">Actualizado: ${esc(fmtDate(snapshot.generatedAt || new Date().toISOString()))}</p>
 </div>
-<script src="/monitor.js?v=20261126a" defer></script>`;
+<script src="/monitor.js?v=20261214a" defer></script>`;
 	return shell("Vigilancia · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
@@ -5652,7 +6263,7 @@ ${adminTabs("settings")}
 
   <div class="section settings-block" id="settings-activity" data-settings-search="actividad historial navegación usuarios límites">
     <h3>Actividad</h3>
-    <label class="check"><input type="checkbox" name="activityEnabled"${settings.activityEnabled ? " checked" : ""}> Registrar actividad de navegación</label>
+    <label class="check"><input type="checkbox" name="activityEnabled"${settings.activityEnabled ? " checked" : ""}> Registrar actividad de navegación y juegos</label>
     <label class="check"><input type="checkbox" name="allowUserHistoryClear"${settings.allowUserHistoryClear ? " checked" : ""}> Permitir que los usuarios vacíen su propio historial</label>
     <div class="field-grid">
       <div>
@@ -5758,10 +6369,11 @@ ${adminTabs("settings")}
     <p class="hint">Si se desactiva, no se podrán crear enlaces nuevos y los existentes dejarán de abrir. Cada dueño decide canción por canción; el creador y los admins pueden desactivarlos.</p>
   </div>
 
-  <div class="section settings-block" id="settings-support-ai" data-settings-search="ia soporte asistente opencode go hy4 flash modelo consumo tokens errores">
+  <div class="section settings-block" id="settings-support-ai" data-settings-search="ia soporte asistente opencode go hy4 flash modelo consumo tokens errores jev 1.14 clasificar clasificación mensaje error pregunta solicitud queja falta de respeto agradecimiento">
     <h3>IA de soporte</h3>
     <label class="check"><input type="checkbox" name="supportAiEnabled"${settings.supportAiEnabled ? " checked" : ""}> Activar la IA de soporte (Hy4 Flash)</label>
     <p class="hint">Flujo: primero los presets, después la IA y, si no se resuelve, el staff. La IA no ejecuta acciones ni cierra el chat sin confirmación del usuario.</p>
+    <p class="hint">Cada mensaje del usuario se envía a <strong>Jev 1.14</strong> (OpenCode Go, la misma clave API) para clasificarlo como error, pregunta, solicitud, queja, falta de respeto, agradecimiento u otro antes de responder. La clasificación se pasa a la IA de soporte y queda en la ficha del staff.</p>
     <div class="field-grid">
       <div>
         <label for="supportAiModel">Modelo</label>
@@ -5791,7 +6403,7 @@ ${adminTabs("settings")}
         <input id="supportAiTimeoutMs" name="supportAiTimeoutMs" type="number" min="3000" max="60000" step="1000" value="${esc(settings.supportAiTimeoutMs ?? 15000)}" required>
       </div>
     </div>
-    <p class="hint">Estado: <b>${supportAi.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</b> · Modelo: <b>${esc(supportAi.model || settings.supportAiModel || "hy4-flash")}</b> · Código: <b>${esc(supportAi.codeAccess || settings.supportAiCodeAccess || "all")}</b></p>
+    <p class="hint">Estado: <b>${supportAi.keyConfigured ? "API key configurada" : "falta OPENCODE_API_KEY"}</b> · Modelo: <b>${esc(supportAi.model || settings.supportAiModel || "hy4-flash")}</b> · Clasificador: <b>${esc(supportAi.jevModel || "jev-1.14")} (cada mensaje)</b> · Código: <b>${esc(supportAi.codeAccess || settings.supportAiCodeAccess || "all")}</b></p>
     <div class="field-grid">
       <div><span class="muted">Consultas (7 días)</span><strong>${esc(supportAi.usage?.total?.requests || 0)}</strong></div>
       <div><span class="muted">Tokens entrada</span><strong>${esc(supportAi.usage?.total?.input || 0)}</strong></div>
@@ -5801,8 +6413,11 @@ ${adminTabs("settings")}
       <div><span class="muted">Búsquedas de código</span><strong>${esc(supportAi.usage?.total?.codeSearches || 0)}</strong></div>
       <div><span class="muted">Lecturas de código</span><strong>${esc(supportAi.usage?.total?.codeReads || 0)}</strong></div>
       <div><span class="muted">Intentos bloqueados</span><strong>${esc(supportAi.usage?.total?.leaks || 0)}</strong></div>
+      <div><span class="muted">Clasificaciones Jev (7 días)</span><strong>${esc(supportAi.usage?.total?.classificationRequests || 0)}</strong></div>
+      <div><span class="muted">Errores Jev</span><strong>${esc(supportAi.usage?.total?.classificationErrors || 0)}</strong></div>
     </div>
     ${supportAi.usage?.lastError ? `<p class="warn">Último error: ${esc(supportAi.usage.lastError.message)} · ${esc(fmtDate(supportAi.usage.lastError.at))}</p>` : ""}
+    ${supportAi.usage?.lastClassificationError ? `<p class="warn">Último error de clasificación Jev: ${esc(supportAi.usage.lastClassificationError.message)} · ${esc(fmtDate(supportAi.usage.lastClassificationError.at))}</p>` : ""}
     <div class="actions" style="margin-top:10px">
       <button class="small" type="button" id="support-ai-test">Probar IA</button>
       <span class="muted" id="support-ai-test-result" style="white-space:pre-wrap"></span>
@@ -6058,7 +6673,13 @@ if (aiTest) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.ok) throw new Error(data.error || "La prueba falló.");
-      if (out) out.textContent = (data.model || "hy4-flash") + " · " + (data.action || "continue") + "\\n" + (data.reply || "");
+      const cls = data.classification;
+      const clsText = cls
+        ? cls.status === "ok"
+          ? " · Jev: " + (cls.label || cls.type || "otro") + " (" + Math.round((Number(cls.probability || cls.confidence) || 0) * 100) + "%)"
+          : " · Jev: error (" + (cls.error || "sin clasificar") + ")"
+        : "";
+      if (out) out.textContent = (data.model || "hy4-flash") + " · " + (data.action || "continue") + clsText + "\\n" + (data.reply || "");
     } catch (error) {
       if (out) out.textContent = error.message;
     } finally {
@@ -6251,6 +6872,7 @@ export function systemPage({
 	backups = [],
 	nodes = {},
 	notice = "",
+	error = "",
 } = {}) {
 	const serviceRow = (name, state) =>
 		`<tr><td><strong>${esc(name)}</strong></td><td><span class="badge${state === "active" ? " current" : " blocked"}">${esc(state)}</span></td></tr>`;
@@ -6272,6 +6894,7 @@ export function systemPage({
 	const body = `
 ${adminTabs("system")}
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
   <h1>Sistema</h1>
   <p class="muted">Estado del servidor y del proxy.</p>
@@ -7180,13 +7803,19 @@ export function localifyPage(user = null) {
 	const head = `<link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
+<link rel="stylesheet" href="${asset("css/form-errors.css")}">
+<link rel="stylesheet" href="${asset("css/screen-share.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
+<script type="module" src="${asset("form-errors.js")}"></script>
 <script src="${asset("island/localify-player.js")}" defer></script>
-<script src="${asset("chat-notify.js")}" defer></script>`;
+<script src="${asset("chat-notify.js")}" defer></script>
+<script src="${asset("session-guard.js")}" defer></script>
+<script src="${asset("screen-share.js")}" defer></script>`;
 	const sidebarLinks = `<a class="full lfic-back" href="/">
   <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/><path d="M8 12h12"/></svg>
   <span class="btn-label">Abrir Proxy Web</span>
 </a>
+<button class="full" type="button" data-screen-open hidden>Moderación</button>
 <form method="post" action="/api/panic" class="lfic-panic">
   <button type="submit">Pánico</button>
 </form>`;
@@ -7210,4 +7839,930 @@ export function localifyPage(user = null) {
 <script src="${asset("localify-server.js")}" defer></script>`;
 	html = html.replace("</body>", `${serverScripts}</body>`);
 	return html;
+}
+
+function concursoFmtDate(iso, withTime = true) {
+	if (!iso) return "Sin fecha";
+	try {
+		const options = {
+			timeZone: getSettings().timezone || "Europe/Madrid",
+			weekday: "short",
+			day: "2-digit",
+			month: "short",
+		};
+		if (withTime) {
+			options.hour = "2-digit";
+			options.minute = "2-digit";
+			options.hour12 = false;
+		}
+		return new Intl.DateTimeFormat("es-ES", options).format(new Date(iso));
+	} catch {
+		return String(iso).slice(0, 16).replace("T", " ");
+	}
+}
+
+
+function concursoLocalInput(iso) {
+	if (!iso) return "";
+	try {
+		return new Intl.DateTimeFormat("sv-SE", {
+			timeZone: getSettings().timezone || "Europe/Madrid",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+			hour: "2-digit",
+			minute: "2-digit",
+			hour12: false,
+		})
+			.format(new Date(iso))
+			.replace(" ", "T");
+	} catch {
+		return String(iso).slice(0, 16);
+	}
+}
+
+function concursoStatusBadge(status) {
+	const labels = {
+		setup: "Preparación",
+		open: "Inscripciones abiertas",
+		closed: "Inscripciones cerradas",
+		live: "En directo",
+		finished: "Finalizado",
+	};
+	return `<span class="badge concurso-status status-${esc(status)}">${esc(labels[status] || status)}</span>`;
+}
+
+function concursoMatchStatus(status) {
+	const labels = {
+		pending: "Pendiente",
+		called: "Llamado",
+		live: "En curso",
+		review: "VAR",
+		done: "Finalizado",
+		forfeit: "Incomparecencia",
+		bye: "Pase directo",
+		"needs-staff": "Revisar",
+	};
+	return labels[status] || status;
+}
+
+function concursoPlayer(name, fallback = "Por determinar") {
+	return name ? esc(name) : `<span class="muted">${esc(fallback)}</span>`;
+}
+
+function concursoMatchCard(match, { compact = false } = {}) {
+	if (!match) return "";
+	const score = `${match.scoreA ?? 0}–${match.scoreB ?? 0}`;
+	const modifier = match.modifierLabel
+		? `<span class="badge">${esc(match.modifierLabel)}</span>`
+		: "";
+	const when = match.scheduledAt ? concursoFmtDate(match.scheduledAt) : "Sin hora";
+	const label = match.roundLabel || (match.phase === "group" ? `Grupo ${match.group}` : "");
+	return `<article class="concurso-match${compact ? " is-compact" : ""} status-${esc(match.status)}">
+  <div class="concurso-match-top">
+    <span class="concurso-match-round">${esc(label)}</span>
+    <span class="badge status-${esc(match.status)}">${esc(concursoMatchStatus(match.status))}</span>
+  </div>
+  <div class="concurso-duel">
+    <span class="concurso-player">${concursoPlayer(match.playerA, match.sourceLabelA || "Por determinar")}</span>
+    <strong class="concurso-score">${esc(score)}</strong>
+    <span class="concurso-player">${concursoPlayer(match.playerB, match.sourceLabelB || "Por determinar")}</span>
+  </div>
+  <div class="concurso-match-meta">
+    <span>${esc(when)}</span>
+    ${modifier}
+    ${match.handicap ? `<span class="badge">Hándicap: ${esc(match.handicap.player)} · ${esc(match.handicap.modifier)}</span>` : ""}
+  </div>
+</article>`;
+}
+
+function concursoBracket(state) {
+	if (!state.draw) {
+		return '<p class="empty">Todavía no hay cuadro. El staff debe cerrar las inscripciones y hacer el sorteo.</p>';
+	}
+	const byId = new Map((state.matches || []).map((match) => [match.id, match]));
+	const rounds = state.draw.bracket?.rounds || [];
+	return `<div class="concurso-bracket">${rounds
+		.map((round, index) => {
+			const matches = round.map((id) => byId.get(id)).filter(Boolean);
+			const label = matches[0]?.roundLabel || `Ronda ${index + 1}`;
+			return `<div class="concurso-bracket-round">
+  <h3>${esc(label)}</h3>
+  ${matches.map((match) => concursoMatchCard(match, { compact: true })).join("")}
+</div>`;
+		})
+		.join("")}</div>`;
+}
+
+function concursoGroups(state) {
+	if (!state.draw?.groups?.length) return '<p class="empty">Sin grupos todavía.</p>';
+	return `<div class="concurso-groups">${state.draw.groups
+		.map((group) => {
+			const rows = state.standings?.[group.id] || [];
+			return `<section class="tv-group">
+  <div class="concurso-group-head">
+    <h3>${esc(group.name)}</h3>
+    <span class="muted">${group.players.length} jugadores</span>
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th>#</th><th>Jugador</th><th>PJ</th><th>V</th><th>D</th><th>Asaltos</th><th>Dif</th><th>Pts</th></tr></thead>
+    <tbody>${rows
+			.map(
+				(row) => `<tr>
+      <td>${row.position}${row.position <= 2 ? '<span class="tv-qualify">Pasa</span>' : ""}</td>
+      <td><strong>${esc(row.username)}</strong></td>
+      <td>${row.played}</td>
+      <td>${row.wins}</td>
+      <td>${row.losses}</td>
+      <td>${row.roundsWon}–${row.roundsLost}</td>
+      <td>${row.diff > 0 ? "+" : ""}${row.diff}</td>
+      <td><strong>${row.points}</strong></td>
+    </tr>`,
+			)
+			.join("")}</tbody>
+  </table></div>
+</section>`;
+		})
+		.join("")}</div>`;
+}
+
+function concursoMySchedule(state, user) {
+	const name = user?.username || "";
+	const matches = (state.matches || []).filter(
+		(match) =>
+			String(match.playerA || "").toLowerCase() === name.toLowerCase() ||
+			String(match.playerB || "").toLowerCase() === name.toLowerCase(),
+	);
+	if (!matches.length) {
+		const staffNote = state.canVar || state.canManage
+			? '<p class="muted">Como staff, consulta el horario completo en Cuadro y en la agenda compartida.</p>'
+			: "";
+		return `<p class="empty">No tienes combates. Si te has apuntado, aparecerán aquí cuando se haga el sorteo.</p>${staffNote}`;
+	}
+	return `<div class="concurso-schedule">${matches
+		.map(
+			(match) => `<article class="concurso-schedule-item">
+  <div>
+    <strong>${esc(match.roundLabel || (match.phase === "group" ? `Grupo ${match.group}` : "Eliminatoria"))}</strong>
+    <p class="muted">vs ${esc(
+			String(match.playerA || "").toLowerCase() === name.toLowerCase()
+				? match.playerB || "por determinar"
+				: match.playerA || "por determinar",
+		)}</p>
+  </div>
+  <div class="concurso-schedule-when">
+    <strong>${esc(concursoFmtDate(match.scheduledAt))}</strong>
+    <span class="badge status-${esc(match.status)}">${esc(concursoMatchStatus(match.status))}</span>
+  </div>
+</article>`,
+		)
+		.join("")}</div>`;
+}
+
+
+function concursoPrizePanel(state, user) {
+	if (!state.champion) return "";
+	const champion = String(state.champion).toLowerCase();
+	const me = String(user?.username || "").toLowerCase();
+	const isChampion = champion === me;
+	if (!isChampion && !state.canManage) return "";
+	const prize = state.prize;
+	const messages = (prize?.messages || [])
+		.map((message) => `<p class="concurso-comment"><strong>${esc(message.by)}</strong> <span class="muted">${esc(concursoFmtDate(message.at))}</span><br>${esc(message.text)}</p>`)
+		.join("");
+	return `<div class="card">
+  <h2>Premio del campeón</h2>
+  <p class="muted">El campeón es <strong>${esc(state.champion)}</strong>. Puede pedir algo al staff; el staff estudia si es viable y propone alternativas hasta cerrar el premio.</p>
+  ${prize ? `<p>Estado: <span class="badge">${esc(prize.status)}</span></p>${messages || '<p class="empty">Sin mensajes todavía.</p>'}` : '<p class="empty">Todavía no hay petición.</p>'}
+  ${isChampion ? `<form method="post" action="/api/concurso/action">
+    <input type="hidden" name="action" value="${prize ? "prize-message" : "prize-create"}">
+    <label for="prize-text">${prize ? "Responder o proponer" : "¿Qué quieres pedir?"}</label>
+    <textarea id="prize-text" name="text" maxlength="1000" required></textarea>
+    <button class="small primary" type="submit">${prize ? "Enviar mensaje" : "Enviar petición"}</button>
+  </form>` : ""}
+  ${state.canManage && prize ? `<div class="actions">
+    <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="prize-decide"><input type="hidden" name="status" value="accepted"><button class="small" type="submit">Aceptar</button></form>
+    <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="prize-decide"><input type="hidden" name="status" value="delivered"><button class="small primary" type="submit">Entregado</button></form>
+    <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="prize-decide"><input type="hidden" name="status" value="rejected"><button class="small danger" type="submit">Rechazar</button></form>
+  </div>
+  <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="prize-message"><label for="prize-staff-text">Mensaje del staff</label><textarea id="prize-staff-text" name="text" maxlength="1000" required></textarea><button class="small" type="submit">Enviar</button></form>` : ""}
+</div>`;
+}
+
+
+
+const CONCURSO_WEEKDAYS = [
+	{ value: 1, label: "L" },
+	{ value: 2, label: "M" },
+	{ value: 3, label: "X" },
+	{ value: 4, label: "J" },
+	{ value: 5, label: "V" },
+	{ value: 6, label: "S" },
+	{ value: 0, label: "D" },
+];
+
+function concursoDayRow(day = {}) {
+	return `<div class="tv-schedule-row" data-row="day">
+    <label><span>Fecha</span><input type="date" data-day-date value="${esc(day.date || "")}"></label>
+    <label><span>Inicio</span><input type="time" data-day-start value="${esc(day.start || "")}"></label>
+    <label><span>Fin</span><input type="time" data-day-end value="${esc(day.end || "")}"></label>
+    <button type="button" class="small" data-schedule-remove aria-label="Quitar jornada">Quitar</button>
+  </div>`;
+}
+
+function concursoPatternRow(pattern = {}) {
+	const selected = new Set((pattern.weekdays || []).map(Number));
+	return `<div class="tv-schedule-row tv-schedule-row-pattern" data-row="pattern">
+    <div class="tv-weekdays" role="group" aria-label="Días de la semana">
+      ${CONCURSO_WEEKDAYS.map((day) => `<label class="tv-weekday"><input type="checkbox" data-weekday value="${day.value}"${selected.has(day.value) ? " checked" : ""}><span>${day.label}</span></label>`).join("")}
+    </div>
+    <label><span>Inicio</span><input type="time" data-pattern-start value="${esc(pattern.start || "")}"></label>
+    <label><span>Fin</span><input type="time" data-pattern-end value="${esc(pattern.end || "")}"></label>
+    <label><span>Desde</span><input type="date" data-pattern-from value="${esc(pattern.from || "")}"></label>
+    <label><span>Hasta</span><input type="date" data-pattern-until value="${esc(pattern.until || "")}"></label>
+    <button type="button" class="small" data-schedule-remove aria-label="Quitar patrón">Quitar</button>
+  </div>`;
+}
+
+function concursoCancelledRow(date = "") {
+	return `<div class="tv-schedule-row" data-row="cancelled">
+    <label><span>Fecha cancelada</span><input type="date" data-cancelled-date value="${esc(date)}"></label>
+    <button type="button" class="small" data-schedule-remove aria-label="Quitar fecha cancelada">Quitar</button>
+  </div>`;
+}
+
+
+const CONCURSO_EVENT_LABELS = {
+	hit: "Golpe",
+	death: "Muerte",
+	round: "Asalto",
+	join: "Entrada",
+	quit: "Salida",
+};
+
+function concursoFeedItem(event) {
+	if (!event) return "";
+	return `<p class="tv-feed-item">
+  <time>${esc(concursoFmtDate(event.at))}</time>
+  <strong>${esc(CONCURSO_EVENT_LABELS[event.type] || event.type || "Evento")}</strong>
+  ${esc(event.player || "")} ${esc(event.detail || "")}
+</p>`;
+}
+
+function concursoNextStep(state) {
+	const current = state.currentMatch;
+	const calendar = state.schedule?.calendar || [];
+	const count = state.participantCount || 0;
+	const automatic = state.automation || {};
+	let title = "Siguiente paso";
+	let body = "";
+	let actions = "";
+	if (state.status === "setup") {
+		if (!calendar.length) {
+			title = "Falta el calendario";
+			body = "Añade al menos una jornada para poder abrir las inscripciones. Después el proxy se encarga del sorteo y del horario.";
+			actions = '<a class="primary" href="#concurso-settings">Configurar calendario</a>';
+		} else {
+			title = "Abre las inscripciones";
+			body = "El calendario ya está listo. Abre inscripciones y deja que el proxy cierre, sortee y programe el inicio.";
+			actions = '<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="open"><button class="primary" type="submit">Abrir inscripciones</button></form>';
+		}
+	} else if (state.status === "open") {
+		title = "Cierra y sortea";
+		body = `${count} apuntados. Necesitas al menos 4. El proxy repartirá grupos, creará el cuadro y asignará las jornadas.`;
+		actions = count >= 4
+			? '<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="close"><button class="primary" type="submit">Cerrar inscripciones y sortear</button></form>'
+			: '<button class="primary" type="button" disabled>Faltan participantes</button>';
+	} else if (state.status === "closed") {
+		title = "Inicia el torneo";
+		body = state.scheduledStartAt
+			? `Inicio programado para ${concursoFmtDate(state.scheduledStartAt)}. El proxy cerrará y arrancará solo.`
+			: "El cuadro ya está hecho. Puedes iniciar ahora o programar la hora.";
+		actions = `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="start"><button class="primary" type="submit">Iniciar ahora</button></form>
+      <form method="post" action="/api/concurso/action" class="inline-form">
+        <input type="hidden" name="action" value="schedule-start">
+        <label class="sr-only" for="concurso-schedule-start">Fecha y hora de inicio</label>
+        <input id="concurso-schedule-start" name="at" type="datetime-local" value="${state.scheduledStartAt ? esc(concursoLocalInput(state.scheduledStartAt)) : ""}">
+        <button class="small" type="submit">Programar inicio</button>
+      </form>
+      ${state.scheduledStartAt ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="cancel-start"><button class="small" type="submit">Cancelar programación</button></form>` : ""}`;
+	} else if (state.status === "live") {
+		if (current) {
+			const auto = state.automation?.autoResults !== false;
+			title = auto ? "El proxy está gestionando el combate" : "Resultados manuales";
+			body = auto
+				? `${current.playerA || "?"} vs ${current.playerB || "?"}. El proxy llama los asaltos y marca el ganador cuando detecta una muerte. Interviene solo si hay empate, desconexión o una duda.`
+				: `${current.playerA || "?"} vs ${current.playerB || "?"}. Los resultados son manuales: marca cada asalto desde las herramientas del combate.`;
+			actions = `<a class="small" href="#concurso-match-tools">Abrir herramientas del combate</a>
+        ${current.status === "live" || current.status === "called" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="var-pause"><input type="hidden" name="matchId" value="${esc(current.id)}"><button class="small" type="submit">Pausar VAR</button></form>` : ""}`;
+		} else {
+			title = "El torneo sigue solo";
+			body = "No hay combate activo. El proxy llamará al siguiente cuando toque. Si hay retraso, reajusta el horario.";
+			actions = '<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="reflow"><button class="small" type="submit">Reajustar horario</button></form>';
+		}
+	} else {
+		title = "Abre otra edición";
+		body = "El torneo ha terminado. Puedes preparar una nueva edición sin tocar los datos anteriores.";
+		actions = '<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="open"><button class="primary" type="submit">Abrir nueva edición</button></form>';
+	}
+	const autoText = automatic.autoResults === false
+		? "Resultados manuales: el staff marca cada asalto."
+		: "El proxy llama los combates, aplica los 5 minutos, marca el asalto cuando hay una muerte y avanza el cuadro. El staff solo interviene en empates, dudas o incomparecencias.";
+	return `<section class="card tv-next-step">
+  <div class="tv-next-head">
+    <h2>${esc(title)}</h2>
+    ${state.demo ? '<span class="badge demo-badge">Demo staff</span>' : ""}
+  </div>
+  <p>${esc(body)}</p>
+  <div class="actions">${actions}</div>
+  <p class="hint">${esc(autoText)}</p>
+</section>`;
+}
+
+const CONCURSO_KIT_LABELS = {
+	LEATHER_HELMET: "Casco de cuero",
+	CHAINMAIL_HELMET: "Casco de malla",
+	IRON_HELMET: "Casco de hierro",
+	GOLD_HELMET: "Casco de oro",
+	DIAMOND_HELMET: "Casco de diamante",
+	LEATHER_CHESTPLATE: "Pechera de cuero",
+	CHAINMAIL_CHESTPLATE: "Pechera de malla",
+	IRON_CHESTPLATE: "Pechera de hierro",
+	GOLD_CHESTPLATE: "Pechera de oro",
+	DIAMOND_CHESTPLATE: "Pechera de diamante",
+	LEATHER_LEGGINGS: "Pantalones de cuero",
+	CHAINMAIL_LEGGINGS: "Pantalones de malla",
+	IRON_LEGGINGS: "Pantalones de hierro",
+	GOLD_LEGGINGS: "Pantalones de oro",
+	DIAMOND_LEGGINGS: "Pantalones de diamante",
+	LEATHER_BOOTS: "Botas de cuero",
+	CHAINMAIL_BOOTS: "Botas de malla",
+	IRON_BOOTS: "Botas de hierro",
+	GOLD_BOOTS: "Botas de oro",
+	DIAMOND_BOOTS: "Botas de diamante",
+	WOOD_SWORD: "Espada de madera",
+	STONE_SWORD: "Espada de piedra",
+	IRON_SWORD: "Espada de hierro",
+	GOLD_SWORD: "Espada de oro",
+	DIAMOND_SWORD: "Espada de diamante",
+	WOOD_AXE: "Hacha de madera",
+	STONE_AXE: "Hacha de piedra",
+	IRON_AXE: "Hacha de hierro",
+	DIAMOND_AXE: "Hacha de diamante",
+	BOW: "Arco",
+	ARROW: "Flechas",
+	COOKED_BEEF: "Filete",
+	BREAD: "Pan",
+	APPLE: "Manzana",
+	GOLDEN_APPLE: "Manzana dorada",
+	GOLDEN_CARROT: "Zanahoria dorada",
+	FISHING_ROD: "Caña de pescar",
+	SNOWBALL: "Bolas de nieve",
+	EGG: "Huevos",
+	ENDER_PEARL: "Perla de ender",
+};
+
+function concursoKitLabel(material) {
+	const id = String(material || "");
+	return (
+		CONCURSO_KIT_LABELS[id] ||
+		id
+			.toLowerCase()
+			.replaceAll("_", " ")
+			.replace(/\b\w/g, (letter) => letter.toUpperCase())
+	);
+}
+
+function concursoKitPreset(id) {
+	return CONCURSO_KITS.find((kit) => kit.id === id) || CONCURSO_KITS[0];
+}
+
+function concursoKitExtrasText(kit) {
+	return (kit.items || [])
+		.filter((item) => item.material !== CONCURSO_KIT_FIXED.sword)
+		.map((item) => `${concursoKitLabel(item.material)} ×${item.amount}`)
+		.join(" · ");
+}
+
+function concursoKitEditor(participant) {
+	const selected = concursoKitPreset(participant.kitId);
+	return `<details class="kit-editor" data-username="${esc(participant.username)}">
+  <summary><strong>${esc(participant.username)}</strong> <span class="muted">${esc(participant.role || "user")}</span> <span class="badge">${esc(selected.name)}</span></summary>
+  <form method="post" action="/api/concurso/action">
+    <input type="hidden" name="action" value="kit">
+    <input type="hidden" name="username" value="${esc(participant.username)}">
+    <div class="kit-choice-grid">
+      ${CONCURSO_KITS.map(
+				(kit) => `<label class="kit-choice">
+        <input type="radio" name="kitId" value="${esc(kit.id)}"${kit.id === selected.id ? " checked" : ""}>
+        <span class="kit-choice-body">
+          <strong>${esc(kit.name)}</strong>
+          <span class="muted">${esc(kit.description)}</span>
+          <span class="kit-choice-items">${esc(concursoKitExtrasText(kit))}</span>
+        </span>
+      </label>`,
+			).join("")}
+    </div>
+    <div class="actions"><button class="primary" type="submit">Guardar kit</button></div>
+  </form>
+</details>`;
+}
+
+function concursoKitCards(currentKitId) {
+	return `<div class="kit-choice-grid kit-choice-grid-static">${CONCURSO_KITS.map(
+		(kit) => `<div class="kit-choice${kit.id === currentKitId ? " is-current" : ""}">
+  <span class="kit-choice-body">
+    <strong>${esc(kit.name)}${kit.id === currentKitId ? ' <span class="badge kit-current">Tu kit</span>' : ""}</strong>
+    <span class="muted">${esc(kit.description)}</span>
+    <span class="kit-choice-items">${esc(concursoKitExtrasText(kit))}</span>
+  </span>
+</div>`,
+	).join("")}</div>`;
+}
+
+function concursoKitMessages(messages = []) {
+	const labels = { player: "Jugador", staff: "Staff", system: "Sistema" };
+	return (
+		(messages || [])
+			.map(
+				(message) => `<div class="kit-msg is-${esc(message.from || "system")}">
+  <span class="kit-msg-who">${esc(labels[message.from] || "Sistema")}</span>
+  <p>${esc(message.text)}</p>
+  <time>${esc(concursoFmtDate(message.at))}</time>
+</div>`,
+			)
+			.join("") || '<p class="empty">Todavía no hay mensajes.</p>'
+	);
+}
+
+function concursoKitChat(request, { staff = false } = {}) {
+	const active = ["open", "approved"].includes(request.status);
+	const offered = request.offeredKitId
+		? concursoKitPreset(request.offeredKitId)
+		: null;
+	const requested = concursoKitPreset(request.requestedKitId);
+	const current = concursoKitPreset(request.currentKitId);
+	const approved = request.approvedKitId
+		? concursoKitPreset(request.approvedKitId)
+		: null;
+	return `<div class="kit-request-thread" data-kit-request-panel data-kit-request-id="${esc(request.id)}" data-kit-request-status="${esc(request.status)}" data-kit-request-offer="${esc(request.offeredKitId)}">
+  <div class="kit-request-head">
+    <strong>${staff ? `Solicitud ${esc(request.code)}` : "Solicitud al staff"}</strong>
+    <span class="badge">${esc(request.statusLabel || request.status)}</span>
+  </div>
+  <p class="hint">Jugador anónimo. Kit actual: <strong>${esc(current.name)}</strong> · Pide: <strong>${esc(requested.name)}</strong>${offered ? ` · Oferta del staff: <strong>${esc(offered.name)}</strong>` : ""}${approved ? ` · Aprobado: <strong>${esc(approved.name)}</strong>` : ""}.</p>
+  <div class="kit-chat-messages" data-kit-chat-messages>${concursoKitMessages(request.messages)}</div>
+  ${
+		active
+			? `<form method="post" action="/api/concurso/kit-request" class="kit-chat-form">
+      <input type="hidden" name="action" value="message">
+      <label class="sr-only" for="kit-message-${esc(request.id)}">Mensaje</label>
+      <textarea id="kit-message-${esc(request.id)}" name="text" maxlength="500" placeholder="Escribe al staff..." required></textarea>
+      <button class="small" type="submit">Enviar</button>
+    </form>`
+			: ""
+	}
+  ${
+		active && offered
+			? `<form method="post" action="/api/concurso/kit-request" class="kit-chat-action">
+      <input type="hidden" name="action" value="accept-offer">
+      <input type="hidden" name="requestId" value="${esc(request.id)}">
+      <button class="small" type="submit">Aceptar el kit ${esc(offered.name)}</button>
+    </form>`
+			: ""
+	}
+  ${
+		active && !staff
+			? `<form method="post" action="/api/concurso/kit-request" class="kit-chat-action" onsubmit="return confirm('¿Retirar la solicitud de kit?')">
+      <input type="hidden" name="action" value="withdraw">
+      <input type="hidden" name="requestId" value="${esc(request.id)}">
+      <button class="small danger" type="submit">Retirar solicitud</button>
+    </form>`
+			: ""
+	}
+  ${request.status === "approved" ? '<p class="hint">Aprobado. El staff entregará el kit cuando pueda; no hace falta esperar en la misma sesión.</p>' : ""}
+</div>`;
+}
+
+function concursoMyKitPanel(state) {
+	if (!state.joined) return "";
+	const current = concursoKitPreset(state.myKitId);
+	const request = state.kitRequest;
+	const active = request && ["open", "approved"].includes(request.status);
+	const options = CONCURSO_KITS.filter((kit) => kit.id !== current.id);
+	return `<section class="card kit-my-panel" id="kit-request">
+  <div class="kit-my-head">
+    <div>
+      <h2>Tu kit</h2>
+      <p class="muted">Llevas el kit <strong>${esc(current.name)}</strong>. La armadura y la espada son iguales en los cuatro niveles.</p>
+    </div>
+    <span class="badge kit-current">${esc(current.name)}</span>
+  </div>
+  ${concursoKitCards(current.id)}
+  ${request ? concursoKitChat(request) : ""}
+  ${
+		!active && options.length
+			? `<details class="kit-request-form">
+    <summary class="small">Pedir otro kit al staff</summary>
+    <form method="post" action="/api/concurso/kit-request">
+      <input type="hidden" name="action" value="create">
+      <label for="kit-request-kind">Kit que quieres</label>
+      <select id="kit-request-kind" name="kitId" required>
+        ${options.map((kit) => `<option value="${esc(kit.id)}">${esc(kit.name)} — ${esc(kit.description)}</option>`).join("")}
+      </select>
+      <label for="kit-request-text">Mensaje para el staff</label>
+      <textarea id="kit-request-text" name="text" maxlength="500" placeholder="Cuéntale al staff por qué quieres cambiar de kit..."></textarea>
+      <button class="small" type="submit">Enviar solicitud</button>
+    </form>
+  </details>`
+			: ""
+	}
+</section>`;
+}
+
+function concursoKitStaffPanel(state) {
+	const requests = state.kitRequests || [];
+	const rows = requests
+		.map((request) => {
+			const current = concursoKitPreset(request.currentKitId);
+			const requested = concursoKitPreset(request.requestedKitId);
+			const offered = request.offeredKitId
+				? concursoKitPreset(request.offeredKitId)
+				: null;
+			const approved = request.approvedKitId
+				? concursoKitPreset(request.approvedKitId)
+				: null;
+			const active = ["open", "approved"].includes(request.status);
+			return `<details class="kit-staff-thread" data-kit-staff-panel data-kit-staff-id="${esc(request.id)}" data-kit-staff-stamp="${esc(request.updatedAt)}">
+  <summary>
+    <strong>Solicitud ${esc(request.code)}</strong>
+    <span class="badge">${esc(request.statusLabel || request.status)}</span>
+    <span class="muted">${esc(current.name)} → ${esc(requested.name)}</span>
+  </summary>
+  <div class="kit-staff-body">
+    <p class="hint">Jugador anónimo. Actual: <strong>${esc(current.name)}</strong> · Pide: <strong>${esc(requested.name)}</strong>${offered ? ` · Oferta: <strong>${esc(offered.name)}</strong>` : ""}${approved ? ` · Aprobado: <strong>${esc(approved.name)}</strong>` : ""}</p>
+    <div class="kit-chat-messages" data-kit-chat-messages>${concursoKitMessages(request.messages)}</div>
+    ${
+			active
+				? `<form method="post" action="/api/concurso/kit-request" class="kit-chat-form">
+      <input type="hidden" name="action" value="staff-message">
+      <input type="hidden" name="requestId" value="${esc(request.id)}">
+      <label class="sr-only" for="staff-kit-message-${esc(request.id)}">Respuesta</label>
+      <textarea id="staff-kit-message-${esc(request.id)}" name="text" maxlength="500" placeholder="Responde al jugador..." required></textarea>
+      <button class="small" type="submit">Responder</button>
+    </form>
+    <div class="kit-staff-actions">
+      <form method="post" action="/api/concurso/kit-request">
+        <input type="hidden" name="action" value="staff-offer">
+        <input type="hidden" name="requestId" value="${esc(request.id)}">
+        <label class="sr-only" for="offer-${esc(request.id)}">Ofrecer otro kit</label>
+        <select id="offer-${esc(request.id)}" name="kitId">${CONCURSO_KITS.map((kit) => `<option value="${esc(kit.id)}"${kit.id === (request.offeredKitId || request.requestedKitId) ? " selected" : ""}>Ofrecer ${esc(kit.name)}</option>`).join("")}</select>
+        <button class="small" type="submit">Ofrecer</button>
+      </form>
+      <form method="post" action="/api/concurso/kit-request">
+        <input type="hidden" name="action" value="staff-approve">
+        <input type="hidden" name="requestId" value="${esc(request.id)}">
+        <label class="sr-only" for="approve-${esc(request.id)}">Aprobar kit</label>
+        <select id="approve-${esc(request.id)}" name="kitId">${CONCURSO_KITS.map((kit) => `<option value="${esc(kit.id)}"${kit.id === (request.approvedKitId || request.offeredKitId || request.requestedKitId) ? " selected" : ""}>Aprobar ${esc(kit.name)}</option>`).join("")}</select>
+        <button class="small" type="submit">Aprobar</button>
+      </form>
+      <form method="post" action="/api/concurso/kit-request" onsubmit="return confirm('¿Rechazar esta solicitud?')">
+        <input type="hidden" name="action" value="staff-deny">
+        <input type="hidden" name="requestId" value="${esc(request.id)}">
+        <button class="small danger" type="submit">Rechazar</button>
+      </form>
+      ${request.status === "approved" ? `<form method="post" action="/api/concurso/kit-request"><input type="hidden" name="action" value="staff-deliver"><input type="hidden" name="requestId" value="${esc(request.id)}"><button class="small primary" type="submit">Entregar ${esc(approved.name)}</button></form>` : ""}
+    </div>`
+				: ""
+		}
+  </div>
+</details>`;
+		})
+		.join("");
+	return `<section class="card" id="concurso-kit-requests" data-kit-staff-list>
+  <h2>Solicitudes de kit</h2>
+  <p class="hint">Chat anónimo entre jugador y staff. No se muestran nombres; se decide por la solicitud y el acuerdo. La entrega puede hacerse ahora o más tarde.</p>
+  ${rows || '<p class="empty">No hay solicitudes de kit.</p>'}
+</section>`;
+}
+
+function concursoAdminPanel(state, user) {
+	if (!state.canManage) return "";
+	const daysText = (state.schedule?.days || [])
+		.map((day) => `${day.date},${day.start},${day.end}`)
+		.join("\n");
+	const patternsText = (state.schedule?.patterns || [])
+		.map(
+			(pattern) =>
+				`${(pattern.weekdays || []).join(" ")},${pattern.start},${pattern.end},${pattern.from},${pattern.until}`,
+		)
+		.join("\n");
+	const cancelledText = (state.schedule?.cancelled || []).join("\n");
+	const modifierChecks = Object.entries(state.modifiers?.catalog || {})
+		.map(
+			([id, item]) => `<label class="check"><input type="checkbox" name="modifier" value="${esc(id)}"${state.modifiers.enabled.includes(id) ? " checked" : ""}> ${esc(item.label)}</label>`,
+		)
+		.join("");
+	const current = state.currentMatch;
+	return `<div class="concurso-admin">
+  ${concursoNextStep(state)}
+  ${state.demo ? `<section class="card">
+    <h2>Modo demo</h2>
+    <p class="muted">Estos participantes, horarios y combates son datos de demostración. No son un torneo real y solo los ve el staff.</p>
+    <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="demo-exit"><button class="small danger" type="submit">Salir de la demo y volver a setup</button></form>
+  </section>` : ""}
+  <section class="card">
+    <h2>Ayudas en directo</h2>
+    <div id="concurso-admin-hints" class="concurso-hints"><p class="muted">Esperando datos del servidor…</p></div>
+  </section>
+  <section class="card">
+    <h2>Estado y sorteo</h2>
+    <div class="actions">
+      ${state.status === "open" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="close"><button class="primary" type="submit">Cerrar inscripciones y sortear</button></form>` : ""}
+      ${state.status === "closed" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="start"><button class="primary" type="submit">Iniciar ahora</button></form>
+      <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="redraw"><button class="small" type="submit">Rehacer sorteo</button></form>` : ""}
+      ${state.status === "live" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="finish"><button class="small danger" type="submit">Finalizar torneo</button></form>` : ""}
+      ${state.status === "setup" || state.status === "finished" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="open"><button class="primary" type="submit">Abrir inscripciones</button></form>` : ""}
+      ${state.status === "setup" && !state.participantCount ? `<details class="tv-demo-tools"><summary class="small">Herramientas de prueba</summary><form method="post" action="/api/concurso/action" onsubmit="return confirm('¿Cargar la demo staff? Reemplaza el torneo actual y solo la ve el staff.')"><input type="hidden" name="action" value="demo-create"><input type="hidden" name="confirm" value="demo"><button class="small" type="submit">Cargar demo staff</button></form></details>` : ""}
+    </div>
+    <p class="muted">Estado: ${esc(state.statusLabel)} · ${state.participantCount} apuntados · Sorteo: ${state.draw ? esc(concursoFmtDate(state.draw.at)) : "pendiente"}</p>
+  </section>
+
+  ${state.participants?.length ? `<section class="card" id="concurso-kits">
+    <h2>Participantes y kits</h2>
+    <p class="hint">Cuatro niveles: <strong>Base</strong>, <strong>Mejorado</strong>, <strong>Avanzado</strong> y <strong>Élite</strong>. Todos llevan casco, pechera, pantalones y botas de hierro y espada de hierro; cada nivel mejora los extras. Se aplica al empezar cada asalto; si el combate ya está en curso, se usará en el siguiente. Los modificadores se aplican después.</p>
+    <div class="kit-list">${state.participants.map(concursoKitEditor).join("")}</div>
+  </section>` : ""}
+
+  ${current ? `<section class="card" id="concurso-match-tools">
+    <h2>Herramientas del combate</h2>
+    ${concursoMatchCard(current)}
+    <div class="actions">
+      ${current.status === "pending" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="call"><input type="hidden" name="matchId" value="${esc(current.id)}"><button class="primary" type="submit">Llamar combate</button></form>` : ""}
+      ${current.status === "called" || current.status === "live" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="round"><input type="hidden" name="matchId" value="${esc(current.id)}"><input type="hidden" name="winner" value="A"><button class="small concurso-win" type="submit">Gana ${esc(current.playerA || "A")}</button></form>
+      <form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="round"><input type="hidden" name="matchId" value="${esc(current.id)}"><input type="hidden" name="winner" value="B"><button class="small concurso-win" type="submit">Gana ${esc(current.playerB || "B")}</button></form>` : ""}
+      ${current.status === "live" || current.status === "called" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="var-pause"><input type="hidden" name="matchId" value="${esc(current.id)}"><button class="small" type="submit">Pausar VAR</button></form>` : ""}
+      ${current.status === "review" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="var-resume"><input type="hidden" name="matchId" value="${esc(current.id)}"><button class="primary" type="submit">Reanudar</button></form>` : ""}
+      ${current.status === "done" || current.status === "forfeit" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="reopen"><input type="hidden" name="matchId" value="${esc(current.id)}"><button class="small" type="submit">Reabrir asalto</button></form>` : ""}
+    </div>
+    <div class="actions">
+      <form method="post" action="/api/concurso/action" class="inline-form">
+        <input type="hidden" name="action" value="forfeit">
+        <input type="hidden" name="matchId" value="${esc(current.id)}">
+        <label class="sr-only" for="forfeit-winner-${esc(current.id)}">Ganador por incomparecencia</label>
+        <select id="forfeit-winner-${esc(current.id)}" name="winner"><option value="A">${esc(current.playerA || "A")}</option><option value="B">${esc(current.playerB || "B")}</option></select>
+        <button class="small" type="submit">Dar por incomparecencia</button>
+      </form>
+    </div>
+  </section>` : ""}
+
+  <section class="card" id="concurso-settings">
+    <h2>Calendario</h2>
+    <form method="post" action="/api/concurso/action" id="concurso-settings-form">
+      <input type="hidden" name="action" value="settings">
+      <input type="hidden" name="daysJson" value="${esc(JSON.stringify(state.schedule?.days || []))}">
+      <input type="hidden" name="patternsJson" value="${esc(JSON.stringify(state.schedule?.patterns || []))}">
+      <input type="hidden" name="cancelledJson" value="${esc(JSON.stringify(state.schedule?.cancelled || []))}">
+      <div class="field-grid">
+        <div><label for="concurso-name">Nombre</label><input id="concurso-name" name="name" value="${esc(state.name)}" maxlength="80"></div>
+        <div><label for="concurso-groups">Grupos</label><select id="concurso-groups" name="groups"><option value="auto"${state.format.groups === "auto" ? " selected" : ""}>Automático</option>${Array.from({ length: 16 }, (_, i) => i + 1).map((n) => `<option value="${n}"${Number(state.format.groups) === n ? " selected" : ""}>${n}</option>`).join("")}</select></div>
+        <div><label for="concurso-qualifiers">Pasan por grupo</label><input id="concurso-qualifiers" name="qualifiersPerGroup" type="number" min="1" max="4" value="${state.format.qualifiersPerGroup}"></div>
+        <div><label for="concurso-bestof">Mejor de</label><select id="concurso-bestof" name="bestOf"><option value="1"${state.format.bestOf === 1 ? " selected" : ""}>1</option><option value="3"${state.format.bestOf === 3 ? " selected" : ""}>3</option></select></div>
+        <div><label for="concurso-round">Minutos por asalto</label><input id="concurso-round" name="roundMinutes" type="number" min="1" max="30" value="${state.format.roundMinutes}"></div>
+        <div><label for="concurso-entry">Minutos para entrar</label><input id="concurso-entry" name="entryMinutes" type="number" min="1" max="30" value="${state.format.entryMinutes}"></div>
+        <div><label for="concurso-break">Descanso entre combates</label><input id="concurso-break" name="breakMinutes" type="number" min="0" max="60" value="${state.schedule.breakMinutes}"></div>
+        <div><label for="concurso-final-break">Descanso antes de la final</label><input id="concurso-final-break" name="finalBreakMinutes" type="number" min="0" max="120" value="${state.schedule.finalBreakMinutes}"></div>
+      </div>
+      <div class="tv-schedule-editor" data-schedule-editor>
+        <section class="tv-schedule-block">
+          <div class="tv-schedule-head"><h3>Jornadas</h3><button type="button" class="small" data-schedule-add="day">Añadir jornada</button></div>
+          <div data-schedule-list="day">${(state.schedule?.days?.length ? state.schedule.days : [{}]).map(concursoDayRow).join("")}</div>
+        </section>
+        <section class="tv-schedule-block">
+          <div class="tv-schedule-head"><h3>Patrones semanales</h3><button type="button" class="small" data-schedule-add="pattern">Añadir patrón</button></div>
+          <div data-schedule-list="pattern">${(state.schedule?.patterns || []).map(concursoPatternRow).join("")}</div>
+        </section>
+        <section class="tv-schedule-block">
+          <div class="tv-schedule-head"><h3>Fechas canceladas</h3><button type="button" class="small" data-schedule-add="cancelled">Añadir fecha</button></div>
+          <div data-schedule-list="cancelled">${(state.schedule?.cancelled || []).map(concursoCancelledRow).join("")}</div>
+        </section>
+      </div>
+      <div class="field-grid">
+        <div><label for="concurso-public">Visible desde</label><input id="concurso-public" name="publicFrom" type="datetime-local" value="${state.publicFrom ? esc(concursoLocalInput(state.publicFrom)) : ""}"></div>
+        <div><label for="concurso-announce">Anuncio visible desde</label><input id="concurso-announce" name="announcementAt" type="datetime-local" value="${state.announcementAt ? esc(concursoLocalInput(state.announcementAt)) : ""}"></div>
+      </div>
+      <fieldset>
+        <legend>Automatización</legend>
+        <label class="check"><input type="checkbox" name="autoStart" value="1"${state.automation?.autoStart !== false ? " checked" : ""}> Cerrar, sortear e iniciar a la hora programada</label>
+        <label class="check"><input type="checkbox" name="autoResults" value="1"${state.automation?.autoResults !== false ? " checked" : ""}> Marcar el asalto cuando muere un jugador</label>
+        <label class="check"><input type="checkbox" name="autoAnnounce" value="1"${state.automation?.autoAnnounce !== false ? " checked" : ""}> Anunciar el inicio y el campeón</label>
+      </fieldset>
+      <fieldset><legend>Modificadores activos</legend><div class="concurso-modifiers">${modifierChecks}</div></fieldset>
+      <div class="field-grid">
+        <div><label for="concurso-minx">Arena min X</label><input id="concurso-minx" name="minX" type="number" value="${state.arena.minX}"></div>
+        <div><label for="concurso-maxx">Arena max X</label><input id="concurso-maxx" name="maxX" type="number" value="${state.arena.maxX}"></div>
+        <div><label for="concurso-minz">Arena min Z</label><input id="concurso-minz" name="minZ" type="number" value="${state.arena.minZ}"></div>
+        <div><label for="concurso-maxz">Arena max Z</label><input id="concurso-maxz" name="maxZ" type="number" value="${state.arena.maxZ}"></div>
+      </div>
+      <button class="primary" type="submit">Guardar configuración</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Comentario en directo</h2>
+    <form method="post" action="/api/concurso/action">
+      <input type="hidden" name="action" value="comment">
+      <label for="concurso-comment">Mensaje</label>
+      <textarea id="concurso-comment" name="text" maxlength="500" placeholder="Gabi remonta el asalto..."></textarea>
+      <button class="small" type="submit">Publicar comentario</button>
+    </form>
+  </section>
+</div>`;
+}
+
+export function concursoPage({ user, state, notice = "", error = "" } = {}) {
+	const s = state || {};
+	const joined = Boolean(s.joined);
+	const noticeLabel = notice === "kit-request" ? "Solicitud o mensaje enviado." : notice;
+	const kitErrors = {
+		active: "Ya tienes una solicitud de kit abierta.",
+		same: "Ya tienes ese kit.",
+		"no-request": "No hay una solicitud de kit activa.",
+		"no-offer": "El staff no ha ofrecido otro kit.",
+		empty: "Escribe un mensaje.",
+		kit: "Ese kit no es válido.",
+		forbidden: "No tienes permiso para esa acción.",
+		notfound: "No se encontró la solicitud.",
+		status: "La solicitud ya no está en ese estado.",
+	};
+	const errorLabel = kitErrors[error] || error;
+	const participantText = joined ? "Estás apuntado." : "No estás apuntado.";
+	const registration = s.status === "open"
+		? joined
+			? `<form method="post" action="/api/concurso/leave"><button class="small danger" type="submit">Salir del torneo</button></form>`
+			: s.canJoin
+				? `<form method="post" action="/api/concurso/join"><button class="primary" type="submit">Apuntarme</button></form>`
+				: `<p class="muted">No puedes apuntarte con este rol o ya está lleno.</p>`
+		: s.status === "live"
+			? `<a class="primary" href="/games/play/eaglercraft">${joined ? "Entrar al torneo" : "Entrar como espectador"}</a>`
+			: `<p class="muted">${s.status === "setup" ? "Las inscripciones todavía no están abiertas." : s.status === "closed" ? "Sorteo hecho. Espera la fecha de inicio." : "El torneo ha terminado."}</p>`;
+	const champion = s.champion
+		? `<p class="concurso-champion">Campeón: <strong>${esc(s.champion)}</strong></p>`
+		: "";
+	const nextMatch =
+		s.currentMatch ||
+		(s.matches || [])
+			.filter((match) => ["pending", "called", "live", "review"].includes(match.status) && match.scheduledAt)
+			.sort((a, b) => String(a.scheduledAt).localeCompare(String(b.scheduledAt)))[0] ||
+		null;
+	const upcomingMatch =
+		(s.matches || [])
+			.filter(
+				(match) =>
+					match.status === "pending" &&
+					match.playerA &&
+					match.playerB &&
+					match.scheduledAt &&
+					match.id !== s.currentMatch?.id &&
+					(!s.currentMatch?.scheduledAt ||
+						String(match.scheduledAt) >= String(s.currentMatch.scheduledAt)),
+			)
+			.sort((a, b) => String(a.scheduledAt).localeCompare(String(b.scheduledAt)))[0] ||
+		null;
+	const recentResults = (s.matches || [])
+		.filter((match) => ["done", "forfeit"].includes(match.status))
+		.slice(-4)
+		.reverse();
+	const liveFeed = (s.live?.events || []).slice(-6).reverse();
+	const initial = JSON.stringify(s).replace(/</g, "\\u003c");
+	const tabs = [
+		["info", "Información"],
+		["cuadro", "Cuadro"],
+		["horario", "Mi horario"],
+		["directo", "Directo"],
+	];
+	if (s.isStaff) tabs.push(["solicitudes", "Solicitudes"]);
+	if (s.canVar) tabs.push(["var", "VAR"]);
+	if (s.canManage) tabs.push(["admin", "Administración"]);
+	const tabsHtml = tabs
+		.map(
+			([id, label], index) =>
+				`<button type="button" class="concurso-tab${index === 0 ? " active" : ""}" data-concurso-tab="${id}" aria-selected="${index === 0 ? "true" : "false"}">${esc(label)}</button>`,
+		)
+		.join("");
+	const body = `
+<div class="concurso-shell">
+  <header class="tv-hero">
+    <div class="tv-hero-main">
+      <p class="tv-status-line"><span class="tv-dot is-${esc(s.status || "setup")}"></span>${esc(s.statusLabel || "")} <span class="tv-sep">/</span> ${s.participantCount || 0} apuntados ${s.demo ? '<span class="badge demo-badge">Demo staff</span>' : ""}</p>
+      <h1>${esc(s.name || "Torneo Pvp")}</h1>
+      <p class="tv-lede">${s.status === "live" ? "El torneo está en directo. El mundo está abierto en Multijugador." : s.status === "open" ? "Inscripciones abiertas. El cuadro y los horarios se publican al cerrar." : s.status === "closed" ? "Sorteo hecho. Espera la fecha de inicio." : s.status === "finished" ? "Torneo finalizado. El cuadro y los resultados quedan como archivo." : "El staff está preparando la próxima edición."}</p>
+      <p class="tv-meta">1 vs 1 <span>·</span> Grupos + eliminación <span>·</span> Mejor de ${s.format?.bestOf || 3} <span>·</span> ${s.format?.roundMinutes || 5} min por asalto</p>
+      ${champion}
+    </div>
+    <aside class="tv-hero-side">
+      <p class="tv-side-label">${s.currentMatch ? "Ahora" : nextMatch ? "Próximo" : "Sorteo"}</p>
+      ${nextMatch ? concursoMatchCard(nextMatch, { compact: true }) : '<p class="tv-empty">El cuadro aparecerá cuando el staff cierre las inscripciones.</p>'}
+      <div class="tv-hero-actions">${registration}</div>
+    </aside>
+  </header>
+  ${s.joined ? concursoMyKitPanel(s) : ""}
+  ${notice ? `<p class="msg ok">${esc(noticeLabel)}</p>` : ""}
+  ${error ? `<p class="msg error">${esc(errorLabel)}</p>` : ""}
+  <nav class="concurso-tabs" role="tablist" aria-label="Secciones del torneo">${tabsHtml}</nav>
+
+  <section class="concurso-panel active" data-concurso-panel="info">
+    <div class="card">
+      <h2>Cómo funciona</h2>
+      <ul class="concurso-rules">
+        <li>Todos los combates son 1 vs 1.</li>
+        <li>Fase de grupos + eliminación directa.</li>
+        <li>Mejor de ${s.format?.bestOf || 3} asaltos; cada asalto dura ${s.format?.roundMinutes || 5} minutos.</li>
+        <li>5 minutos para entrar desde la llamada.</li>
+        <li>El mundo solo lo ve el staff hasta que empieza el torneo.</li>
+        <li>Al empezar, cualquiera puede entrar. Los participantes juegan; el resto mira.</li>
+        <li>Los horarios se añaden a tu agenda y al calendario compartido.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="concurso-group-head">
+        <h2>Calendario</h2>
+        <a class="small" href="/agenda">Ver en la agenda</a>
+      </div>
+      ${(s.schedule?.calendar || []).length ? `<div class="concurso-calendar">${s.schedule.calendar.map((day) => `<div class="concurso-calendar-day"><strong>${esc(concursoFmtDate(day.date + "T00:00:00", false))}</strong><span>${esc(day.start)}–${esc(day.end)}</span></div>`).join("")}</div>` : '<p class="empty">El staff todavía no ha fijado jornadas.</p>'}
+      <p class="muted">Los combates aparecen en tu agenda personal y en el calendario compartido.</p>
+    </div>
+    ${concursoPrizePanel(s, user)}
+  </section>
+
+  <section class="concurso-panel" data-concurso-panel="cuadro">
+    <div class="card"><h2>Grupos</h2>${concursoGroups(s)}</div>
+    <div class="card"><h2>Eliminatorias</h2>${concursoBracket(s)}</div>
+  </section>
+
+  <section class="concurso-panel" data-concurso-panel="horario">
+    <div class="card"><h2>Mi horario</h2>${concursoMySchedule(s, user)}</div>
+  </section>
+
+  <section class="concurso-panel" data-concurso-panel="directo">
+    <div class="tv-live">
+      <section class="tv-live-stage">
+        <div class="tv-live-bar">
+          <span class="tv-onair"><i></i> En directo</span>
+          <span class="tv-live-clock" id="concurso-live-status">${s.currentMatch ? "Actualizando..." : "Sin combate activo."}</span>
+          <span class="tv-live-presence" id="concurso-live-presence">${s.live?.available ? "Servidor conectado" : "Sin datos del servidor"}</span>
+        </div>
+        <div id="concurso-current">${concursoMatchCard(s.currentMatch)}</div>
+        <div class="tv-map-frame">
+          <canvas id="concurso-map" width="960" height="540" aria-label="Mapa táctico del combate"></canvas>
+          <span class="tv-map-label">Arena · 2D</span>
+        </div>
+        <section class="tv-live-feed">
+          <h2>Últimos movimientos</h2>
+          <div id="concurso-live-feed">${liveFeed.length ? liveFeed.map(concursoFeedItem).join("") : '<p class="tv-empty">Esperando movimientos del servidor.</p>'}</div>
+        </section>
+      </section>
+      <aside class="tv-live-side">
+        <section class="card tv-live-card">
+          <h2>Siguiente</h2>
+          <div id="concurso-next">${upcomingMatch ? concursoMatchCard(upcomingMatch, { compact: true }) : '<p class="empty">No hay más combates pendientes.</p>'}</div>
+        </section>
+        <section class="card tv-live-card">
+          <h2>Resultados</h2>
+          <div id="concurso-live-table">${recentResults.length ? recentResults.map((match) => concursoMatchCard(match, { compact: true })).join("") : '<p class="empty">Todavía no hay resultados.</p>'}</div>
+        </section>
+        <section class="card tv-live-card">
+          <h2>Comentarios</h2>
+          <div id="concurso-comments">${(s.comments || []).map((comment) => `<p class="concurso-comment"><strong>${esc(comment.by)}</strong> <span class="muted">${esc(concursoFmtDate(comment.at))}</span><br>${esc(comment.text)}</p>`).join("") || '<p class="empty">Sin comentarios todavía.</p>'}</div>
+          ${s.canVar ? `<form method="post" action="/api/concurso/action" class="concurso-comment-form"><input type="hidden" name="action" value="comment"><label class="sr-only" for="concurso-comment-live">Comentario</label><input id="concurso-comment-live" name="text" maxlength="500" placeholder="Comenta el combate..."><button class="small" type="submit">Enviar</button></form>` : ""}
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  ${s.isStaff ? `<section class="concurso-panel" data-concurso-panel="solicitudes">${concursoKitStaffPanel(s)}</section>` : ""}
+
+  ${s.canVar ? `<section class="concurso-panel" data-concurso-panel="var">
+    <div class="card">
+      <h2>VAR · revisión sin vídeo</h2>
+      <p class="muted">Datos del servidor: posiciones, salud, daños, muertes y desconexiones. No hay vídeo ni grabaciones.</p>
+      <div id="concurso-var-current">${concursoMatchCard(s.currentMatch)}</div>
+      <div class="concurso-map-wrap"><canvas id="concurso-var-map" width="960" height="540" aria-label="Mapa del VAR"></canvas></div>
+      <div id="concurso-var-events" class="concurso-var-events"><p class="empty">Selecciona un combate en directo para ver sus eventos.</p></div>
+      ${s.canManage ? `<div class="actions">
+        ${s.currentMatch && ["called", "live"].includes(s.currentMatch.status) ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="var-pause"><input type="hidden" name="matchId" value="${esc(s.currentMatch.id)}"><button class="small" type="submit">Pausar para VAR</button></form>` : ""}
+        ${s.currentMatch?.status === "review" ? `<form method="post" action="/api/concurso/action"><input type="hidden" name="action" value="var-resume"><input type="hidden" name="matchId" value="${esc(s.currentMatch.id)}"><button class="primary" type="submit">Reanudar combate</button></form>` : ""}
+      </div>` : ""}
+    </div>
+  </section>` : ""}
+
+  ${s.canManage ? `<section class="concurso-panel" data-concurso-panel="admin">${concursoAdminPanel(s, user)}</section>` : ""}
+</div>
+<script type="application/json" id="concurso-initial">${initial}</script>`;
+	return shell(`${esc(s.name || "Torneo Pvp")} · Proxy Web`, body, {
+		user,
+		topbar: topbar(user),
+		wide: true,
+		head: `<link rel="stylesheet" href="${asset("css/concurso.css")}"><script src="${asset("concurso.js")}" defer></script>`,
+	});
 }

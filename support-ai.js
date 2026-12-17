@@ -13,13 +13,58 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
-const USAGE_FILE = path.join(DATA_DIR, "support-ai-usage.json");
+const USAGE_FILE = process.env.SUPPORT_AI_USAGE_FILE
+	? path.resolve(process.env.SUPPORT_AI_USAGE_FILE)
+	: path.join(DATA_DIR, "support-ai-usage.json");
 const PRESETS_FILE = path.join(__dirname, "support-presets.json");
 const KNOWLEDGE_FILE = path.join(__dirname, "support-ai-knowledge.md");
 const BASE_URL = String(
 	process.env.OPENCODE_AI_BASE_URL || "https://opencode.ai/inference/go/openai/v1",
 ).replace(/\/+$/, "");
+const SYSTEMONE_URL =
+	process.env.OPENCODE_SYSTEMONE_URL ||
+	"https://opencode.ai/inference/go/systemone/v1/systemone";
+const JEV_MODEL = "jev-1.14";
 const DEFAULT_MODEL = "hy4-flash";
+const SUPPORT_MESSAGE_TYPES = Object.freeze({
+	error: "Error",
+	pregunta: "Pregunta",
+	solicitud: "Solicitud",
+	queja: "Queja",
+	falta_de_respeto: "Falta de respeto",
+	agradecimiento: "Agradecimiento",
+	otro: "Otro",
+});
+const SUPPORT_MESSAGE_QUESTIONS = {
+	tipo_mensaje: {
+		type: "choice",
+		instructions:
+			"¿Qué tipo de mensaje es `mensaje_actual` en el contexto de `conversacion_reciente`?",
+		criteria: {
+			error: "El usuario informa de un fallo, error o mal funcionamiento: algo no carga, no funciona, se rompe o muestra un error.",
+			pregunta:
+				"El usuario hace una pregunta o pide información o una explicación sobre cómo funciona algo.",
+			solicitud:
+				"El usuario pide una acción o ayuda concreta para resolver su caso (desbloquear un sitio, cambiar permisos, recuperar una cuenta, revisar algo), sin centrarse en describir un error.",
+			queja:
+				"El usuario expresa molestia, frustración o inconformidad con el servicio o con algo que va mal, sin pedir una acción concreta y sin insultar ni amenazar.",
+			falta_de_respeto:
+				"El usuario insulta, amenaza, acosa, humilla, provoca o falta al respeto a otra persona, al servicio o al soporte.",
+			agradecimiento:
+				"El usuario agradece, confirma que ya funciona o valora positivamente la ayuda.",
+			otro: "El mensaje no encaja claramente en ninguna categoría anterior: saludo suelto, spam, texto incomprensible o conversación general.",
+		},
+	},
+	es_falta_de_respeto: {
+		type: "noul",
+		instructions:
+			"¿El mensaje actual del usuario contiene insultos, amenazas, acoso, humillación, provocación o falta de respeto hacia otra persona, al servicio o al soporte?",
+		criteria: {
+			true: "El usuario insulta, amenaza, acosa, humilla, provoca o falta al respeto directamente.",
+			false: "El usuario puede estar enfadado, quejarse o criticar algo, pero se expresa sin insultos, amenazas, acoso ni faltas de respeto.",
+		},
+	},
+};
 const MAX_OPTIONS = 4;
 const MAX_CODE_STEPS = 2;
 const STAFF_ROLES = new Set(["moderator", "admin", "creator"]);
@@ -41,7 +86,7 @@ try {
 	console.error("No se pudo cargar support-ai-knowledge.md:", error.message);
 }
 
-let usage = { days: {}, lastError: null };
+let usage = { days: {}, lastError: null, lastClassificationError: null };
 let usageDirty = false;
 let usageTimer = null;
 const rate = new Map();
@@ -53,10 +98,11 @@ function loadUsage() {
 		usage = {
 			days: data.days && typeof data.days === "object" ? data.days : {},
 			lastError: data.lastError || null,
+			lastClassificationError: data.lastClassificationError || null,
 		};
 	} catch (error) {
 		console.error("No se pudo cargar support-ai-usage.json:", error.message);
-		usage = { days: {}, lastError: null };
+		usage = { days: {}, lastError: null, lastClassificationError: null };
 	}
 }
 
@@ -88,6 +134,7 @@ function todayKey() {
 }
 
 export function recordSupportAiUsage({
+	requests = 1,
 	input = 0,
 	output = 0,
 	cost = 0,
@@ -95,6 +142,10 @@ export function recordSupportAiUsage({
 	codeSearches = 0,
 	codeReads = 0,
 	leaks = 0,
+	classificationRequests = 0,
+	classificationInput = 0,
+	classificationCost = 0,
+	classificationError = "",
 } = {}) {
 	const key = todayKey();
 	const day = usage.days[key] || {
@@ -106,20 +157,53 @@ export function recordSupportAiUsage({
 		codeSearches: 0,
 		codeReads: 0,
 		leaks: 0,
+		classificationRequests: 0,
+		classificationInput: 0,
+		classificationCost: 0,
+		classificationErrors: 0,
 	};
-	day.requests += 1;
+	for (const field of [
+		"requests",
+		"input",
+		"output",
+		"cost",
+		"errors",
+		"codeSearches",
+		"codeReads",
+		"leaks",
+		"classificationRequests",
+		"classificationInput",
+		"classificationCost",
+		"classificationErrors",
+	]) {
+		if (!Number.isFinite(Number(day[field]))) day[field] = 0;
+	}
+	day.requests += Math.max(0, Number(requests) || 0);
 	day.input += Math.max(0, Number(input) || 0);
 	day.output += Math.max(0, Number(output) || 0);
 	day.cost += Math.max(0, Number(cost) || 0);
 	day.codeSearches = (Number(day.codeSearches) || 0) + Math.max(0, Number(codeSearches) || 0);
 	day.codeReads = (Number(day.codeReads) || 0) + Math.max(0, Number(codeReads) || 0);
 	day.leaks = (Number(day.leaks) || 0) + Math.max(0, Number(leaks) || 0);
+	day.classificationRequests =
+		(Number(day.classificationRequests) || 0) + Math.max(0, Number(classificationRequests) || 0);
+	day.classificationInput =
+		(Number(day.classificationInput) || 0) + Math.max(0, Number(classificationInput) || 0);
+	day.classificationCost =
+		(Number(day.classificationCost) || 0) + Math.max(0, Number(classificationCost) || 0);
+	if (classificationError) day.classificationErrors += 1;
 	if (error) day.errors += 1;
 	usage.days[key] = day;
 	if (error) {
 		usage.lastError = {
 			at: new Date().toISOString(),
 			message: String(error).slice(0, 300),
+		};
+	}
+	if (classificationError) {
+		usage.lastClassificationError = {
+			at: new Date().toISOString(),
+			message: String(classificationError).slice(0, 300),
 		};
 	}
 	// Conserva solo 60 días.
@@ -146,6 +230,10 @@ export function getSupportAiUsage(days = 7) {
 		codeSearches: 0,
 		codeReads: 0,
 		leaks: 0,
+		classificationRequests: 0,
+		classificationInput: 0,
+		classificationCost: 0,
+		classificationErrors: 0,
 	};
 	const rows = keys.map((date) => {
 		const day = usage.days[date] || {
@@ -157,6 +245,10 @@ export function getSupportAiUsage(days = 7) {
 			codeSearches: 0,
 			codeReads: 0,
 			leaks: 0,
+			classificationRequests: 0,
+			classificationInput: 0,
+			classificationCost: 0,
+			classificationErrors: 0,
 		};
 		for (const field of Object.keys(total)) total[field] += Number(day[field]) || 0;
 		return { date, ...day };
@@ -165,6 +257,7 @@ export function getSupportAiUsage(days = 7) {
 		total,
 		days: rows,
 		lastError: usage.lastError,
+		lastClassificationError: usage.lastClassificationError || null,
 		keyConfigured: Boolean(process.env.OPENCODE_API_KEY),
 		model: getSettings().supportAiModel || DEFAULT_MODEL,
 	};
@@ -174,6 +267,8 @@ export function supportAiStatus() {
 	const settings = getSettings();
 	return {
 		keyConfigured: Boolean(process.env.OPENCODE_API_KEY),
+		jevKeyConfigured: Boolean(process.env.OPENCODE_API_KEY),
+		jevModel: JEV_MODEL,
 		enabled: !!settings.supportAiEnabled,
 		model: settings.supportAiModel || DEFAULT_MODEL,
 		codeAccess: settings.supportAiCodeAccess || "all",
@@ -189,9 +284,47 @@ function presetKnowledge() {
 	}
 }
 
+function classificationPrompt(classification) {
+	if (!classification) return "- Sin clasificación previa de Jev.";
+	if (classification.status !== "ok") {
+		return `- Jev 1.14 no pudo clasificar el mensaje (${classification.error || "error desconocido"}). Clasifícalo con cuidado a partir del texto y el contexto.`;
+	}
+	const percent = (value) =>
+		Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 100);
+	const guidance = {
+		error: "El usuario está describiendo un error o problema técnico. Prioriza el diagnóstico con una pregunta concreta y pasos comprobables.",
+		pregunta:
+			"El usuario hace una pregunta. Responde de forma directa y breve, sin inventar; si falta contexto, pide solo el dato necesario.",
+		solicitud:
+			"El usuario pide una acción o ayuda concreta. Indica qué puede hacer o qué necesitas saber; no prometas acciones que no puedes ejecutar.",
+		queja:
+			"El usuario expresa una queja o malestar. Reconoce brevemente el problema, mantén la calma y ayúdale a concretar el fallo o el siguiente paso.",
+		falta_de_respeto:
+			'El usuario está siendo irrespetuoso. Responde con calma y sin devolver el insulto; no lo descartes automáticamente si hay una queja o problema real. Si es abuso claro (insultos, amenazas, acoso o trolleo), usa action "discard" con un summary breve; si hay duda, ayuda o escala.',
+		agradecimiento:
+			'El usuario agradece o confirma que se ha resuelto. Si confirma claramente que ya funciona, puedes usar action "resolve"; si solo da las gracias sin confirmar el resultado, responde brevemente y pregunta si necesita algo más.',
+		otro: "No hay un tipo claro; si el mensaje es ambiguo, pide una aclaración breve.",
+	}[classification.type] ||
+		"No hay un tipo claro; si el mensaje es ambiguo, pide una aclaración breve.";
+	const lines = [
+		`- Tipo detectado por Jev 1.14: ${classification.label || SUPPORT_MESSAGE_TYPES[classification.type] || "Otro"} (probabilidad ${percent(classification.probability ?? classification.confidence)}%; confianza ${percent(classification.confidence)}%).`,
+		`- Probabilidad de falta de respeto: ${percent(classification.disrespectProbability)}%.`,
+		`- Guía: ${guidance}`,
+	];
+	if (
+		classification.type !== "falta_de_respeto" &&
+		Number(classification.disrespectProbability) >= 0.7
+	) {
+		lines.push(
+			"- Aunque el tipo principal no sea falta de respeto, la probabilidad de falta de respeto es alta: responde con calma y no entres en provocaciones.",
+		);
+	}
+	return lines.join("\n");
+}
+
 function systemPrompt(
 	settings,
-	{ presetHistory = [], summary = "", userContext = {}, isStaff = false } = {},
+	{ presetHistory = [], summary = "", userContext = {}, isStaff = false, classification = null } = {},
 ) {
 	const pathLabels = (Array.isArray(presetHistory) ? presetHistory : [])
 		.map((item) => String(item?.label || "").trim())
@@ -224,6 +357,9 @@ Contexto del caso:
 - Camino seguido en los presets: ${pathLabels || "sin pasos previos"}
 - Resumen previo: ${summary || "sin resumen"}
 - Si vienes de un preset y el usuario dice "sigue igual", no repitas los mismos pasos: pide primero el síntoma exacto.
+
+Clasificación del mensaje actual (Jev 1.14):
+${classificationPrompt(classification)}
 
 Diagnóstico antes de actuar:
 - Si el usuario dice "sigue igual", "no funciona" o algo genérico, NO des una solución todavía. Haz una pregunta de diagnóstico.
@@ -319,9 +455,15 @@ export function buildSupportAiPrompt({
 	userContext = {},
 	presetHistory = [],
 	summary = "",
+	classification = null,
 	settings = getSettings(),
 } = {}) {
-	return systemPrompt(settings, { userContext, presetHistory, summary });
+	return systemPrompt(settings, {
+		userContext,
+		presetHistory,
+		summary,
+		classification,
+	});
 }
 
 function extractJson(text) {
@@ -462,6 +604,146 @@ function checkRateLimit(channelId, username, maxPerHour) {
 	return { ok: true };
 }
 
+export async function classifySupportMessage({
+	text = "",
+	history = [],
+	presetHistory = [],
+	timeoutMs = 5000,
+} = {}) {
+	const startedAt = new Date().toISOString();
+	const apiKey = String(process.env.OPENCODE_API_KEY || "").trim();
+	const emptyResult = (status, message) => ({
+		status,
+		model: JEV_MODEL,
+		at: startedAt,
+		type: "",
+		label: "Sin clasificar",
+		probability: 0,
+		confidence: 0,
+		probabilities: {},
+		disrespectProbability: 0,
+		error: message,
+		usage: null,
+	});
+	if (!apiKey) {
+		const message = "Falta OPENCODE_API_KEY.";
+		recordSupportAiUsage({
+			requests: 0,
+			classificationRequests: 1,
+			classificationError: message,
+		});
+		return emptyResult("unavailable", message);
+	}
+	const recent = (Array.isArray(history) ? history : [])
+		.slice(-6)
+		.map((item) => ({
+			rol: item?.role === "assistant" ? "soporte" : "usuario",
+			texto: String(item?.content || "").trim().slice(0, 800),
+		}))
+		.filter((item) => item.texto);
+	const state = {
+		instrucciones:
+			"Clasifica el mensaje actual del usuario en el chat de soporte técnico de Proxy Web. Ten en cuenta la conversación reciente para entender respuestas cortas como 'sigue igual' o 'gracias'.",
+		mensaje_actual: { texto: String(text || "").trim().slice(0, 2000) },
+		conversacion_reciente: recent,
+		camino_presets: (Array.isArray(presetHistory) ? presetHistory : [])
+			.map((item) => String(item?.label || "").trim())
+			.filter(Boolean)
+			.slice(-10),
+	};
+	const timeout = Math.max(2500, Math.min(8000, Number(timeoutMs) || 5000));
+	try {
+		const response = await fetch(SYSTEMONE_URL, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${apiKey}`,
+				"Content-Type": "application/json",
+				Accept: "application/json",
+				"User-Agent": "ProxyWeb-SupportJev/1.0",
+			},
+			body: JSON.stringify({
+				model: JEV_MODEL,
+				state,
+				questions: SUPPORT_MESSAGE_QUESTIONS,
+			}),
+			signal: AbortSignal.timeout(timeout),
+		});
+		const raw = await response.text().catch(() => "");
+		let data = null;
+		try {
+			data = JSON.parse(raw);
+		} catch {}
+		if (!response.ok) {
+			const errorType = data?.detail?.error_type;
+			const message = errorType
+				? `Error de Jev: ${errorType}`
+				: data?.error?.message || data?.message || `HTTP ${response.status}`;
+			throw Object.assign(new Error(String(message).slice(0, 300)), {
+				status: response.status,
+			});
+		}
+		const choice = data?.answers?.tipo_mensaje;
+		const rawType = String(choice?.choice || "");
+		const type = SUPPORT_MESSAGE_TYPES[rawType] ? rawType : "otro";
+		const probabilities = {};
+		for (const key of Object.keys(SUPPORT_MESSAGE_TYPES)) {
+			const value = Number(choice?.probabilities?.[key]);
+			probabilities[key] = Number.isFinite(value)
+				? Math.max(0, Math.min(1, value))
+				: 0;
+		}
+		const rawProbability = Number(
+			choice?.probabilities?.[type] ?? choice?.confidence,
+		);
+		const probability = Number.isFinite(rawProbability)
+			? Math.max(0, Math.min(1, rawProbability))
+			: 0;
+		const rawConfidence = Number(choice?.confidence);
+		const confidence = Number.isFinite(rawConfidence)
+			? Math.max(0, Math.min(1, rawConfidence))
+			: 0;
+		const rawDisrespect = Number(data?.answers?.es_falta_de_respeto?.noul);
+		const disrespectProbability = Number.isFinite(rawDisrespect)
+			? Math.max(0, Math.min(1, rawDisrespect))
+			: probabilities.falta_de_respeto || 0;
+		const usageData = data?.usage || {};
+		const tokens = usageData.opencode?.tokens || usageData;
+		const input = Number(tokens?.input ?? tokens?.input_tokens ?? 0) || 0;
+		const cost =
+			Number(usageData.opencode?.list_cost || usageData.cost || 0) || 0;
+		recordSupportAiUsage({
+			requests: 0,
+			classificationRequests: 1,
+			classificationInput: input,
+			classificationCost: cost,
+		});
+		return {
+			status: "ok",
+			model: String(data?.model || JEV_MODEL),
+			at: startedAt,
+			type,
+			label: SUPPORT_MESSAGE_TYPES[type],
+			probability,
+			confidence,
+			probabilities,
+			disrespectProbability,
+			error: "",
+			usage: { inputTokens: input, listCost: cost },
+		};
+	} catch (error) {
+		const message =
+			error?.name === "TimeoutError"
+				? "Jev tardó demasiado en clasificar."
+				: String(error?.message || "No se pudo conectar con Jev.").slice(0, 300);
+		recordSupportAiUsage({
+			requests: 0,
+			classificationRequests: 1,
+			classificationError: message,
+		});
+		return emptyResult("error", message);
+	}
+}
+
 export async function askSupportAi({
 	channelId,
 	username,
@@ -473,6 +755,7 @@ export async function askSupportAi({
 	model = "",
 	timeoutMs = 15000,
 	maxPerHour = 30,
+	classification = null,
 } = {}) {
 	const apiKey = String(process.env.OPENCODE_API_KEY || "").trim();
 	if (!apiKey) {
@@ -482,6 +765,15 @@ export async function askSupportAi({
 	const chosenModel = String(model || settings.supportAiModel || DEFAULT_MODEL).trim();
 	const isStaff = STAFF_ROLES.has(String(userContext?.user?.role || "").toLowerCase());
 	const canUseCode = codeAccessAllowed(settings.supportAiCodeAccess || "all", isStaff);
+	const timeout = Math.max(3000, Math.min(60000, Number(timeoutMs) || 15000));
+	const resolvedClassification =
+		classification ||
+		(await classifySupportMessage({
+			text,
+			history,
+			presetHistory,
+			timeoutMs: Math.min(6000, timeout),
+		}));
 	const limit = checkRateLimit(channelId, username, maxPerHour);
 	if (!limit.ok) {
 		const message =
@@ -489,12 +781,20 @@ export async function askSupportAi({
 				? "Espera un momento antes de volver a consultar la IA."
 				: "Has hecho demasiadas consultas a la IA en la última hora.";
 		recordSupportAiUsage({ error: message });
-		throw Object.assign(new Error(message), { code: limit.reason });
+		const rateError = Object.assign(new Error(message), { code: limit.reason });
+		rateError.classification = resolvedClassification;
+		throw rateError;
 	}
 	const messages = [
 		{
 			role: "system",
-			content: systemPrompt(settings, { presetHistory, summary, userContext, isStaff }),
+			content: systemPrompt(settings, {
+				presetHistory,
+				summary,
+				userContext,
+				isStaff,
+				classification: resolvedClassification,
+			}),
 		},
 	];
 	const historyLimit = Math.max(2, Math.min(24, Number(settings.supportAiMaxMessages) || 12));
@@ -505,7 +805,6 @@ export async function askSupportAi({
 	}
 	messages.push({ role: "user", content: String(text || "").trim().slice(0, 2000) });
 
-	const timeout = Math.max(3000, Math.min(60000, Number(timeoutMs) || 15000));
 	const requestCompletion = async (payloadMessages) => {
 		let response;
 		try {
@@ -705,6 +1004,7 @@ export async function askSupportAi({
 			leaks,
 		},
 		model: chosenModel,
+		classification: resolvedClassification,
 	};
 }
 

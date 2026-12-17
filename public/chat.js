@@ -1449,6 +1449,9 @@
 	}
 
 	function staffContextUrl(entry) {
+		if (entry?.game) {
+			return `Juego: ${entry.game}${entry.url ? ` · ${entry.url}` : ""}`;
+		}
 		const raw = String(entry?.url || entry?.query || "");
 		if (!raw) return "—";
 		try {
@@ -1749,6 +1752,44 @@
 				`Coste: $${Number(data.ai.cost || 0).toFixed(4)}`,
 			].join(" · ");
 			aiSection.appendChild(aiText);
+			if (data.ai.lastClassification) {
+				const cls = data.ai.lastClassification;
+				const note = document.createElement("p");
+				if (cls.status === "ok") {
+					note.className = "muted";
+					note.textContent = `Jev 1.14 · último mensaje: ${cls.label || cls.type || "otro"} (probabilidad ${Math.round((Number(cls.probability ?? cls.confidence) || 0) * 100)}%) · falta de respeto ${Math.round((Number(cls.disrespectProbability) || 0) * 100)}%`;
+				} else {
+					note.className = "warn";
+					note.textContent = `Jev 1.14 no pudo clasificar el último mensaje: ${cls.error || "error"}`;
+				}
+				aiSection.appendChild(note);
+			}
+			if (Array.isArray(data.ai.classifications) && data.ai.classifications.length) {
+				const list = document.createElement("div");
+				list.className = "chat-staff-context-list";
+				for (const item of data.ai.classifications.slice(-6).reverse()) {
+					const row = document.createElement("div");
+					row.className = "chat-staff-context-row";
+					const time = document.createElement("span");
+					time.className = "chat-staff-context-time";
+					time.textContent = staffContextTime(item.at);
+					const body = document.createElement("div");
+					const title = document.createElement("strong");
+					title.textContent =
+						item.status === "ok"
+							? `${item.label || item.type || "Otro"} · ${Math.round((Number(item.probability ?? item.confidence) || 0) * 100)}%`
+							: "Sin clasificar";
+					const detail = document.createElement("small");
+					detail.textContent =
+						item.status === "ok"
+							? item.text || ""
+							: item.error || item.text || "";
+					body.append(title, detail);
+					row.append(time, body);
+					list.appendChild(row);
+				}
+				aiSection.appendChild(list);
+			}
 			if (data.ai.lastError) {
 				const error = document.createElement("p");
 				error.className = "warn";

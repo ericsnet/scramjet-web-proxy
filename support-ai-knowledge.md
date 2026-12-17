@@ -69,10 +69,12 @@ y solución en la misma respuesta.
 ## Minecraft y Eaglercraft
 
 - Eaglercraft se abre desde Juegos → Eaglercraft.
-- El servidor comunitario se elige en Multijugador; el mundo privado aparece
-  como **Mundo privado** solo si el creador ha dado acceso.
+- El servidor comunitario se elige en Multijugador. El antiguo **Mundo privado**
+  del NAS ya no se usa; sus accesos se retiraron de la página del juego.
 - Los mundos de un jugador se guardan en la nube por cuenta y se sincronizan
   entre dispositivos. Si hay conflicto, no se debe sobrescribir sin confirmar.
+- En singleplayer se puede volar con `/fly`, `/fly on` y `/fly off`.
+- En el servidor comunitario no existe `/fly`; no prometerlo.
 - La voz necesita micrófono y permisos del navegador.
 - Si el servidor no aparece, comprobar que el servicio de Minecraft está activo,
   que la cuenta tiene acceso y que no hay mantenimiento.
@@ -90,6 +92,7 @@ y solución en la misma respuesta.
 ## Localify y música
 
 - Localify vive en `/localify/` y se abre dentro del proxy.
+- Las canciones guardadas en el servidor tienen un botón de descarga en su fila; se descargan en formato `.m4a`. También se puede usar `/api/localify/tracks/<id>/download` con la sesión iniciada.
 - La isla del reproductor se oculta cuando hay una notificación y vuelve al
   cerrarse.
 - En modo letras a pantalla completa, la isla se oculta y las letras empiezan

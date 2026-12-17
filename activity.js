@@ -48,24 +48,30 @@ function scheduleSave() {
 	saveTimer.unref?.();
 }
 
-export function recordActivity(username, { url, query } = {}) {
+export function recordActivity(username, { url, query, game, gameId } = {}) {
 	const settings = getSettings();
 	if (!settings.activityEnabled || !username) return;
 	let cleanUrl = "";
 	if (typeof url === "string" && url.length <= 4096) {
-		try {
-			const parsed = new URL(url);
-			if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-				parsed.username = "";
-				parsed.password = "";
-				cleanUrl = parsed.href.slice(0, 2048);
+		if (url.startsWith("/")) {
+			cleanUrl = url.slice(0, 2048);
+		} else {
+			try {
+				const parsed = new URL(url);
+				if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+					parsed.username = "";
+					parsed.password = "";
+					cleanUrl = parsed.href.slice(0, 2048);
+				}
+			} catch {
+				cleanUrl = "";
 			}
-		} catch {
-			cleanUrl = "";
 		}
 	}
 	const cleanQuery = typeof query === "string" ? query.trim().slice(0, 256) : "";
-	if (!cleanUrl && !cleanQuery) return;
+	const cleanGame = typeof game === "string" ? game.trim().slice(0, 80) : "";
+	const cleanGameId = typeof gameId === "string" ? gameId.trim().slice(0, 40) : "";
+	if (!cleanUrl && !cleanQuery && !cleanGame) return;
 
 	// Evita duplicados seguidos del mismo usuario.
 	const last = entries[entries.length - 1];
@@ -73,18 +79,24 @@ export function recordActivity(username, { url, query } = {}) {
 		last &&
 		last.username === username &&
 		last.url === cleanUrl &&
-		last.query === cleanQuery
+		last.query === cleanQuery &&
+		String(last.game || "") === cleanGame
 	) {
 		return;
 	}
 
-	entries.push({
+	const entry = {
 		id: crypto.randomBytes(8).toString("hex"),
 		username,
 		url: cleanUrl,
 		query: cleanQuery,
 		at: new Date().toISOString(),
-	});
+	};
+	if (cleanGame) {
+		entry.game = cleanGame;
+		entry.gameId = cleanGameId;
+	}
+	entries.push(entry);
 
 	// 0 = sin límite: el historial no se recorta nunca.
 	const perUserLimit = Number(settings.activityPerUser) || 0;
@@ -132,14 +144,16 @@ function activityMatches(e, { wanted = "", query = "", from = 0, to = 0, type = 
 	if (
 		query &&
 		!String(e.url || "").toLowerCase().includes(query) &&
-		!String(e.query || "").toLowerCase().includes(query)
+		!String(e.query || "").toLowerCase().includes(query) &&
+		!String(e.game || "").toLowerCase().includes(query)
 	) {
 		return false;
 	}
 	const at = new Date(e.at).getTime();
 	if (from && (!Number.isFinite(at) || at < from)) return false;
 	if (to && (!Number.isFinite(at) || at > to)) return false;
-	if (type === "url" && !e.url) return false;
+	if (type === "url" && (!e.url || e.game)) return false;
+	if (type === "game" && !e.game) return false;
 	if (type === "search" && !e.query) return false;
 	return true;
 }
@@ -164,6 +178,37 @@ export function getActivity({ username = "", limit = 200, offset = 0, search = "
 		out.push(e);
 	}
 	return out;
+}
+
+export function activityUsersForSearch({ search = "", from = 0, to = 0, type = "" } = {}) {
+	const filters = {
+		wanted: "",
+		query: String(search || "").toLowerCase(),
+		from: Number(from) || 0,
+		to: Number(to) || 0,
+		type: String(type || ""),
+	};
+	const users = new Map();
+	for (const e of entries) {
+		if (!activityMatches(e, filters)) continue;
+		const username = String(e.username || "");
+		if (!username) continue;
+		const key = username.toLowerCase();
+		let item = users.get(key);
+		if (!item) {
+			item = { username, count: 0, lastAt: "" };
+			users.set(key, item);
+		}
+		item.count += 1;
+		const at = new Date(e.at).getTime();
+		const last = new Date(item.lastAt || 0).getTime();
+		if (!item.lastAt || (Number.isFinite(at) && (!Number.isFinite(last) || at > last))) {
+			item.lastAt = e.at || "";
+		}
+	}
+	return [...users.values()].sort(
+		(a, b) => b.count - a.count || a.username.localeCompare(b.username, "es"),
+	);
 }
 
 export function countActivity({ username = "", search = "", from = 0, to = 0, type = "" } = {}) {

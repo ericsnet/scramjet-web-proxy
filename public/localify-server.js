@@ -1295,6 +1295,22 @@
 	}
 
 	document.addEventListener("click", (event) => {
+		const download = event.target.closest?.("[data-download]");
+		if (download) {
+			event.preventDefault();
+			event.stopPropagation();
+			const track = api.getTracks().find((item) => item.id === download.dataset.download);
+			if (track?.serverId) {
+				const link = document.createElement("a");
+				link.href = `/api/localify/tracks/${encodeURIComponent(track.serverId)}/download`;
+				link.download = "";
+				link.rel = "noopener";
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+			}
+			return;
+		}
 		const share = event.target.closest?.("[data-share]");
 		if (share) {
 			event.preventDefault();

@@ -53,10 +53,12 @@
     <span class="monitor-time" title="Última actividad">${esc(fullDate(entry.lastActiveAt || entry.lastSeenAt))}</span>
   </div>
   <div class="monitor-current">
-    <span class="monitor-label">Última web</span>
+    <span class="monitor-label">${current?.game ? "Último juego" : "Última web"}</span>
     ${
 			current
-				? `<span class="monitor-url" title="${esc(current.url || current.query)}">${esc(current.url || "Solo búsqueda")}</span>${current.query ? `<span class="monitor-query">Búsqueda: ${esc(current.query)}</span>` : ""}`
+				? current.game
+					? `<span class="monitor-url">Juego: <strong>${esc(current.game)}</strong></span>${current.url ? `<span class="monitor-query">${esc(current.url)}</span>` : ""}`
+					: `<span class="monitor-url" title="${esc(current.url || current.query)}">${esc(current.url || "Solo búsqueda")}</span>${current.query ? `<span class="monitor-query">Búsqueda: ${esc(current.query)}</span>` : ""}`
 				: '<span class="monitor-url">Sin navegación registrada</span>'
 		}
   </div>
@@ -72,7 +74,7 @@
 		`<tr>
   <td class="mono">${esc(fullDate(entry.at))}</td>
   <td><strong><a class="profile-link" href="/u/${encodeURIComponent(entry.username)}">${esc(entry.username)}</a></strong></td>
-  <td class="mono">${esc(entry.url || "—")}${entry.query ? `<br><span class="muted">Búsqueda: ${esc(entry.query)}</span>` : ""}</td>
+  <td class="mono">${entry.game ? `Juego: <strong>${esc(entry.game)}</strong>${entry.url ? `<br><span class="muted">${esc(entry.url)}</span>` : ""}` : `${esc(entry.url || "—")}${entry.query ? `<br><span class="muted">Búsqueda: ${esc(entry.query)}</span>` : ""}`}</td>
 </tr>`;
 
 	const update = (data) => {

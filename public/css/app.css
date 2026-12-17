@@ -2863,3 +2863,24 @@ pre.panel.file-preview {
 	width: 100%;
 	min-height: 100vh;
 }
+
+.champion-badge {
+	background: rgba(212, 175, 55, 0.18);
+	color: #8a6500;
+	border: 1px solid rgba(212, 175, 55, 0.35);
+	font-size: 0.68rem;
+	white-space: nowrap;
+}
+
+.cal-chip.is-concurso {
+	border-color: color-mix(in srgb, var(--warning) 34%, transparent);
+	background: var(--warning-soft);
+}
+
+.cal-chip.is-concurso .cal-chip-title {
+	color: var(--warning);
+}
+
+.agenda-item.is-concurso {
+	background: color-mix(in srgb, var(--warning) 5%, transparent);
+}

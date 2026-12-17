@@ -501,11 +501,13 @@
 	});
 	window.addEventListener("pagehide", () => {
 		try {
-			const saved = JSON.parse(localStorage.getItem("localify.playback.v1") || "null");
+			const user = String(window.LOCALIFY_USER?.username || "").trim().toLowerCase() || "anon";
+			const key = "localify.playback.v1:" + encodeURIComponent(user);
+			const saved = JSON.parse(localStorage.getItem(key) || "null");
 			if (!saved) return;
 			saved.currentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
 			saved.wasPlaying = !audio.paused && !audio.ended;
-			localStorage.setItem("localify.playback.v1", JSON.stringify(saved));
+			localStorage.setItem(key, JSON.stringify(saved));
 		} catch {}
 	});
 

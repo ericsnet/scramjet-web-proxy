@@ -225,6 +225,7 @@ function findEntry(id) {
 }
 
 function canEdit(entry, viewer, role, viewerGroup = "") {
+	if (entry.locked || entry.scope === "concurso") return false;
 	if (entry.scope === "personal") return sameUser(entry.createdBy, viewer);
 	if (canChooseGroup(role)) return true;
 	if (role === "moderator") {
@@ -236,9 +237,11 @@ function canEdit(entry, viewer, role, viewerGroup = "") {
 function decorate(entry, viewer, role, viewerGroup = "") {
 	const staff = isStaff(role);
 	const personal = entry.scope === "personal";
-	const showAuthor = canChooseGroup(role) && !personal;
+	const concurso = entry.scope === "concurso";
+	const showAuthor = canChooseGroup(role) && !personal && !concurso;
 	const verifyScope =
 		!personal &&
+		!concurso &&
 		(canChooseGroup(role) ||
 			(role === "moderator" && Boolean(viewerGroup) && entry.groupId === viewerGroup));
 	return {
@@ -248,11 +251,14 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 		slug: entry.slug || "",
 		createdBy: entry.createdBy,
 		personal,
+		concurso,
+		locked: Boolean(entry.locked) || concurso,
+		sourceKey: entry.sourceKey || "",
 		subject: entry.subject,
 		title: entry.title,
 		notes: entry.notes,
 		type: entry.type,
-		doneable: personal || isDoneableType(entry.type),
+		doneable: !entry.locked && !concurso && (personal || isDoneableType(entry.type)),
 		dueDate: entry.dueDate,
 		dueTime: entry.dueTime,
 		link: entry.link,
@@ -263,9 +269,9 @@ function decorate(entry, viewer, role, viewerGroup = "") {
 		authorRole: showAuthor ? entry.createdByRole : "",
 		done: Object.keys(entry.doneBy || {}).length,
 		mine: Boolean(viewer && entry.doneBy && entry.doneBy[viewer]),
-		reports: staff && !personal ? (entry.reports || []).length : 0,
-		canSeeReports: staff && !personal,
-		reportList: staff && !personal
+		reports: staff && !personal && !concurso ? (entry.reports || []).length : 0,
+		canSeeReports: staff && !personal && !concurso,
+		reportList: staff && !personal && !concurso
 			? (entry.reports || []).map((report) => ({
 					username: showAuthor ? report.username : "",
 					reason: report.reason,
@@ -288,6 +294,7 @@ function duplicateOf(
 	return (
 		db.entries.find((entry) => {
 			if (entry.id === ignoreId) return false;
+			if (entry.locked || entry.scope === "concurso") return false;
 			if ((entry.scope || "group") !== scope) return false;
 			if (scope === "personal") {
 				if (!sameUser(entry.createdBy, owner)) return false;
@@ -310,10 +317,108 @@ function personalSlug() {
 	return candidate;
 }
 
+function safeAgendaLink(value) {
+	const text = String(value || "").trim().slice(0, 2048);
+	if (!text) return "";
+	if (/^\/(?!\/)/.test(text)) return text;
+	return cleanLink(text);
+}
+
+export function upsertConcursoAgendaEntry({
+	sourceKey,
+	scope = "personal",
+	owner = "",
+	subject = "Torneo Pvp",
+	title,
+	notes = "",
+	dueDate,
+	dueTime = "",
+	link = "",
+} = {}) {
+	const key = String(sourceKey || "").trim().slice(0, 220);
+	const kind = scope === "concurso" ? "concurso" : "personal";
+	const cleanOwner = kind === "personal" ? String(owner || "").trim() : "";
+	if (!key || !cleanOwner && kind === "personal") return { error: "source" };
+	const cleanSubject = cleanText(subject, 40) || "Torneo Pvp";
+	const cleanTitle = cleanText(title, 120);
+	const cleanNotes = cleanLongText(notes, 1000);
+	const cleanDueDate = cleanDate(dueDate);
+	const cleanDueTime = cleanTime(dueTime);
+	const safeLink = safeAgendaLink(link);
+	if (!cleanTitle) return { error: "title" };
+	if (!cleanDueDate) return { error: "date" };
+	let entry = db.entries.find((item) => item.sourceKey === key) || null;
+	const now = new Date().toISOString();
+	if (!entry) {
+		entry = {
+			id: crypto.randomBytes(8).toString("hex"),
+			groupId: "",
+			scope: kind,
+			slug:
+				kind === "personal"
+					? personalSlug()
+					: uniqueSlug(`${cleanSubject}-${cleanTitle}`),
+			subject: cleanSubject,
+			title: cleanTitle,
+			notes: cleanNotes,
+			type: "aviso",
+			dueDate: cleanDueDate,
+			dueTime: cleanDueTime,
+			link: safeLink,
+			createdBy: kind === "personal" ? cleanOwner : "sistema",
+			createdByRole: kind === "personal" ? "user" : "sistema",
+			createdAt: now,
+			updatedAt: now,
+			status: kind === "personal" ? "personal" : "oficial",
+			doneBy: {},
+			reports: [],
+			locked: true,
+			sourceKey: key,
+		};
+		db.entries.push(entry);
+	} else {
+		entry.scope = kind;
+		entry.title = cleanTitle;
+		entry.subject = cleanSubject;
+		entry.notes = cleanNotes;
+		entry.dueDate = cleanDueDate;
+		entry.dueTime = cleanDueTime;
+		entry.link = safeLink;
+		entry.locked = true;
+		entry.updatedAt = now;
+		entry.createdBy = kind === "personal" ? cleanOwner : "sistema";
+		entry.createdByRole = kind === "personal" ? "user" : "sistema";
+		entry.status = kind === "personal" ? "personal" : "oficial";
+	}
+	save();
+	return { entry: decorate(entry, cleanOwner, "user", "") };
+}
+
+export function deleteConcursoAgendaEntries(prefix = "") {
+	const clean = String(prefix || "");
+	if (!clean) return { removed: 0 };
+	const before = db.entries.length;
+	db.entries = db.entries.filter(
+		(entry) => !String(entry.sourceKey || "").startsWith(clean),
+	);
+	const removed = before - db.entries.length;
+	if (removed) save();
+	return { removed };
+}
+
+export function listConcursoAgenda() {
+	return db.entries
+		.filter((entry) => entry.scope === "concurso")
+		.sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
+		.map((entry) => decorate(entry, "", "user", ""));
+}
+
 function createdToday(username) {
 	const today = todayKey();
 	return db.entries.filter(
 		(entry) =>
+			!entry.locked &&
+			entry.scope !== "concurso" &&
 			sameUser(entry.createdBy, username) &&
 			todayKey(new Date(entry.createdAt).getTime()) === today,
 	).length;
@@ -359,6 +464,7 @@ export function listAgenda({
 			if (entry.scope === "personal") {
 				return includePersonal && sameUser(entry.createdBy, viewer);
 			}
+			if (entry.scope === "concurso") return false;
 			return entry.groupId === groupId;
 		})
 		.filter((entry) => {
@@ -421,6 +527,8 @@ export function agendaUpcoming(groupId, limit = 5, now = Date.now(), days = 14, 
 			dueTime: entry.dueTime,
 			status: entry.status,
 			personal: entry.scope === "personal",
+			locked: Boolean(entry.locked),
+			concurso: entry.scope === "concurso",
 		}));
 }
 
@@ -568,6 +676,7 @@ export function updateAgendaEntry({ id, viewer, role = "user", viewerGroup = "",
 export function deleteAgendaEntry({ id, viewer, role = "user", viewerGroup = "" }) {
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
+	if (entry.locked || entry.scope === "concurso") return { error: "locked" };
 	if (!canEdit(entry, viewer, role, viewerGroup)) return { error: "forbidden" };
 	db.entries = db.entries.filter((item) => item.id !== entry.id);
 	if (!Array.isArray(db.deleted)) db.deleted = [];
@@ -651,6 +760,7 @@ export function verifyAgendaEntry({ id, role = "user", viewerGroup = "" }) {
 export function setAgendaDone({ id, viewer, done = true }) {
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
+	if (entry.locked || entry.scope === "concurso") return { error: "locked" };
 	if (!viewer) return { error: "forbidden" };
 	if (!isDoneableType(entry.type)) return { error: "not-doneable" };
 	if (!entry.doneBy) entry.doneBy = {};
@@ -667,6 +777,7 @@ export function setAgendaDone({ id, viewer, done = true }) {
 export function reportAgendaEntry({ id, viewer, reason = "" }) {
 	const entry = findEntry(id);
 	if (!entry) return { error: "notfound" };
+	if (entry.locked || entry.scope === "concurso") return { error: "locked" };
 	if (entry.scope === "personal") return { error: "forbidden" };
 	if (!viewer) return { error: "forbidden" };
 	const text = cleanLongText(reason, 200);

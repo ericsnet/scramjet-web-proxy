@@ -230,8 +230,15 @@ if (!window.__proxyIslandBooted) {
 			else if (tone === "error") dynaura.error(options);
 			else dynaura.info(options);
 			element.dataset.islandShown = "1";
-			element.hidden = true;
-			element.setAttribute("aria-hidden", "true");
+			if (tone === "error") {
+				// Los errores 4xx (culpa del usuario) se quedan visibles en la
+				// página además del aviso, para que no se pierdan si se cierra.
+				element.hidden = false;
+				element.setAttribute("role", "alert");
+			} else {
+				element.hidden = true;
+				element.setAttribute("aria-hidden", "true");
+			}
 		} catch {}
 	}
 

@@ -13,6 +13,26 @@ const MAX_HTML = 200_000;
 
 let db = { version: 1, announcements: [], seen: {} };
 
+function cleanVisibility(value) {
+	if (!value) return null;
+	const date = new Date(String(value));
+	return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function isVisible(item, now = Date.now()) {
+	if (!item?.active) return false;
+	if (item.visibleFrom && new Date(item.visibleFrom).getTime() > now) return false;
+	if (item.visibleUntil && new Date(item.visibleUntil).getTime() <= now) return false;
+	return true;
+}
+
+export function announcementState(item, now = Date.now()) {
+	if (!item?.active) return "hidden";
+	if (item.visibleFrom && new Date(item.visibleFrom).getTime() > now) return "scheduled";
+	if (item.visibleUntil && new Date(item.visibleUntil).getTime() <= now) return "expired";
+	return "active";
+}
+
 function cleanHtml(value) {
 	return sanitizeHtml(String(value || ""), {
 		allowedTags: [
@@ -77,6 +97,8 @@ function normalize(raw) {
 					html: cleanHtml(item.html || ""),
 					active: item.active !== false,
 					author: String(item.author || "sistema").slice(0, 64),
+					visibleFrom: cleanVisibility(item.visibleFrom),
+					visibleUntil: cleanVisibility(item.visibleUntil),
 					createdAt: item.createdAt || new Date().toISOString(),
 					updatedAt: item.updatedAt || item.createdAt || new Date().toISOString(),
 				}))
@@ -142,14 +164,17 @@ export function getAnnouncement(id) {
 export function unseenAnnouncements(username) {
 	const key = String(username || "").toLowerCase();
 	const seen = new Set(db.seen[key] || []);
+	const now = Date.now();
 	return listAnnouncements()
-		.filter((item) => item.active && !seen.has(item.id))
+		.filter((item) => isVisible(item, now) && !seen.has(item.id))
 		.map((item) => ({
 			id: item.id,
 			title: item.title,
 			html: item.html,
 			createdAt: item.createdAt,
 			author: item.author,
+			visibleFrom: item.visibleFrom,
+			visibleUntil: item.visibleUntil,
 		}));
 }
 
@@ -167,7 +192,14 @@ export function markAnnouncementsSeen(username, ids) {
 	return { ok: true };
 }
 
-export function createAnnouncement({ title, html, active, author }) {
+export function createAnnouncement({
+	title,
+	html,
+	active,
+	author,
+	visibleFrom = null,
+	visibleUntil = null,
+}) {
 	const cleanTitle = String(title || "").trim().slice(0, MAX_TITLE);
 	const cleanBody = cleanHtml(html).slice(0, MAX_HTML);
 	if (!cleanTitle && !cleanBody) return { error: "empty" };
@@ -178,6 +210,8 @@ export function createAnnouncement({ title, html, active, author }) {
 		html: cleanBody,
 		active: active !== false,
 		author: String(author || "sistema").slice(0, 64),
+		visibleFrom: cleanVisibility(visibleFrom),
+		visibleUntil: cleanVisibility(visibleUntil),
 		createdAt: now,
 		updatedAt: now,
 	};
@@ -190,7 +224,10 @@ export function createAnnouncement({ title, html, active, author }) {
 	return { ok: true, announcement: item };
 }
 
-export function updateAnnouncement(id, { title, html, active, resetSeen = true }) {
+export function updateAnnouncement(
+	id,
+	{ title, html, active, resetSeen = true, visibleFrom, visibleUntil },
+) {
 	const item = getAnnouncement(id);
 	if (!item) return { error: "notfound" };
 	const cleanTitle = String(title || "").trim().slice(0, MAX_TITLE);
@@ -199,6 +236,8 @@ export function updateAnnouncement(id, { title, html, active, resetSeen = true }
 	item.title = cleanTitle;
 	item.html = cleanBody;
 	item.active = active !== false;
+	if (visibleFrom !== undefined) item.visibleFrom = cleanVisibility(visibleFrom);
+	if (visibleUntil !== undefined) item.visibleUntil = cleanVisibility(visibleUntil);
 	item.updatedAt = new Date().toISOString();
 	if (resetSeen) {
 		for (const user of Object.keys(db.seen)) {
@@ -228,5 +267,17 @@ export function toggleAnnouncement(id, active) {
 	save();
 	return { ok: true, announcement: item };
 }
+
+export function setAnnouncementVisibility(id, { visibleFrom, visibleUntil } = {}) {
+	const item = getAnnouncement(id);
+	if (!item) return { error: "notfound" };
+	item.visibleFrom = cleanVisibility(visibleFrom);
+	item.visibleUntil = cleanVisibility(visibleUntil);
+	item.updatedAt = new Date().toISOString();
+	save();
+	return { ok: true, announcement: item };
+}
+
+export { isVisible as isAnnouncementVisible };
 
 load();

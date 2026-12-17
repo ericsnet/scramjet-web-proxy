@@ -1,0 +1,25 @@
+state-file: /srv/webproxy-data/data/concurso.json
+live-file: /srv/webproxy-data/data/concurso-live/live.json
+arena-radius: 45
+lobby:
+  world: world
+  x: 0.5
+  y: 5
+  z: 0.5
+  yaw: 0
+  pitch: 0
+arena:
+  one:
+    world: world
+    x: 12.5
+    y: 5
+    z: 0.5
+    yaw: -90
+    pitch: 0
+  two:
+    world: world
+    x: -11.5
+    y: 5
+    z: 0.5
+    yaw: 90
+    pitch: 0

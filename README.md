@@ -15,7 +15,7 @@ administración.
 - **Reproducción de audio y vídeo HTML5/MSE** con peticiones `Range`, búsqueda/seek, `blob:` y streaming progresivo sin cachear el archivo completo.
 - **Favoritos** por usuario, **historial propio**, autocompletado, atrás/adelante/recargar, **pestañas internas** y atajos de teclado.
 - **Resumen de administración**: estado rápido de usuarios, sesiones, alertas, tráfico, copias y acciones rápidas.
-- **Vigilancia en vivo**: usuarios conectados, última web visitada, destinos Wisp y actividad reciente, con actualización automática y botón **“Echar ahora”** en cada usuario. La presencia usa actividad humana, no el polling de fondo.
+- **Vigilancia en vivo**: usuarios conectados, última web o juego, destinos Wisp y actividad reciente, con actualización automática y botón **“Echar ahora”** en cada usuario. La presencia usa actividad humana, no el polling de fondo. Los juegos de `/games/play/...` se registran por título en Vigilancia, Actividad e Historial.
 - **Límites de rendimiento por usuario**: ancho de banda (por defecto 25 Mbps), con un cupo propio para los CDN de vídeo (Pornhub, YouTube, TikTok…), hasta 64 streams Wisp (64 por host) y conexiones simultáneas, con búfer de descarga de 8 MB. Los logs internos de Wisp quedan silenciados salvo errores; se puede depurar con `WISP_LOG_LEVEL=debug` en systemd.
 - **Bloqueo de anuncios y rastreadores**: activado por defecto para acelerar webs pesadas como Poki, TikTok o Pornhub. Usa una lista real de más de 290.000 dominios combinando **StevenBlack/hosts**, **BlocklistProject/Lists** y **AdAway**, con lista de excepciones para APIs y CDN esenciales. Se actualiza automáticamente cada 7 días o desde **Ajustes → Rendimiento**. Se puede desactivar en **Ajustes → Rendimiento**. La caché DNS de Wisp dura 10 minutos.
 - **Carga diferida en todas las webs**: las imágenes fuera de pantalla se marcan como `lazy` y `async` dentro del proxy, para que no saturen los streams al abrir la página.
@@ -23,8 +23,8 @@ administración.
 - **Panel de tráfico en tiempo real**: peticiones HTTP, usuarios/IPs, estados, rutas, sesiones, streams Wisp, destinos y bytes.
 - **Escáner de seguridad pasivo**: detecta escaneo de rutas, inyección, enumeración de API, ráfagas, bots por comportamiento y bloqueos manuales por dispositivo, usuario o IP.
 - **Escalado del servidor**: usuarios y sesiones se buscan por índice en memoria (sin recorrer todos los registros), caché de avatares y metadatos de chat, sesiones guardadas en formato compacto y de forma asíncrona, keep-alive con Apache y caché de assets versionados.
-- **Mundos de Eaglercraft sincronizados por cuenta**: el mundo singleplayer se guarda en el servidor y se restaura en otros dispositivos. Cada guardado tiene versión; si otro dispositivo ha guardado antes, se muestra un conflicto y no se sobrescribe sin confirmación.
-- **Mundo privado de Minecraft**: servidor Paper aparte en el NAS, accesible solo con las cuentas del proxy que autorice el creador. Aparece como **Mundo privado** en Multiplayer; el creador puede dar o quitar acceso desde la página del juego. Al dar acceso se elige el mundo guardado del creador; se convierte de formato Eaglercraft a Anvil y se importa automáticamente al servidor privado.
+- **Mundos de Eaglercraft compartidos entre cuentas**: todos los mundos singleplayer se guardan en una biblioteca común del servidor y se restauran en cualquier cuenta o dispositivo. Al migrar snapshots antiguos, los mundos con el mismo nombre se conservan renombrados con el nombre de la cuenta. Cada guardado tiene versión; si otra cuenta o dispositivo ha guardado antes, se muestra un conflicto y no se sobrescribe sin confirmación.
+- **Vuelo en singleplayer**: el cliente Eaglercraft incluye `/fly`, `/fly on` y `/fly off` para volar en los mundos singleplayer. Usa la misma versión u53 y comparte los mundos guardados; **Eaglercraft clásico** queda como alternativa sin mods.
 - **Chat interno entre usuarios** con sala general, chats privados 1:1, grupos, adjuntos (imágenes/PDF/texto/audio), notas de voz grabadas, reacciones, encuestas, menciones y presencia por conversación. Para abrir chats privados o grupos hace falta ser amigos; el creador puede añadir a cualquiera.
 - **Apodos privados en chats**: en un chat privado puedes poner un apodo a la otra persona. Solo tú lo ves, en la cabecera, en la lista de conversaciones y en los mensajes; no cambia su nombre real ni lo que ella ve de ti.
 - **Chat de clase automático**: cada grupo de usuarios tiene su propio canal interno, visible solo para sus miembros y sincronizado cuando alguien entra o sale del grupo.
@@ -35,6 +35,9 @@ administración.
 - **Botón de pánico**: abajo a la izquierda; activa durante 5 minutos la redirección automática de ese dispositivo a `classroom.google.com`.
 - **Iconos de usuario**: cada cuenta puede subir su propio PNG/JPG/WebP desde Mi cuenta; se muestra en la barra, el chat y la lista de usuarios.
 - **Avisos del chat**: notificaciones grandes abajo a la derecha con avatar, sonido breve y contador de mensajes nuevos al volver a entrar.
+- **IA de soporte**: cada mensaje del usuario se clasifica con **Jev 1.14** (OpenCode Go, la misma clave API) como error, pregunta, solicitud, queja, falta de respeto, agradecimiento u otro antes de responder. La clasificación se ejecuta siempre en cada mensaje, se pasa a la IA de soporte y queda visible en la ficha del staff junto al último mensaje y el historial reciente.
+- **Revisión manual de usuarios con Jev 1.14**: en **Seguridad → Revisión de usuarios** (`/admin/security/review`) se puede revisar manualmente un usuario concreto con el botón **Revisar con Jev** de su fila. Se analiza su actividad reciente (historial web, búsquedas, juegos, chat, soporte, seguridad y auditoría) para valorar si puede ser peligroso para la web y detectar patrones como **ve mucho porno**, **juega mucho**, **envía muchos mensajes**, **abusa del proxy/red** o **acoso/spam**. No se ejecuta automáticamente todos los días; el resultado se guarda 30 días en `data/user-reviews.json`. Las clasificaciones son orientativas y no bloquean cuentas automáticamente.
+- **Usuarios de prueba aislados (sandbox)**: al crear un usuario se puede marcar como cuenta de prueba. Al iniciar sesión entra en un entorno completamente ficticio: usuarios, chat, alertas, ajustes, actividad, agenda, favoritos y Localify son datos de demostración en memoria. Todas sus peticiones se interceptan antes de las rutas y parsers reales, por lo que aunque tenga rol administrador o sea comprometida no puede leer ni modificar nada real, ni abrir conexiones Wisp/Minecraft, ni tocar archivos, backups, logs o el sistema.
 - **Interfaz en español, inglés y catalán**.
 - Login con contraseñas hasheadas (scrypt) y sesiones persistentes.
 - Escala de roles: **usuario → moderador → administrador → creador**. Moderador y administrador **sustituyen** al rol de usuario (no se acumulan con él) y son excluyentes entre sí. El creador es la cuenta propietaria: nadie más puede modificarla, bloquearla, borrarla ni ver su historial, sesiones o auditoría. Solo el creador puede crear, ascender, degradar, resetear o eliminar administradores; los administradores solo gestionan usuarios y moderadores.
@@ -344,6 +347,7 @@ Botón rápido en `/admin` y ajuste en `Ajustes`:
 
 - Observa todas las peticiones y llamadas a la API sin bloquearlas automáticamente.
 - Genera alertas con IP, usuario, motivos, puntuación y última petición.
+- Antes de mostrar una alerta abierta como posible ataque, **Jev 1.14** (System One de OpenCode Go, con la misma `OPENCODE_API_KEY` que la IA de soporte) recibe todo el historial disponible de sus cuentas, IP y dispositivo (solicitudes, actividad, auditoría, inicios de sesión y acciones relacionadas) y la clasifica como ataque, usuario normal o dudosa. Las clasificadas como usuario normal se separan para evitar falsos positivos; evaluar una alerta nunca bloquea ni borra nada.
 - Detecta bots por intervalos, user-agent y patrones de uso; no usa captcha.
 - Cada alerta incluye **Ver movimientos**: método, ruta, estado, riesgo, motivos, navegador y dispositivo de cada petición registrada.
 - El bloqueo automático por intercambio de cuentas está desactivado; solo se generan alertas por patrones claros y nunca se bloquea una cuenta por compartir IP o dispositivo.
@@ -431,6 +435,7 @@ usuario puede vaciar su propio historial.
 - `data/panic.json`: dispositivos con modo pánico activo y su caducidad.
 - `data/avatars/`: iconos de usuario validados por contenido y servidos solo con sesión iniciada.
 - `data/security.json`: alertas, bloqueos e historial reciente de logins.
+- `data/security-jev.json`: caché de evaluaciones de Jev 1.14 para no repetir llamadas en cada carga.
 - `data/invites.json`: invitaciones de registro; solo se guardan hashes de los
   tokens, no los enlaces.
 - `data/invite-avatars/`: fotos temporales de invitaciones pendientes de usar.
@@ -505,6 +510,9 @@ Archivos principales:
 | `friends.js` | Amistades, solicitudes y permisos de chat privado |
 | `panic.js` | Estado temporal del botón de pánico por dispositivo |
 | `security.js` | Detección pasiva, alertas y bloqueos |
+| `security-jev.js` | Orquestación con Jev 1.14 (OpenCode Go) para clasificar alertas como ataque o usuario normal |
+| `user-review.js` | Revisión manual usuario por usuario con Jev 1.14: riesgo y patrones de uso intenso, con histórico de 30 días |
+| `sandbox.js` | Entorno ficticio en memoria y aislamiento total para usuarios de prueba |
 | `traffic.js` | Búfer de tráfico HTTP y conexiones Wisp para el panel en vivo |
 | `public/traffic.js` | Actualización del panel de tráfico |
 | `public/monitor.js` | Actualización del panel de vigilancia |

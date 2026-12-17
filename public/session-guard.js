@@ -74,6 +74,20 @@
 			} catch {}
 			window.dispatchEvent(new CustomEvent("inici:chat-channel-removed", { detail }));
 		});
+		for (const name of [
+			"screen-watch",
+			"screen-watch-stop",
+			"screen-watch-ended",
+			"screen-control",
+		]) {
+			source.addEventListener(name, (event) => {
+				let detail = {};
+				try {
+					detail = JSON.parse(event.data) || {};
+				} catch {}
+				window.dispatchEvent(new CustomEvent(`inici:${name}`, { detail }));
+			});
+		}
 	}
 
 	async function verify() {

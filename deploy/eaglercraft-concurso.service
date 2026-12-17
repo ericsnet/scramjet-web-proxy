@@ -1,0 +1,20 @@
+[Unit]
+Description=Eaglercraft Torneo Pvp Paper 1.8.8
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ericsf
+Group=ericsf
+WorkingDirectory=/srv/eaglercraft-concurso/server
+ExecStart=/usr/bin/java -Xms256M -Xmx1G -XX:+UseG1GC -jar paperclip.jar --noconsole
+Restart=always
+RestartSec=5
+Nice=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/eaglercraft-concurso /srv/webproxy-data/data/concurso-live
+
+[Install]
+WantedBy=multi-user.target

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getSettings } from "./settings.js";
 import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
 import { getUser } from "./auth.js";
-import { askSupportAi } from "./support-ai.js";
+import { askSupportAi, classifySupportMessage } from "./support-ai.js";
 import { buildUserContext } from "./support-ai-context.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -342,17 +342,42 @@ async function runSupportAi(
 			},
 		}) || {};
 	try {
+		const history = supportAiHistory(channel);
+		const classification = await classifySupportMessage({
+			text,
+			history,
+			presetHistory: channel.support.history || [],
+			timeoutMs: Math.min(6000, Number(settings.supportAiTimeoutMs) || 15000),
+		});
+		state.lastClassification = classification;
+		state.classifications = [
+			...(Array.isArray(state.classifications) ? state.classifications : []),
+			{
+				at: classification.at,
+				text: String(text || "").slice(0, 300),
+				status: classification.status,
+				type: classification.type || "",
+				label: classification.label || "",
+				probability: Number(classification.probability) || 0,
+				confidence: Number(classification.confidence) || 0,
+				disrespectProbability: Number(classification.disrespectProbability) || 0,
+				error: classification.error || "",
+			},
+		].slice(-25);
+		dirty = true;
+		scheduleSave();
 		const result = await askSupportAi({
 			channelId: channel.id,
 			username,
 			text,
-			history: supportAiHistory(channel),
+			history,
 			presetHistory: channel.support.history || [],
 			summary: state.summary || "",
 			userContext,
 			model: settings.supportAiModel,
 			timeoutMs: settings.supportAiTimeoutMs,
 			maxPerHour: settings.supportAiMaxPerHour,
+			classification,
 		});
 		const priorAssistant = state.messages.some((message) => message.role === "assistant");
 		if (!priorAssistant && result.action === "escalate") {
@@ -1201,6 +1226,112 @@ export function setChatAlias(owner, target, value) {
 	dirty = true;
 	saveNow();
 	return { ok: true, alias };
+}
+
+export function getChatReviewStatsForUsers(usernames = [], { now = Date.now() } = {}) {
+	const wanted = new Map();
+	for (const raw of Array.isArray(usernames) ? usernames : []) {
+		const name = String(raw || "").trim();
+		if (!name) continue;
+		const key = name.toLowerCase();
+		if (wanted.has(key)) continue;
+		wanted.set(key, {
+			username: name,
+			total: 0,
+			messages24h: 0,
+			messages7d: 0,
+			supportMessages7d: 0,
+			attachments7d: 0,
+			channelsSet: new Set(),
+			byChannelType7d: {},
+			recent7d: [],
+			supportClassifications7d: {},
+			supportLastType: "",
+		});
+	}
+	if (!wanted.size) return {};
+	const channelById = new Map(channels.map((channel) => [channel.id, channel]));
+	const cutoff24 = now - 24 * 60 * 60 * 1000;
+	const cutoff7 = now - 7 * 24 * 60 * 60 * 1000;
+	const latestAllowed = now + 5 * 60 * 1000;
+	for (const message of messages) {
+		const key = String(message?.username || "").toLowerCase();
+		const stat = wanted.get(key);
+		if (!stat) continue;
+		if (message.bot || key === SUPPORT_BOT) continue;
+		const at = new Date(message.at).getTime();
+		if (!Number.isFinite(at) || at > latestAllowed) continue;
+		const channel = channelById.get(message.channelId);
+		const channelType = String(channel?.type || "desconocido");
+		if (channelType === "support") {
+			if (at >= cutoff7) stat.supportMessages7d += 1;
+			continue;
+		}
+		stat.total += 1;
+		if (at >= cutoff24) stat.messages24h += 1;
+		if (at < cutoff7) continue;
+		stat.messages7d += 1;
+		stat.byChannelType7d[channelType] = (stat.byChannelType7d[channelType] || 0) + 1;
+		const channelLabel =
+			channelType === "dm"
+				? "privado"
+				: String(channel?.name || channelType || "canal");
+		stat.channelsSet.add(channelLabel);
+		if (message.attachment) stat.attachments7d += 1;
+		const text = String(message.text || "").trim().slice(0, 220);
+		if (text || message.attachment) {
+			stat.recent7d.push({
+				at: message.at,
+				canal_tipo: channelType,
+				canal: channelLabel,
+				texto: text,
+				adjunto: message.attachment
+					? String(message.attachment.type || "archivo").slice(0, 60)
+					: "",
+			});
+		}
+	}
+	for (const channel of channels) {
+		if (channel?.type !== "support") continue;
+		const key = String(channel.owner || "").toLowerCase();
+		const stat = wanted.get(key);
+		if (!stat) continue;
+		const list = Array.isArray(channel.support?.ai?.classifications)
+			? channel.support.ai.classifications
+			: [];
+		for (const item of list) {
+			const at = new Date(item?.at || 0).getTime();
+			if (!Number.isFinite(at) || at < cutoff7 || at > latestAllowed) continue;
+			if (item?.status === "ok" && item?.type) {
+				stat.supportClassifications7d[item.type] =
+					(stat.supportClassifications7d[item.type] || 0) + 1;
+			}
+		}
+		const last = channel.support?.ai?.lastClassification;
+		if (last?.status === "ok" && last?.type) stat.supportLastType = last.type;
+	}
+	const out = {};
+	for (const [key, stat] of wanted) {
+		const recent = stat.recent7d
+			.sort((a, b) => new Date(a.at) - new Date(b.at))
+			.slice(-20);
+		out[key] = {
+			username: stat.username,
+			total: stat.total,
+			messages24h: stat.messages24h,
+			messages7d: stat.messages7d,
+			supportMessages7d: stat.supportMessages7d,
+			attachments7d: stat.attachments7d,
+			channels7d: [...stat.channelsSet].sort((a, b) =>
+				String(a).localeCompare(String(b), "es"),
+			),
+			byChannelType7d: stat.byChannelType7d,
+			recent7d: recent,
+			supportClassifications7d: stat.supportClassifications7d,
+			supportLastType: stat.supportLastType,
+		};
+	}
+	return out;
 }
 
 export function listChatChannels(username) {
