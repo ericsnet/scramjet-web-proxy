@@ -775,6 +775,27 @@
 		return ok;
 	}
 
+	let mirroringGameDb = false;
+	async function ensureGameDbMirror() {
+		if (mirroringGameDb) return false;
+		mirroringGameDb = true;
+		try {
+			const merged = await snapshot();
+			if (!merged || !hasWorldFiles(merged)) return false;
+			const gameSnap = await snapshotDb(GAME_DB_NAME);
+			if (gameSnap && hasWorldFiles(gameSnap)) {
+				const [gameDigest, mergedDigest] = await Promise.all([versionOf(gameSnap), versionOf(merged)]);
+				if (gameDigest === mergedDigest) return true;
+			}
+			return await restoreOne(merged, GAME_DB_NAME);
+		} catch (err) {
+			console.warn("[eaglercraft-cloud] no se pudo reflejar la copia en la BD del juego", err);
+			return false;
+		} finally {
+			mirroringGameDb = false;
+		}
+	}
+
 	// Aplica una cadena de deltas del servidor sobre la copia local sin
 	// borrarla ni reescribir los miles de registros que no han cambiado.
 	async function applyRemoteDeltasTo(deltas, skipKeys, dbName) {
@@ -1850,7 +1871,8 @@
 	window.__eaglercraftCloudReady = Promise.race([
 		load(),
 		new Promise((resolve) => setTimeout(() => resolve(false), MAX_WAIT_MS)),
-	]).then((restored) => {
+	]).then(async (restored) => {
+		await ensureGameDbMirror();
 		startAutosave();
 		return restored;
 	});
