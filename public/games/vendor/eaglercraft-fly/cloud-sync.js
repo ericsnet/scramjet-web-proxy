@@ -10,6 +10,10 @@
 	const opts = window.eaglercraftXOpts || {};
 	const DB_NAME = String(opts.worldsDB || "worlds");
 	const OLD_DB_NAME = "worlds";
+	// TeaVM abre la BD del juego con este prefijo interno; el menú lee de ahí.
+	const GAME_DB_PREFIX = "_net_lax1dude_eaglercraft_v1_8_internal_PlatformFilesystem_1_8_8_";
+	const GAME_DB_NAME = DB_NAME.startsWith(GAME_DB_PREFIX) ? DB_NAME : GAME_DB_PREFIX + DB_NAME;
+	const isWorldsDb = (name) => name === DB_NAME || name === GAME_DB_NAME;
 	const MAX_WAIT_MS = 90000;
 	let enabled = true;
 	let uploading = false;
@@ -84,7 +88,7 @@
 
 	function trackChange(dbName, storeName, kind, key) {
 		if (suppressTracking) return;
-		if (dbName !== DB_NAME) {
+		if (!isWorldsDb(dbName)) {
 			if (dbName === OLD_DB_NAME) {
 				deltaOpaque = true;
 				markLocalDirty();
@@ -560,7 +564,7 @@
 		}
 		// Las bases antiguas van primero y la actual al final: al fusionar,
 		// los registros de la base actual tienen prioridad.
-		return [...names].filter((name) => name && name !== DB_NAME).concat(DB_NAME);
+		return [...names].filter((name) => name && name !== DB_NAME && name !== GAME_DB_NAME).concat(DB_NAME, GAME_DB_NAME);
 	}
 
 	async function mergeSnapshots(...snapshots) {
@@ -685,7 +689,7 @@
 		}
 	}
 
-	async function restore(data, name = DB_NAME) {
+	async function restoreOne(data, name) {
 		if (
 			!data ||
 			data.version !== 1 ||
@@ -756,10 +760,25 @@
 		return true;
 	}
 
+	// Restaura en la BD lógica y en la BD real del juego (con prefijo),
+	// que es la que lee el menú de singleplayer.
+	async function restore(data, name = DB_NAME) {
+		if (name !== DB_NAME) return restoreOne(data, name);
+		let ok = false;
+		for (const target of [...new Set([DB_NAME, GAME_DB_NAME])]) {
+			try {
+				if (await restoreOne(data, target)) ok = true;
+			} catch (err) {
+				console.warn("[eaglercraft-cloud] no se pudo restaurar en " + target, err);
+			}
+		}
+		return ok;
+	}
+
 	// Aplica una cadena de deltas del servidor sobre la copia local sin
 	// borrarla ni reescribir los miles de registros que no han cambiado.
-	async function applyRemoteDeltas(deltas, skipKeys = null) {
-		const db = await openExisting(DB_NAME);
+	async function applyRemoteDeltasTo(deltas, skipKeys, dbName) {
+		const db = await openExisting(dbName);
 		if (!db) return false;
 		const skipped = (storeName, rawKey) =>
 			skipKeys && skipKeys.has(storeName + "\u0000" + keyId(rawKey));
@@ -824,6 +843,16 @@
 			suppressTracking = wasSuppressed;
 			db.close();
 		}
+	}
+
+	async function applyRemoteDeltas(deltas, skipKeys = null) {
+		let applied = false;
+		for (const target of [...new Set([GAME_DB_NAME, DB_NAME])]) {
+			try {
+				if (await applyRemoteDeltasTo(deltas, skipKeys, target)) applied = true;
+			} catch {}
+		}
+		return applied;
 	}
 
 	async function fetchSnapshot(mode = "conditional") {
@@ -1262,7 +1291,8 @@
 	// un delta. Devuelve null cuando no se puede describir con seguridad.
 	async function collectDelta() {
 		if (!serverVersion || !trackedChanges.size) return null;
-		const db = await openExisting(DB_NAME);
+		let db = await openExisting(GAME_DB_NAME);
+		if (!db) db = await openExisting(DB_NAME);
 		if (!db) return null;
 		const schemaVersion = db.version;
 		const puts = [];
