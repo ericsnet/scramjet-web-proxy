@@ -208,7 +208,11 @@
 	})();
 
 	let currentUser = "";
+	try {
+		currentUser = localStorage.getItem("eaglercraft-cloud-owner") || "";
+	} catch {}
 	let remoteDeletedWorlds = new Set();
+	let gameDbRestored = false;
 	const SYNCED_KEY = "eaglercraft-cloud-synced";
 	const syncedKey = (user) => "eaglercraft-cloud-synced:" + String(user || "").toLowerCase();
 	function readSyncedHash(user) {
@@ -249,6 +253,12 @@
 			binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
 			if ((++parts % 16) === 0) await yieldToMain();
 		}
+		return btoa(binary);
+	}
+
+	function base64Sync(bytes) {
+		let binary = "";
+		for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
 		return btoa(binary);
 	}
 
@@ -641,9 +651,44 @@
 		return merged.stores.length ? merged : null;
 	}
 
+	// Comprobación ligera por claves: evita codificar toda la BD en el 304.
+	async function dbHasWorldFiles() {
+		for (const name of [GAME_DB_NAME, DB_NAME]) {
+			const db = await openExisting(name).catch(() => null);
+			if (!db) continue;
+			try {
+				const storeNames = Array.from(db.objectStoreNames).filter(
+					(storeName) => storeName === "filesystem" || storeName === "worlds" || /^world[_-]/i.test(storeName),
+				);
+				for (const storeName of storeNames) {
+					const found = await new Promise((resolve) => {
+						const request = db.transaction(storeName, "readonly").objectStore(storeName).openCursor();
+						request.onsuccess = () => {
+							const cursor = request.result;
+							if (!cursor) return resolve(false);
+							const key = Array.isArray(cursor.key) ? cursor.key[0] : cursor.key;
+							if (/^worlds\/[^/]+\/level\.dat$/.test(String(key || ""))) resolve(true);
+							else cursor.continue();
+						};
+						request.onerror = () => resolve(false);
+					});
+					if (found) return true;
+				}
+			} finally {
+				try { db.close(); } catch {}
+			}
+		}
+		return false;
+	}
+
 	async function snapshot() {
+		// La BD real del juego manda: si tiene mundos no hace falta releer ni
+		// codificar también la copia lógica (eso duplicaba el trabajo).
+		const gamePart = await snapshotDb(GAME_DB_NAME);
+		if (gamePart && hasWorldFiles(gamePart)) return mergeSnapshots({ ...gamePart, db: DB_NAME });
 		const parts = [];
 		for (const name of await listWorldDbNames()) {
+			if (name === GAME_DB_NAME) continue;
 			if (name !== DB_NAME && !legacyMigrationAllowed) continue;
 			const part = await snapshotDb(name);
 			if (part && looksLikeWorldDb(part) && hasWorldFiles(part)) parts.push(part);
@@ -763,23 +808,26 @@
 		return true;
 	}
 
-	// Restaura en la BD lógica y en la BD real del juego (con prefijo),
-	// que es la que lee el menú de singleplayer.
+	// Restaura en la BD real del juego (con prefijo), que es la que lee
+	// el menú de singleplayer; la copia lógica queda como respaldo.
 	async function restore(data, name = DB_NAME) {
 		if (name !== DB_NAME) return restoreOne(data, name);
-		let ok = false;
-		for (const target of [...new Set([DB_NAME, GAME_DB_NAME])]) {
+		for (const target of [...new Set([GAME_DB_NAME, DB_NAME])]) {
 			try {
-				if (await restoreOne(data, target)) ok = true;
+				if (await restoreOne(data, target)) {
+					if (target === GAME_DB_NAME) gameDbRestored = true;
+					return true;
+				}
 			} catch (err) {
 				console.warn("[eaglercraft-cloud] no se pudo restaurar en " + target, err);
 			}
 		}
-		return ok;
+		return false;
 	}
 
 	let mirroringGameDb = false;
 	async function ensureGameDbMirror() {
+		if (gameDbRestored) return true;
 		if (mirroringGameDb) return false;
 		mirroringGameDb = true;
 		try {
@@ -873,7 +921,7 @@
 		let applied = false;
 		for (const target of [...new Set([GAME_DB_NAME, DB_NAME])]) {
 			try {
-				if (await applyRemoteDeltasTo(deltas, skipKeys, target)) applied = true;
+				if (await applyRemoteDeltasTo(deltas, skipKeys, target)) { applied = true; if (target === GAME_DB_NAME) gameDbRestored = true; }
 			} catch {}
 		}
 		return applied;
@@ -897,7 +945,10 @@
 		try {
 			const headers = {};
 			const known = mode !== "full" ? readSyncedHash(currentUser) : "";
-			if (known) headers["X-Eaglercraft-Have-Version"] = known;
+			if (known) {
+				headers["X-Eaglercraft-Have-Version"] = known;
+				if (currentUser) headers["If-None-Match"] = `"${known}"`;
+			}
 			if (mode !== "full" && currentUser) {
 				headers["X-Eaglercraft-Expected-User"] = currentUser;
 			}
@@ -1007,13 +1058,12 @@
 					localStorage.setItem("eaglercraft-cloud-owner", result.user);
 				} catch {}
 			}
-			const hasLocal = await databaseExists(DB_NAME);
+			const hasLocal = (await databaseExists(GAME_DB_NAME)) || (await databaseExists(DB_NAME));
 			const unsaved = hasUnsaved(currentUser);
 			if (hasLocal && !unsaved) {
 				// IndexedDB puede existir aunque esté vacía o solo contenga el
 				// esquema. Solo aceptamos el 304 como copia válida si hay mundos.
-				const local = await snapshot();
-				if (local && hasWorldFiles(local)) {
+				if (await dbHasWorldFiles()) {
 					lastHash = serverVersion;
 					lastSyncedHash = serverVersion;
 					localDirty = false;
@@ -1058,7 +1108,7 @@
 			currentUser = result.user || "";
 			await fetchDeletedWorlds();
 			serverVersion = result.version || "";
-			const hasLocal = await databaseExists(DB_NAME);
+			const hasLocal = (await databaseExists(GAME_DB_NAME)) || (await databaseExists(DB_NAME));
 			const synced = readSyncedHash(currentUser);
 			const unsaved = hasUnsaved(currentUser);
 			if (hasLocal && synced && !unsaved) {
@@ -1293,7 +1343,7 @@
 				);
 				filesystem.records.push({
 					key: [WORLD_LIST_KEY],
-					value: encode({ path: WORLD_LIST_KEY, data: new TextEncoder().encode(unique.join("\\n")).buffer }),
+					value: { path: WORLD_LIST_KEY, data: { $: "arraybuffer", v: base64Sync(new TextEncoder().encode(unique.join("\n"))) } },
 				});
 			}
 		}
