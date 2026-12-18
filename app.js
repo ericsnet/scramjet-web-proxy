@@ -6963,7 +6963,7 @@ app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, r
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=27',
+			'cloud-sync.js?v=28',
 		));
 	});
 });
@@ -6978,7 +6978,7 @@ app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (re
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=27',
+			'cloud-sync.js?v=28',
 		));
 	});
 });
@@ -7496,7 +7496,7 @@ app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
 		const delta = haveVersion
 			? await eaglerDeltaChainAvailable(haveVersion, version)
 			: null;
-		res.json({ version, updatedAt, savedBy, size: entry.size, delta });
+		res.json({ version, updatedAt, savedBy, size: entry.size, delta, deletedWorlds: Object.keys(readEaglerDeletedWorlds(req.user.username)) });
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-meta", message: err.message });
 	}
@@ -7577,7 +7577,97 @@ function withEaglerSnapshotLock(task) {
 	return run;
 }
 
-async function writeEaglerSnapshot(file, snapshot, savedBy) {
+const EAGLER_DELETED_DIR = path.join(EAGLER_SNAPSHOT_DIR, "deleted");
+const EAGLER_BACKUP_DIR = path.join(EAGLER_SNAPSHOT_DIR, "backups");
+const EAGLER_BACKUP_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const EAGLER_BACKUP_PERIOD_MS = 60 * 60 * 1000;
+
+function eaglerDeletedFile(username) {
+	return path.join(
+		EAGLER_DELETED_DIR,
+		crypto.createHash("sha256").update(String(username || "").toLowerCase()).digest("hex") + ".json",
+	);
+}
+
+function readEaglerDeletedWorlds(username) {
+	try {
+		const raw = JSON.parse(fs.readFileSync(eaglerDeletedFile(username), "utf8"));
+		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+	} catch {
+		return {};
+	}
+}
+
+// Registra los mundos que desaparecen (y limpia los que vuelven a existir)
+// para que ningún cliente resucite un mundo borrado al fusionar su copia.
+function recordEaglerDeletions(username, beforeNames, afterNames, version) {
+	if (!username) return;
+	try {
+		const deleted = readEaglerDeletedWorlds(username);
+		const now = new Date().toISOString();
+		let changed = false;
+		for (const name of beforeNames || []) {
+			if (!(afterNames || []).includes(name) && !deleted[name]) {
+				deleted[name] = { at: now, version: String(version || "") };
+				changed = true;
+			}
+		}
+		for (const name of afterNames || []) {
+			if (deleted[name]) {
+				delete deleted[name];
+				changed = true;
+			}
+		}
+		if (!changed) return;
+		fs.mkdirSync(EAGLER_DELETED_DIR, { recursive: true, mode: 0o700 });
+		const file = eaglerDeletedFile(username);
+		const tmp = file + ".tmp";
+		fs.writeFileSync(tmp, JSON.stringify(deleted, null, 2), { mode: 0o600 });
+		fs.renameSync(tmp, file);
+	} catch (err) {
+		console.warn("[eaglercraft] no se pudieron registrar borrados:", err.message);
+	}
+}
+
+// Copia del snapshot anterior: siempre antes de borrar mundos y, si no,
+// como mucho una por hora. Se conservan 7 días.
+async function backupEaglerSnapshot(file, previousVersion, reason) {
+	try {
+		if (!fs.existsSync(file)) return false;
+		const base = path.basename(file);
+		const userKey = base.endsWith(".json") ? base.slice(0, -5) : base;
+		const dir = path.join(EAGLER_BACKUP_DIR, userKey);
+		await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+		const now = Date.now();
+		const cutoff = now - EAGLER_BACKUP_RETENTION_MS;
+		let entries = [];
+		try {
+			entries = await fs.promises.readdir(dir);
+		} catch {}
+		let newest = 0;
+		for (const name of entries) {
+			const full = path.join(dir, name);
+			const stat = await fs.promises.stat(full).catch(() => null);
+			if (!stat) continue;
+			if (stat.mtimeMs > newest) newest = stat.mtimeMs;
+			if (stat.mtimeMs < cutoff) await fs.promises.unlink(full).catch(() => {});
+		}
+		if (reason !== "pre-delete" && newest && now - newest < EAGLER_BACKUP_PERIOD_MS) return false;
+		const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
+		const dest = path.join(dir, `${stamp}-${reason}-${String(previousVersion || "noversion").slice(0, 12)}.json`);
+		await fs.promises.copyFile(file, dest);
+		try {
+			await fs.promises.copyFile(snapshotMetaFile(file), dest + ".meta.json");
+		} catch {}
+		console.log("[eaglercraft] backup de snapshot creado:", dest);
+		return true;
+	} catch (err) {
+		console.warn("[eaglercraft] no se pudo crear backup:", err.message);
+		return false;
+	}
+}
+
+async function writeEaglerSnapshot(file, snapshot, savedBy, username = "") {
 	// Se guarda en la misma forma canónica que produce el cliente al fusionar:
 	// así su hash local coincide con el del servidor y puede usar deltas.
 	const normalized = normalizeSnapshot(snapshot);
@@ -7588,6 +7678,17 @@ async function writeEaglerSnapshot(file, snapshot, savedBy) {
 		err.status = 413;
 		throw err;
 	}
+	let previousNames = [];
+	let previousVersion = "";
+	try {
+		const prevEntry = await readEaglerSnapshotCached(file).catch(() => null);
+		if (prevEntry && prevEntry.snapshot) {
+			previousNames = eaglerWorldNames(prevEntry.snapshot);
+			previousVersion = prevEntry.version || "";
+		}
+	} catch {}
+	const deletedWorldNames = previousNames.filter((name) => !eaglerWorldNames(normalized).includes(name));
+	await backupEaglerSnapshot(file, previousVersion, deletedWorldNames.length ? "pre-delete" : "periodic");
 	const nextVersion = snapshotVersion(normalized);
 	const tmp = file + ".tmp";
 	await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
@@ -7605,6 +7706,7 @@ async function writeEaglerSnapshot(file, snapshot, savedBy) {
 		stat = await fs.promises.stat(file);
 	} catch {}
 	setEaglerCacheEntry(file, stat, normalized, payload, { ...meta }, nextVersion);
+	if (username) recordEaglerDeletions(username, previousNames, eaglerWorldNames(normalized), nextVersion);
 	// La copia de seguridad completa es cara (18 MB): se hace en segundo plano
 	// y como mucho cada 10 minutos.
 	setTimeout(() => {
@@ -7724,6 +7826,7 @@ async function handleEaglerSnapshotDelta(req, res) {
 				file,
 				result.snapshot,
 				req.get("X-Eaglercraft-Client"),
+				req.user.username,
 			);
 			// El propio delta del cliente ES la diferencia entre versiones:
 			// no hace falta recalcularla recorriendo 18 MB. Se escribe en
@@ -7846,6 +7949,7 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 				file,
 				normalized,
 				req.get("X-Eaglercraft-Client"),
+				req.user.username,
 			);
 			if (previousSnapshot) {
 				recordEaglerDiffInBackground(

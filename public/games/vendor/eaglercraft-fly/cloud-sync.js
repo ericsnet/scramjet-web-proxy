@@ -208,6 +208,7 @@
 	})();
 
 	let currentUser = "";
+	let remoteDeletedWorlds = new Set();
 	const SYNCED_KEY = "eaglercraft-cloud-synced";
 	const syncedKey = (user) => "eaglercraft-cloud-synced:" + String(user || "").toLowerCase();
 	function readSyncedHash(user) {
@@ -595,6 +596,8 @@
 				);
 				for (const record of store.records || []) {
 					if (!record) continue;
+					const mergedWorldName = worldNameFromRecord(record);
+					if (mergedWorldName && remoteDeletedWorlds.has(mergedWorldName)) continue;
 					if (isWorldListRecord(record)) {
 						listNames.push(...decodeWorldList(record));
 						continue;
@@ -611,7 +614,7 @@
 				if (name) listNames.push(name);
 			}
 			const unique = [
-				...new Set(listNames.map((name) => String(name).trim()).filter(Boolean)),
+				...new Set(listNames.map((name) => String(name).trim()).filter((name) => name && !remoteDeletedWorlds.has(name))),
 			];
 			if (unique.length) {
 				const listRecord = {
@@ -876,6 +879,18 @@
 		return applied;
 	}
 
+	async function fetchDeletedWorlds() {
+		try {
+			const headers = {};
+			if (currentUser) headers["X-Eaglercraft-Expected-User"] = currentUser;
+			else headers["X-Eaglercraft-Require-Full"] = "1";
+			const response = await fetch(API + "/meta", { credentials: "same-origin", cache: "no-store", headers });
+			if (!response.ok) return;
+			const meta = await response.json().catch(() => null);
+			if (Array.isArray(meta?.deletedWorlds)) remoteDeletedWorlds = new Set(meta.deletedWorlds.filter(Boolean));
+		} catch {}
+	}
+
 	async function fetchSnapshot(mode = "conditional") {
 		const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
 		const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
@@ -983,6 +998,7 @@
 		if (result?.notModified) {
 			serverVersion = result.version || "";
 			currentUser = result.user || "";
+			await fetchDeletedWorlds();
 			remoteNoticeVersion = "";
 			conflict = false;
 			legacyMigrationAllowed = true;
@@ -1040,6 +1056,7 @@
 			// y sin cambios pendientes) se aplica directamente sin leer ni
 			// hashear los 18 MB.
 			currentUser = result.user || "";
+			await fetchDeletedWorlds();
 			serverVersion = result.version || "";
 			const hasLocal = await databaseExists(DB_NAME);
 			const synced = readSyncedHash(currentUser);
@@ -1075,6 +1092,7 @@
 		serverVersion = result.version || "";
 		remoteNoticeVersion = "";
 		currentUser = result.user || "";
+			await fetchDeletedWorlds();
 		conflict = false;
 		if (result.user) {
 			try {
@@ -1514,6 +1532,13 @@
 				}
 				}
 			}
+			for (const entry of trackedChanges.values()) {
+				for (const trackedKey of entry.puts.values()) {
+					const trackedPath = Array.isArray(trackedKey) ? trackedKey[0] : trackedKey;
+					const trackedMatch = /^worlds\/([^/]+)\//.exec(String(trackedPath || ""));
+					if (trackedMatch) remoteDeletedWorlds.delete(trackedMatch[1]);
+				}
+			}
 			let data = await snapshot();
 			if (!data) {
 				const migrated = await migrateOldWorlds();
@@ -1684,6 +1709,7 @@
 			}
 			const meta = await response.json().catch(() => null);
 			if (!meta || !meta.version || meta.version === serverVersion) return;
+			if (Array.isArray(meta.deletedWorlds)) remoteDeletedWorlds = new Set(meta.deletedWorlds.filter(Boolean));
 			if (uploading) return;
 			if (!localDirty) {
 				if (meta.database && meta.database !== DB_NAME) return;
