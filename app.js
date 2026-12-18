@@ -6962,7 +6962,7 @@ app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, r
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=23',
+			'cloud-sync.js?v=24',
 		));
 	});
 });
@@ -6977,7 +6977,7 @@ app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (re
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=23',
+			'cloud-sync.js?v=24',
 		));
 	});
 });

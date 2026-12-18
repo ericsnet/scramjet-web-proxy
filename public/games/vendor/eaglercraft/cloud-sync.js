@@ -1058,28 +1058,6 @@
 			}
 		}
 		const synced = readSyncedHash(currentUser);
-		if (!synced) {
-			try {
-				const restored = await restore(server, DB_NAME);
-				if (!restored) throw new Error("restore-failed");
-				lastHash = serverDigest;
-				lastSyncedHash = serverDigest;
-				localDirty = false;
-				deltaReady = true;
-				deltaOpaque = false;
-				trackedChanges.clear();
-				setUnsaved(false);
-				writeSyncedHash(currentUser, serverDigest);
-				await cleanupLegacyDbs();
-				console.info("[eaglercraft-cloud] biblioteca del servidor restaurada en este dispositivo");
-				return true;
-			} catch (err) {
-				console.warn("[eaglercraft-cloud] no se pudo restaurar la copia del servidor", err);
-				conflict = true;
-				notify("conflict");
-				return false;
-			}
-		}
 		if (!local) {
 			try {
 				const restored = await restore(server, DB_NAME);

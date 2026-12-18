@@ -1050,7 +1050,7 @@
 		}
 		const serverDigest = await versionOf(server);
 		const synced = readSyncedHash(currentUser);
-		if (!local || !hasWorldFiles(local) || !synced) {
+		if (!local || !hasWorldFiles(local)) {
 			try {
 				const restored = await restore(server, DB_NAME);
 				if (!restored) throw new Error("restore-failed");
