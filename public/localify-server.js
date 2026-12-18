@@ -55,11 +55,17 @@
 	};
 	const sortFiles = (files) =>
 		[...files].sort((a, b) => collator.compare(filePath(a), filePath(b)));
+	const baseName = (value) => {
+		const clean = String(value || "").replace(/\\/g, "/");
+		const parts = clean.split("/").filter(Boolean);
+		return parts.length ? parts[parts.length - 1] : clean;
+	};
 	const sortTracks = (tracks) =>
 		tracks.sort(
 			(a, b) =>
-				collator.compare(String(a.path || a.name || ""), String(b.path || b.name || "")) ||
-				collator.compare(String(a.title || ""), String(b.title || "")),
+				collator.compare(baseName(a.path || a.name || ""), baseName(b.path || b.name || "")) ||
+				collator.compare(String(a.title || ""), String(b.title || "")) ||
+				collator.compare(String(a.artist || ""), String(b.artist || "")),
 		);
 	const uploadLanes = () => {
 		// En ChromeOS, siempre de una en una: es donde más se nota la carga y así

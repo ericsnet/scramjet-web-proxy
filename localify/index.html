@@ -610,7 +610,8 @@ function restorePlaybackState(){
 }
 
 function makeTrack(f){let raw=base(f.name).replace(/_/g,' '),p=raw.split(/\s[-–—]\s/),path=String(f.webkitRelativePath||f.name),id=(globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now()+Math.random()).replace('.','');return{id,file:f,name:f.name,path,cover:'',title:p.length>1?p.slice(1).join(' - '):raw,artist:p.length>1?p[0]:'Artista desconocido',folder:path.includes('/')?path.split('/').slice(-2,-1)[0]:'Archivos locales',duration:0,url:URL.createObjectURL(f),lrc:'',embeddedLyrics:''}}
-function sortTracks(){S.tracks.sort((a,b)=>String(a.path||a.name||'').localeCompare(String(b.path||b.name||''),'es',{numeric:true,sensitivity:'base'})||String(a.title||'').localeCompare(String(b.title||''),'es',{numeric:true,sensitivity:'base'}))}
+function sortBaseName(v){const c=String(v||'').replace(/\\/g,'/');const p=c.split('/').filter(Boolean);return p.length?p[p.length-1]:c}
+function sortTracks(){S.tracks.sort((a,b)=>sortBaseName(a.path||a.name||'').localeCompare(sortBaseName(b.path||b.name||''),'es',{numeric:true,sensitivity:'base'})||String(a.title||'').localeCompare(String(b.title||''),'es',{numeric:true,sensitivity:'base'}))}
 function addUploadedTrack(file,meta={},server={}){
  const existing=S.tracks.find(t=>t.file&&t.file.name===file.name&&t.file.size===file.size&&t.file.lastModified===file.lastModified);
  if(existing)return existing;

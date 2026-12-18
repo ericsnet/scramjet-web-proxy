@@ -242,6 +242,15 @@ function orderPath(track) {
 	return source || track?.title || "";
 }
 
+// Para ordenar se usa solo el nombre del archivo: así las canciones subidas
+// desde una carpeta ("Playlist/388 - Tema.mp3") y las subidas sueltas
+// ("436 - Tema.mp3") siguen el mismo orden por su nombre real.
+function orderBasename(track) {
+	const raw = orderPath(track).replace(/\\/g, "/");
+	const parts = raw.split("/").filter(Boolean);
+	return parts.length ? parts[parts.length - 1] : raw;
+}
+
 function sanitized(track, user, { withLyrics = false } = {}) {
 	const username = String(user?.username || "").toLowerCase();
 	const mine = String(track.owner || "").toLowerCase() === username;
@@ -314,7 +323,7 @@ export function listTracks(user) {
 	const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 	return out.sort(
 		(a, b) =>
-			collator.compare(orderPath(a), orderPath(b)) ||
+			collator.compare(orderBasename(a), orderBasename(b)) ||
 			collator.compare(a.title || "", b.title || "") ||
 			String(a.id).localeCompare(String(b.id)),
 	);
