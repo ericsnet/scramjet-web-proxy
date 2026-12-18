@@ -9,6 +9,7 @@ import {
 	snapshotRecordDelta,
 	snapshotUpdatedAt,
 	snapshotVersion,
+	legacySnapshotFile,
 	sharedSnapshotFile,
 } from "./eaglercraft-worlds.js";
 import { formErrorMiddleware } from "./form-error-middleware.js";
@@ -6962,7 +6963,7 @@ app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, r
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=26',
+			'cloud-sync.js?v=27',
 		));
 	});
 });
@@ -6977,7 +6978,7 @@ app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (re
 		}
 		res.type("html").send(html.replace(
 			'cloud-sync.js?v=22',
-			'cloud-sync.js?v=26',
+			'cloud-sync.js?v=27',
 		));
 	});
 });
@@ -6985,13 +6986,245 @@ app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (re
 const EAGLER_SNAPSHOT_DIR = path.join(__dirname, "data", "eaglercraft", "worlds");
 const EAGLER_PRIVATE_OWNER = String(process.env.EAGLER_PRIVATE_OWNER || "eric").toLowerCase();
 
-// Los mundos singleplayer se comparten entre todas las cuentas. Al arrancar,
-// si aún no existe la copia compartida, se fusionan los snapshots por cuenta
-// (conservando los antiguos) y se renombran los mundos con nombres repetidos.
+// Los mundos singleplayer son privados por cuenta: un snapshot por usuario.
+// _shared.json queda como copia de la biblioteca antigua y como fuente para
+// sembrar cada fichero por cuenta una sola vez. El mapa mundo->dueño vive en
+// _owners.json y las cuentas ya sembradas en _private-seeded.json.
+const EAGLER_OWNERS_FILE = path.join(EAGLER_SNAPSHOT_DIR, "_owners.json");
+const EAGLER_SEEDED_FILE = path.join(EAGLER_SNAPSHOT_DIR, "_private-seeded.json");
+let eaglerOwnersCache = null;
+let eaglerSeededCache = null;
+
+function eaglerRecordPath(record) {
+	const key = record?.key;
+	if (Array.isArray(key) && key.length) return String(key[0] || "");
+	if (typeof key === "string") return key;
+	return String(record?.value?.path || "");
+}
+
+function eaglerWorldNames(snapshot) {
+	const names = [];
+	const seen = new Set();
+	const store = (snapshot?.stores || []).find((store) => store && store.name === "filesystem");
+	for (const record of store?.records || []) {
+		const match = /^worlds\/([^/]+)\/level\.dat$/.exec(eaglerRecordPath(record));
+		if (match && !seen.has(match[1])) {
+			seen.add(match[1]);
+			names.push(match[1]);
+		}
+	}
+	return names;
+}
+
+function eaglerWorldListNames(snapshot) {
+	const store = (snapshot?.stores || []).find((store) => store && store.name === "filesystem");
+	for (const record of store?.records || []) {
+		if (eaglerRecordPath(record) !== "worlds_list.txt") continue;
+		const value = record?.value?.data?.v;
+		if (typeof value === "string") {
+			return Buffer.from(value, "base64").toString("utf8").split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+		}
+	}
+	return eaglerWorldNames(snapshot);
+}
+
+function saveEaglerOwnersMap(map) {
+	eaglerOwnersCache = map;
+	try {
+		fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
+		const tmp = EAGLER_OWNERS_FILE + ".tmp";
+		fs.writeFileSync(tmp, JSON.stringify(map, null, 2), { mode: 0o600 });
+		fs.renameSync(tmp, EAGLER_OWNERS_FILE);
+	} catch (err) {
+		console.warn("[eaglercraft] no se pudo guardar el mapa de dueños:", err.message);
+	}
+}
+
+function getEaglerOwnersMap() {
+	if (eaglerOwnersCache) return eaglerOwnersCache;
+	try {
+		const raw = JSON.parse(fs.readFileSync(EAGLER_OWNERS_FILE, "utf8"));
+		if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+			eaglerOwnersCache = raw;
+			return raw;
+		}
+	} catch {}
+	const map = {};
+	try {
+		const users = listUsers();
+		const byLower = new Map(users.map((user) => [String(user.username).toLowerCase(), user.username]));
+		const sharedFile = sharedSnapshotFile(EAGLER_SNAPSHOT_DIR);
+		let sharedNames = [];
+		if (fs.existsSync(sharedFile)) {
+			try {
+				sharedNames = eaglerWorldNames(JSON.parse(fs.readFileSync(sharedFile, "utf8")));
+			} catch {}
+		}
+		for (const name of sharedNames) {
+			const match = /^(.*) \(([^()]+)\)$/.exec(name);
+			if (match && byLower.has(match[2].toLowerCase())) map[name] = match[2].toLowerCase();
+		}
+		const usernameByHash = new Map();
+		for (const user of users) {
+			usernameByHash.set(
+				crypto.createHash("sha256").update(String(user.username).toLowerCase()).digest("hex"),
+				String(user.username).toLowerCase(),
+			);
+		}
+		const entries = fs
+			.readdirSync(EAGLER_SNAPSHOT_DIR)
+			.filter((name) => name.endsWith(".json") && !name.endsWith(".meta.json") && name !== "_shared.json" && name !== "_owners.json" && name !== "_private-seeded.json")
+			.map((file) => {
+				const owner = usernameByHash.get(file.slice(0, -5)) || file.slice(0, 8);
+				return { file, owner, priority: owner === EAGLER_PRIVATE_OWNER ? 0 : 1 };
+			})
+			.sort((a, b) => a.priority - b.priority || a.owner.localeCompare(b.owner, "es", { sensitivity: "base" }) || a.file.localeCompare(b.file));
+		for (const entry of entries) {
+			let names = [];
+			try {
+				names = eaglerWorldNames(JSON.parse(fs.readFileSync(path.join(EAGLER_SNAPSHOT_DIR, entry.file), "utf8")));
+			} catch {
+				continue;
+			}
+			for (const name of names) {
+				if (sharedNames.includes(name) && !map[name]) map[name] = entry.owner;
+			}
+		}
+	} catch (err) {
+		console.warn("[eaglercraft] no se pudo derivar el mapa de dueños:", err.message);
+	}
+	saveEaglerOwnersMap(map);
+	return map;
+}
+
+function saveEaglerSeededUsers(set) {
+	eaglerSeededCache = set;
+	try {
+		fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
+		const tmp = EAGLER_SEEDED_FILE + ".tmp";
+		fs.writeFileSync(tmp, JSON.stringify([...set].sort(), null, 2), { mode: 0o600 });
+		fs.renameSync(tmp, EAGLER_SEEDED_FILE);
+	} catch {}
+}
+
+function eaglerSeededUsers() {
+	if (eaglerSeededCache) return eaglerSeededCache;
+	const set = new Set();
+	try {
+		const raw = JSON.parse(fs.readFileSync(EAGLER_SEEDED_FILE, "utf8"));
+		if (Array.isArray(raw)) for (const name of raw) set.add(String(name).toLowerCase());
+	} catch {}
+	eaglerSeededCache = set;
+	return set;
+}
+
+// Deja solo los mundos del usuario (y los nuevos sin dueño si assignNew).
+// La lista de mundos se reconstruye al normalizar, sin el registro antiguo.
+function filterSnapshotWorldsForUser(snapshot, username, assignNew = true) {
+	if (!snapshot || !Array.isArray(snapshot.stores)) return snapshot;
+	const user = String(username || "").toLowerCase();
+	const owners = getEaglerOwnersMap();
+	const accepted = new Set();
+	let ownersChanged = false;
+	for (const name of eaglerWorldNames(snapshot)) {
+		const owner = owners[name];
+		if (!owner) {
+			if (assignNew) {
+				accepted.add(name);
+				owners[name] = user;
+				ownersChanged = true;
+			}
+		} else if (owner === user) {
+			accepted.add(name);
+		}
+	}
+	if (ownersChanged) saveEaglerOwnersMap(owners);
+	const stores = snapshot.stores
+		.map((store) => {
+			if (!store || store.name !== "filesystem" || !Array.isArray(store.records)) return store;
+			const records = store.records.filter((record) => {
+				const recordPath = eaglerRecordPath(record);
+				if (recordPath === "worlds_list.txt") return false;
+				const match = /^worlds\/([^/]+)\//.exec(recordPath);
+				return !match || accepted.has(match[1]);
+			});
+			return { ...store, records };
+		})
+		.filter((store) => !store || !Array.isArray(store.records) || store.records.length);
+	return { ...snapshot, stores };
+}
+
+function eaglerUserSnapshotFile(username) {
+	return legacySnapshotFile(EAGLER_SNAPSHOT_DIR, String(username || "").toLowerCase());
+}
+
+function seedEaglerUserSnapshot(username, sharedSnapshot = null) {
+	const user = String(username || "").toLowerCase();
+	if (!user) return null;
+	const file = eaglerUserSnapshotFile(user);
+	const seeded = eaglerSeededUsers();
+	if (seeded.has(user)) return file;
+	let shared = sharedSnapshot;
+	if (!shared) {
+		const sharedFile = sharedSnapshotFile(EAGLER_SNAPSHOT_DIR);
+		if (!fs.existsSync(sharedFile)) return file;
+		try {
+			shared = JSON.parse(fs.readFileSync(sharedFile, "utf8"));
+		} catch {
+			return file;
+		}
+	}
+	const filtered = filterSnapshotWorldsForUser(shared, user, false);
+	if (hasWorldFiles(filtered)) {
+		try {
+			const normalized = normalizeSnapshot(filtered);
+			const payload = JSON.stringify(normalized);
+			fs.mkdirSync(EAGLER_SNAPSHOT_DIR, { recursive: true, mode: 0o700 });
+			const tmp = file + ".tmp";
+			fs.writeFileSync(tmp, payload, { mode: 0o600 });
+			fs.renameSync(tmp, file);
+			const meta = {
+				version: snapshotVersion(normalized),
+				updatedAt: new Date().toISOString(),
+				savedBy: "seed-private",
+				size: Buffer.byteLength(payload),
+			};
+			fs.writeFileSync(snapshotMetaFile(file), JSON.stringify(meta), { mode: 0o600 });
+			console.log(`[eaglercraft] snapshot privado creado para ${user}: ${eaglerWorldNames(normalized).join(", ")}`);
+		} catch (err) {
+			console.error("[eaglercraft] no se pudo sembrar el snapshot de", user, ":", err.message);
+		}
+	}
+	seeded.add(user);
+	saveEaglerSeededUsers(seeded);
+	return file;
+}
+
+function seedAllEaglerUserSnapshots() {
+	const sharedFile = sharedSnapshotFile(EAGLER_SNAPSHOT_DIR);
+	if (!fs.existsSync(sharedFile)) return;
+	let shared = null;
+	try {
+		shared = JSON.parse(fs.readFileSync(sharedFile, "utf8"));
+	} catch {
+		return;
+	}
+	for (const user of listUsers()) seedEaglerUserSnapshot(user.username, shared);
+}
+
+function eaglerSnapshotFile(username) {
+	const user = String(username || EAGLER_PRIVATE_OWNER).toLowerCase();
+	seedEaglerUserSnapshot(user);
+	return eaglerUserSnapshotFile(user);
+}
+
 let sharedWorldsMigratedLogged = false;
-function eaglerSnapshotFile() {
+function ensureSharedSnapshotAtBoot() {
 	const file = sharedSnapshotFile(EAGLER_SNAPSHOT_DIR);
-	if (fs.existsSync(file)) return file;
+	if (fs.existsSync(file)) {
+		seedAllEaglerUserSnapshots();
+		return;
+	}
 	try {
 		const shared = ensureSharedSnapshot(EAGLER_SNAPSHOT_DIR, {
 			priorityOwner: EAGLER_PRIVATE_OWNER,
@@ -7006,9 +7239,9 @@ function eaglerSnapshotFile() {
 	} catch (err) {
 		console.error("[eaglercraft] no se pudieron preparar los mundos compartidos:", err.message);
 	}
-	return file;
+	seedAllEaglerUserSnapshots();
 }
-eaglerSnapshotFile();
+ensureSharedSnapshotAtBoot();
 
 // Historial de deltas entre versiones de la biblioteca compartida. Permite
 // que un cliente que ya tiene una versión antigua descargue solo lo cambiado
@@ -7173,7 +7406,7 @@ async function findEaglerDeltaChain(have, current) {
 // Caché de la copia compartida en memoria: evita leer 18 MB de la NAS en cada
 // GET y en cada guardado. Se valida con mtime y tamaño por si el watcher o
 // otro proceso toca el fichero.
-let eaglerCache = null;
+const eaglerCacheByFile = new Map();
 
 function scheduleEaglerGzip(entry) {
 	if (!entry || entry.gzip || entry.gzipPending || entry.raw.length < 512 * 1024) return;
@@ -7196,7 +7429,8 @@ function setEaglerCacheEntry(file, stat, snapshot, raw, meta, version) {
 		gzip: null,
 		gzipPending: false,
 	};
-	eaglerCache = entry;
+	eaglerCacheByFile.set(file, entry);
+	if (eaglerCacheByFile.size > 8) eaglerCacheByFile.delete(eaglerCacheByFile.keys().next().value);
 	scheduleEaglerGzip(entry);
 	return entry;
 }
@@ -7209,13 +7443,9 @@ async function readEaglerSnapshotCached(file) {
 		return null;
 	}
 	if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return { empty: true, stat };
-	if (
-		eaglerCache &&
-		eaglerCache.file === file &&
-		eaglerCache.mtimeMs === stat.mtimeMs &&
-		eaglerCache.size === stat.size
-	) {
-		return eaglerCache;
+	const cached = eaglerCacheByFile.get(file);
+	if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+		return cached;
 	}
 	const [raw, metaRaw] = await Promise.all([
 		fs.promises.readFile(file, "utf8"),
@@ -7390,6 +7620,48 @@ async function writeEaglerSnapshot(file, snapshot, savedBy) {
 	return { version: nextVersion, updatedAt: now, size, snapshot: normalized };
 }
 
+function filterDeltaForUser(delta, username, currentSnapshot) {
+	const user = String(username || "").toLowerCase();
+	const owners = getEaglerOwnersMap();
+	let ownersChanged = false;
+	const acceptName = (name) => {
+		if (!name) return true;
+		const owner = owners[name];
+		if (!owner) {
+			owners[name] = user;
+			ownersChanged = true;
+			return true;
+		}
+		return owner === user;
+	};
+	const worldNameOf = (record) => {
+		const match = /^worlds\/([^/]+)\//.exec(eaglerRecordPath(record));
+		return match ? match[1] : "";
+	};
+	const puts = (delta.puts || []).filter((record) => eaglerRecordPath(record) !== "worlds_list.txt" && acceptName(worldNameOf(record)));
+	const deletes = (delta.deletes || []).filter((record) => eaglerRecordPath(record) !== "worlds_list.txt" && acceptName(worldNameOf(record)));
+	const deletedNames = new Set(deletes.map(worldNameOf).filter(Boolean));
+	const names = eaglerWorldListNames(currentSnapshot).filter((name) => !deletedNames.has(name));
+	for (const record of puts) {
+		const name = worldNameOf(record);
+		if (name && !names.includes(name)) names.push(name);
+	}
+	const ownNames = names.filter((name) => owners[name] === user);
+	if (ownersChanged) saveEaglerOwnersMap(owners);
+	const filteredPuts = [...puts];
+	if (ownNames.length) {
+		filteredPuts.push({
+			store: "filesystem",
+			key: ["worlds_list.txt"],
+			value: {
+				path: "worlds_list.txt",
+				data: { $: "arraybuffer", v: Buffer.from(ownNames.join("\n"), "utf8").toString("base64") },
+			},
+		});
+	}
+	return { ...delta, puts: filteredPuts, deletes };
+}
+
 async function handleEaglerSnapshotDelta(req, res) {
 	const delta = req.body;
 	if (
@@ -7438,7 +7710,12 @@ async function handleEaglerSnapshotDelta(req, res) {
 			) {
 				return res.status(400).json({ error: "delta-schema" });
 			}
-			const result = applySnapshotDelta(current, delta);
+			const filteredDelta = filterDeltaForUser(delta, req.user.username, current);
+			if (!filteredDelta.puts.length && !filteredDelta.deletes.length) {
+				res.set("X-Eaglercraft-Version", currentVersion);
+				return res.json({ ok: true, unchanged: true, version: currentVersion, updatedAt: meta.updatedAt || "" });
+			}
+			const result = applySnapshotDelta(current, filteredDelta);
 			if (result.error) return res.status(400).json({ error: result.error });
 			if (!hasWorldFiles(result.snapshot)) {
 				return res.status(400).json({ error: "invalid-snapshot" });
@@ -7455,8 +7732,8 @@ async function handleEaglerSnapshotDelta(req, res) {
 				recordEaglerDelta(
 					currentVersion,
 					written.version,
-					Array.isArray(delta.puts) ? delta.puts : [],
-					Array.isArray(delta.deletes) ? delta.deletes : [],
+					Array.isArray(filteredDelta.puts) ? filteredDelta.puts : [],
+					Array.isArray(filteredDelta.deletes) ? filteredDelta.deletes : [],
 				).catch(() => {});
 			}, 0);
 			res.set("X-Eaglercraft-Version", written.version);
@@ -7495,7 +7772,19 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 		if (!hasWorldFiles(snapshot)) {
 			return res.status(400).json({ error: "invalid-snapshot" });
 		}
-		normalized = normalizeSnapshot(snapshot);
+		const filteredSnapshot = filterSnapshotWorldsForUser(snapshot, req.user.username, true);
+		if (!hasWorldFiles(filteredSnapshot)) {
+			const existingFile = eaglerSnapshotFile(req.user.username);
+			if (fs.existsSync(existingFile)) {
+				const existingEntry = await readEaglerSnapshotCached(existingFile);
+				if (existingEntry && existingEntry.version) {
+					res.set("X-Eaglercraft-Version", existingEntry.version);
+					return res.json({ ok: true, unchanged: true, version: existingEntry.version, updatedAt: existingEntry.meta?.updatedAt || "" });
+				}
+			}
+			return res.status(400).json({ error: "invalid-snapshot" });
+		}
+		normalized = normalizeSnapshot(filteredSnapshot);
 		version = snapshotVersion(normalized);
 	} catch {
 		return res.status(400).json({ error: "invalid-snapshot" });

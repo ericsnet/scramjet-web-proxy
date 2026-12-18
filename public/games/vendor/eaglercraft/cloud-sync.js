@@ -1085,7 +1085,9 @@
 			return false;
 		}
 		const serverDigest = await versionOf(server);
-		if (!local || !hasWorldFiles(local)) {
+		const eaglerPreviousOwner = (() => { try { return localStorage.getItem("eaglercraft-cloud-owner") || ""; } catch { return ""; } })();
+		const eaglerOwnerChanged = eaglerPreviousOwner && currentUser && eaglerPreviousOwner.toLowerCase() !== currentUser.toLowerCase();
+		if (!local || !hasWorldFiles(local) || eaglerOwnerChanged) {
 			try {
 				const restored = await restore(server, DB_NAME);
 				if (!restored) throw new Error("restore-failed");
