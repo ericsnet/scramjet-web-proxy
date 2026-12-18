@@ -6954,16 +6954,32 @@ app.post("/api/concurso/action", sameOrigin, (req, res) => {
 // entero en cada visita sin impedir actualizarlo con una recarga forzada.
 app.get("/games/vendor/eaglercraft/index.html", requireFeature("games"), (req, res) => {
 	res.set("Cache-Control", "public, max-age=0, must-revalidate");
-	res.type("html").sendFile(
-		path.join(__dirname, "public/games/vendor/eaglercraft/index.html"),
-	);
+	const file = path.join(__dirname, "public/games/vendor/eaglercraft/index.html");
+	fs.readFile(file, "utf8", (err, html) => {
+		if (err) {
+			console.error("[eaglercraft] no se pudo leer el cliente clásico:", err.message);
+			return res.status(500).type("text/plain").send("No se pudo cargar Eaglercraft");
+		}
+		res.type("html").send(html.replace(
+			'cloud-sync.js?v=22',
+			'cloud-sync.js?v=23',
+		));
+	});
 });
 
 app.get("/games/vendor/eaglercraft-fly/index.html", requireFeature("games"), (req, res) => {
 	res.set("Cache-Control", "public, max-age=0, must-revalidate");
-	res.type("html").sendFile(
-		path.join(__dirname, "public/games/vendor/eaglercraft-fly/index.html"),
-	);
+	const file = path.join(__dirname, "public/games/vendor/eaglercraft-fly/index.html");
+	fs.readFile(file, "utf8", (err, html) => {
+		if (err) {
+			console.error("[eaglercraft] no se pudo leer el cliente:", err.message);
+			return res.status(500).type("text/plain").send("No se pudo cargar Eaglercraft");
+		}
+		res.type("html").send(html.replace(
+			'cloud-sync.js?v=22',
+			'cloud-sync.js?v=23',
+		));
+	});
 });
 
 const EAGLER_SNAPSHOT_DIR = path.join(__dirname, "data", "eaglercraft", "worlds");
@@ -7228,6 +7244,16 @@ async function readEaglerSnapshotCached(file) {
 
 app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
 	res.set("Cache-Control", "no-store");
+	res.vary("Cookie");
+	res.set("X-Eaglercraft-User", req.user.username);
+	res.set("X-Eaglercraft-DB", "eaglercraft_proxy_worlds");
+	const expectedUser = String(req.get("X-Eaglercraft-Expected-User") || "").trim();
+	if (
+		expectedUser &&
+		expectedUser.toLowerCase() !== String(req.user.username || "").toLowerCase()
+	) {
+		return res.status(409).json({ error: "session-user-changed" });
+	}
 	const file = eaglerSnapshotFile(req.user.username);
 	if (!fs.existsSync(file)) return res.json({ empty: true });
 	try {
@@ -7250,7 +7276,17 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 	try {
 		const file = eaglerSnapshotFile(req.user.username);
 		res.set("Cache-Control", "no-store");
+		res.vary("Cookie");
 		res.set("X-Eaglercraft-User", req.user.username);
+		res.set("X-Eaglercraft-DB", "eaglercraft_proxy_worlds");
+		const expectedUser = String(req.get("X-Eaglercraft-Expected-User") || "").trim();
+		if (
+			expectedUser &&
+			expectedUser.toLowerCase() !== String(req.user.username || "").toLowerCase()
+		) {
+			return res.status(409).json({ error: "session-user-changed" });
+		}
+		const requireFull = String(req.get("X-Eaglercraft-Require-Full") || "") === "1";
 		if (!fs.existsSync(file)) return res.json({ empty: true });
 		const entry = await readEaglerSnapshotCached(file);
 		if (!entry || entry.empty) return res.json({ empty: true });
@@ -7263,9 +7299,15 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 		res.set("X-Eaglercraft-Updated-At", updatedAt);
 		if (savedBy) res.set("X-Eaglercraft-Saved-By", savedBy);
 		const ifNoneMatch = String(req.get("If-None-Match") || "").replace(/^"|"$/g, "");
-		if (ifNoneMatch && ifNoneMatch === version) return res.status(304).end();
+		if (!requireFull && ifNoneMatch && ifNoneMatch === version) {
+			return res.status(304).end();
+		}
 		const haveVersion = String(req.get("X-Eaglercraft-Have-Version") || "").trim();
-		if (EAGLER_VERSION_RE.test(haveVersion) && haveVersion !== version) {
+		if (
+			!requireFull &&
+			EAGLER_VERSION_RE.test(haveVersion) &&
+			haveVersion !== version
+		) {
 			const chain = await findEaglerDeltaChain(haveVersion, version);
 			if (chain) {
 				res.set("X-Eaglercraft-Delta-Chain", "1");
@@ -7427,6 +7469,13 @@ async function handleEaglerSnapshotDelta(req, res) {
 }
 
 app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
+	const expectedUser = String(req.get("X-Eaglercraft-Expected-User") || "").trim();
+	if (
+		expectedUser &&
+		expectedUser.toLowerCase() !== String(req.user.username || "").toLowerCase()
+	) {
+		return res.status(409).json({ error: "session-user-changed" });
+	}
 	if (req.body && req.body.delta === true) {
 		return handleEaglerSnapshotDelta(req, res);
 	}

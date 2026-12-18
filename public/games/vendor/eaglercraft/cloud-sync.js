@@ -36,9 +36,26 @@
 
 	function setUnsaved(value) {
 		try {
-			if (value) localStorage.setItem(UNSAVED_KEY, "1");
-			else localStorage.removeItem(UNSAVED_KEY);
+			const key = currentUser
+				? `${UNSAVED_KEY}:${String(currentUser).toLowerCase()}`
+				: UNSAVED_KEY;
+			if (value) localStorage.setItem(key, "1");
+			else {
+				localStorage.removeItem(key);
+				if (currentUser) localStorage.removeItem(UNSAVED_KEY);
+			}
 		} catch {}
+	}
+
+	function hasUnsaved(user) {
+		try {
+			const key = user
+				? `${UNSAVED_KEY}:${String(user).toLowerCase()}`
+				: UNSAVED_KEY;
+			return localStorage.getItem(key) === "1";
+		} catch {
+			return false;
+		}
 	}
 
 	function markLocalDirty() {
@@ -191,23 +208,17 @@
 	const syncedKey = (user) => "eaglercraft-cloud-synced:" + String(user || "").toLowerCase();
 	function readSyncedHash(user) {
 		try {
-			const shared = localStorage.getItem(SYNCED_KEY);
-			if (shared) return shared;
-		} catch {}
-		try {
-			return localStorage.getItem(syncedKey(user)) || "";
+			if (user) return localStorage.getItem(syncedKey(user)) || "";
+			return localStorage.getItem(SYNCED_KEY) || "";
 		} catch {
 			return "";
 		}
 	}
 	function writeSyncedHash(user, hash) {
 		try {
-			if (hash) localStorage.setItem(SYNCED_KEY, hash);
-			else localStorage.removeItem(SYNCED_KEY);
-		} catch {}
-		try {
-			if (user && hash) localStorage.setItem(syncedKey(user), hash);
-			else if (user) localStorage.removeItem(syncedKey(user));
+			if (!user) return;
+			if (hash) localStorage.setItem(syncedKey(user), hash);
+			else localStorage.removeItem(syncedKey(user));
 		} catch {}
 	}
 
@@ -820,10 +831,15 @@
 		const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
 		try {
 			const headers = {};
-			const known = mode !== "full" ? readSyncedHash("") : "";
+			const known = mode !== "full" ? readSyncedHash(currentUser) : "";
 			if (known) {
-				headers["If-None-Match"] = `"${known}"`;
 				headers["X-Eaglercraft-Have-Version"] = known;
+			}
+			if (mode !== "full" && currentUser) {
+				headers["X-Eaglercraft-Expected-User"] = currentUser;
+			}
+			if (mode !== "full" && !currentUser) {
+				headers["X-Eaglercraft-Require-Full"] = "1";
 			}
 			const response = await fetch(API, {
 				credentials: "same-origin",
@@ -837,20 +853,28 @@
 			}
 			const user = response.headers.get("X-Eaglercraft-User") || "";
 			const version = response.headers.get("X-Eaglercraft-Version") || "";
-			if (response.status === 304) {
-				return { data: null, user, version, notModified: true };
+			const database = response.headers.get("X-Eaglercraft-DB") || "";
+			if (mode !== "full" && currentUser && user && user.toLowerCase() !== currentUser.toLowerCase()) {
+				return { user, version, database, userChanged: true };
+			}
+			if (response.status === 409) {
+				return { user, version, database, userChanged: true };
 			}
 			if (!response.ok) return null;
+			if (response.status === 304) {
+				return { data: null, user, version, database, notModified: true };
+			}
+			if (database && database !== DB_NAME) return null;
 			if (response.headers.get("X-Eaglercraft-Delta-Chain") === "1") {
 				const payload = await response.json();
 				if (!payload || !payload.deltaChain || !Array.isArray(payload.deltas)) {
 					return null;
 				}
-				return { chain: payload, user, version: payload.version || version };
+				return { chain: payload, user, version: payload.version || version, database };
 			}
 			const data = await response.json();
-			if (!data || data.empty) return { data: null, user, version };
-			return { data, user, version };
+			if (!data || data.empty) return { data: null, user, version, database };
+			return { data, user, version, database };
 		} catch {
 			return null;
 		} finally {
@@ -888,6 +912,7 @@
 
 	async function load() {
 		let result = await fetchSnapshot();
+		if (result?.userChanged) result = await fetchSnapshot("full");
 		if (result?.notModified) {
 			serverVersion = result.version || "";
 			currentUser = result.user || "";
@@ -900,28 +925,33 @@
 				} catch {}
 			}
 			const hasLocal = await databaseExists(DB_NAME);
-			let unsaved = false;
-			try {
-				unsaved = localStorage.getItem(UNSAVED_KEY) === "1";
-			} catch {}
+			const unsaved = hasUnsaved(currentUser);
 			if (hasLocal && !unsaved) {
-				// La copia local ya estaba sincronizada con esta misma versión:
-				// no hace falta leer ni hashear 18 MB en cada carga.
-				lastHash = serverVersion;
-				lastSyncedHash = serverVersion;
-				localDirty = false;
-				deltaReady = true;
-				deltaOpaque = false;
-				trackedChanges.clear();
-				setUnsaved(false);
-				writeSyncedHash(currentUser, serverVersion);
-				return true;
+				// Una IndexedDB creada por el juego puede existir pero estar
+				// vacía. El 304 solo basta si contiene mundos reales.
+				const local = await snapshot();
+				if (local && hasWorldFiles(local)) {
+					lastHash = serverVersion;
+					lastSyncedHash = serverVersion;
+					localDirty = false;
+					deltaReady = true;
+					deltaOpaque = false;
+					trackedChanges.clear();
+					setUnsaved(false);
+					writeSyncedHash(currentUser, serverVersion);
+					return true;
+				}
+				result = await fetchSnapshot("full");
 			}
-			const local = hasLocal ? await snapshot() : null;
+			const local = hasLocal && result?.notModified ? await snapshot() : null;
 			if (local) {
 				const localDigest = await versionOf(local);
 				lastSyncedHash = serverVersion;
-				if (localDigest && localDigest === serverVersion) {
+				if (
+					hasWorldFiles(local) &&
+					localDigest &&
+					localDigest === serverVersion
+				) {
 					lastHash = localDigest;
 					localDirty = false;
 					deltaReady = true;
@@ -929,15 +959,13 @@
 					writeSyncedHash(currentUser, serverVersion);
 					return true;
 				}
-				// Quedaron cambios locales de otra sesión: se conservan y el
-				// primer guardado se manda completo.
 				lastHash = "";
-				localDirty = true;
+				localDirty = hasWorldFiles(local);
 				deltaReady = false;
-				return false;
+				if (localDirty) return false;
 			}
 			// No hay copia local: hace falta la descarga completa.
-			result = await fetchSnapshot("full");
+			if (result?.notModified) result = await fetchSnapshot("full");
 		}
 		if (result?.chain) {
 			// El servidor nos manda solo los registros que cambiaron desde
@@ -948,51 +976,28 @@
 			serverVersion = result.version || "";
 			const hasLocal = await databaseExists(DB_NAME);
 			const synced = readSyncedHash(currentUser);
-			let unsaved = false;
-			try {
-				unsaved = localStorage.getItem(UNSAVED_KEY) === "1";
-			} catch {}
+			const unsaved = hasUnsaved(currentUser);
 			if (hasLocal && synced && !unsaved) {
-				legacyMigrationAllowed = true;
-				if (await applyRemoteDeltas(result.chain.deltas)) {
-					lastHash = "";
-					lastSyncedHash = serverVersion;
-					localDirty = false;
-					deltaReady = true;
-					deltasSinceFull = 0;
-					trackedChanges.clear();
-					deltaOpaque = false;
-					conflict = false;
-					setUnsaved(false);
-					writeSyncedHash(currentUser, serverVersion);
-					if (uploadTimer) {
-						clearTimeout(uploadTimer);
-						uploadTimer = null;
-					}
-					console.info("[eaglercraft-cloud] cambios del servidor aplicados por delta");
-					return true;
-				}
-				// Si el delta no se pudo aplicar, se restaura la copia completa.
-				const full = await fetchSnapshot("full");
-				if (full?.data && hasWorldFiles(full.data)) {
-					try {
-						if (await restore(full.data, DB_NAME)) {
-							serverVersion = full.version || "";
-							lastHash = serverVersion;
-							lastSyncedHash = serverVersion;
-							localDirty = false;
-							deltaReady = true;
-							deltasSinceFull = 0;
-							trackedChanges.clear();
-							deltaOpaque = false;
-							conflict = false;
-							setUnsaved(false);
-							writeSyncedHash(currentUser, serverVersion);
-							console.info("[eaglercraft-cloud] mundo restaurado tras fallo del delta");
-							return true;
+				const local = await snapshot();
+				if (local && hasWorldFiles(local) && (await versionOf(local)) === synced) {
+					legacyMigrationAllowed = true;
+					if (await applyRemoteDeltas(result.chain.deltas)) {
+						lastHash = "";
+						lastSyncedHash = serverVersion;
+						localDirty = false;
+						deltaReady = true;
+						deltasSinceFull = 0;
+						trackedChanges.clear();
+						deltaOpaque = false;
+						conflict = false;
+						setUnsaved(false);
+						writeSyncedHash(currentUser, serverVersion);
+						if (uploadTimer) {
+							clearTimeout(uploadTimer);
+							uploadTimer = null;
 						}
-					} catch (err) {
-						console.warn("[eaglercraft-cloud] no se pudo restaurar el mundo", err);
+						console.info("[eaglercraft-cloud] cambios del servidor aplicados por delta");
+						return true;
 					}
 				}
 			}
@@ -1030,6 +1035,51 @@
 			return false;
 		}
 		const serverDigest = await versionOf(server);
+		if (!local || !hasWorldFiles(local)) {
+			try {
+				const restored = await restore(server, DB_NAME);
+				if (!restored) throw new Error("restore-failed");
+				lastHash = serverDigest;
+				lastSyncedHash = serverDigest;
+				localDirty = false;
+				deltaReady = true;
+				deltaOpaque = false;
+				trackedChanges.clear();
+				setUnsaved(false);
+				writeSyncedHash(currentUser, serverDigest);
+				await cleanupLegacyDbs();
+				console.info("[eaglercraft-cloud] biblioteca del servidor restaurada");
+				return true;
+			} catch (err) {
+				console.warn("[eaglercraft-cloud] no se pudo restaurar la copia del servidor", err);
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+		}
+		const synced = readSyncedHash(currentUser);
+		if (!synced) {
+			try {
+				const restored = await restore(server, DB_NAME);
+				if (!restored) throw new Error("restore-failed");
+				lastHash = serverDigest;
+				lastSyncedHash = serverDigest;
+				localDirty = false;
+				deltaReady = true;
+				deltaOpaque = false;
+				trackedChanges.clear();
+				setUnsaved(false);
+				writeSyncedHash(currentUser, serverDigest);
+				await cleanupLegacyDbs();
+				console.info("[eaglercraft-cloud] biblioteca del servidor restaurada en este dispositivo");
+				return true;
+			} catch (err) {
+				console.warn("[eaglercraft-cloud] no se pudo restaurar la copia del servidor", err);
+				conflict = true;
+				notify("conflict");
+				return false;
+			}
+		}
 		if (!local) {
 			try {
 				const restored = await restore(server, DB_NAME);
@@ -1068,10 +1118,9 @@
 			writeSyncedHash(currentUser, serverDigest);
 			return true;
 		}
-		const synced = readSyncedHash(currentUser);
 		if (synced && localDigest === synced) {
 			// La copia local no ha cambiado desde la última sincronización:
-			// el servidor manda y se aplica en este dispositivo.
+			// el servidor tiene una versión más nueva y manda.
 			try {
 				const restored = await restore(server, DB_NAME);
 				if (!restored) {
@@ -1107,11 +1156,9 @@
 			deltaOpaque = true;
 			return false;
 		}
-		// Marca de sincronización antigua/incompatible (por ejemplo de una
-		// versión anterior): se fusiona igual que en la primera carga para no
-		// dejar al jugador en un conflicto permanente.
-		// El servidor manda en los mundos duplicados, pero se conservan los
-		// que solo existen en local.
+		// Han cambiado ambas copias desde la última sincronización (o la
+		// marca es antigua): se fusionan, con el servidor por delante en los
+		// mundos duplicados y conservando los que solo existen en local.
 		try {
 			const merged = await mergeSnapshots(local, server);
 			if (!merged || !hasWorldFiles(merged)) {
@@ -1379,6 +1426,9 @@
 				!deltaOpaque &&
 				trackedChanges.size
 			) {
+				if (serverVersion && !readSyncedHash(currentUser)) {
+					deltaReady = false;
+				} else {
 				// Reintenta si otro dispositivo guardó mientras tanto: aplica
 				// el delta remoto sobre lo que no hemos tocado y reenvía el
 				// nuestro. Así varias personas pueden jugar a la vez sin
@@ -1438,6 +1488,7 @@
 					deltaReady = false;
 					break;
 				}
+				}
 			}
 			let data = await snapshot();
 			if (!data) {
@@ -1482,6 +1533,7 @@
 			} else if (serverVersion) {
 				headers["X-Eaglercraft-Base-Version"] = serverVersion;
 			}
+			if (currentUser) headers["X-Eaglercraft-Expected-User"] = currentUser;
 			let body = payload;
 			if (payload.length > 2 * 1024 * 1024) {
 				const compressed = await gzipBody(payload);
@@ -1508,6 +1560,12 @@
 			if (response.status === 409) {
 				conflict = true;
 				const info = await response.json().catch(() => ({}));
+				if (info.error === "session-user-changed") {
+					conflict = false;
+					enabled = false;
+					notify("error");
+					return;
+				}
 				if (info.version) serverVersion = info.version;
 				notify("conflict", { at: Date.parse(info.updatedAt) || null });
 				return;
@@ -1553,6 +1611,7 @@
 			const have = readSyncedHash(currentUser) || serverVersion;
 			const metaHeaders = {};
 			if (have) metaHeaders["X-Eaglercraft-Have-Version"] = have;
+			if (currentUser) metaHeaders["X-Eaglercraft-Expected-User"] = currentUser;
 			let response;
 			try {
 				response = await fetch(API + "/meta", {
@@ -1564,27 +1623,69 @@
 			} finally {
 				if (timer) clearTimeout(timer);
 			}
+			if (response.status === 409) {
+				const result = await fetchSnapshot("full");
+				if (result?.data && hasWorldFiles(result.data) && await restore(result.data, DB_NAME)) {
+					currentUser = result.user || currentUser;
+					serverVersion = result.version || "";
+					lastHash = serverVersion;
+					lastSyncedHash = serverVersion;
+					localDirty = false;
+					deltaReady = true;
+					trackedChanges.clear();
+					deltaOpaque = false;
+					setUnsaved(false);
+					writeSyncedHash(currentUser, serverVersion);
+				}
+				return;
+			}
 			if (!response.ok) return;
 			const meta = await response.json().catch(() => null);
 			if (!meta || !meta.version || meta.version === serverVersion) return;
 			if (uploading) return;
 			if (!localDirty) {
+				if (meta.database && meta.database !== DB_NAME) return;
 				if (have && have === meta.version) {
 					serverVersion = meta.version;
 					lastSyncedHash = meta.version;
 					writeSyncedHash(currentUser, meta.version);
 					return;
 				}
-				// Si el servidor dice que no hay cadena de deltas desde nuestra
-				// versión, no descargamos 9-18 MB cada 25 s: se avisa una vez y
-				// la próxima recarga hará la descarga completa.
-				if (remoteNoticeVersion === meta.version) return;
 				if (meta.delta === false) {
-					remoteNoticeVersion = meta.version;
-					notify("remote", { at: Date.parse(meta.updatedAt) || null });
+					const full = await fetchSnapshot("full");
+					if (full?.data && hasWorldFiles(full.data) && await restore(full.data, DB_NAME)) {
+						serverVersion = full.version || meta.version;
+						lastHash = serverVersion;
+						lastSyncedHash = serverVersion;
+						localDirty = false;
+						deltaReady = true;
+						trackedChanges.clear();
+						deltaOpaque = false;
+						setUnsaved(false);
+						writeSyncedHash(currentUser, serverVersion);
+						remoteNoticeVersion = "";
+						notify("saved", { at: Date.now() });
+					}
 					return;
 				}
+				if (remoteNoticeVersion === meta.version) return;
 				const result = await fetchSnapshot();
+				if (result?.userChanged) {
+					const full = await fetchSnapshot("full");
+					if (full?.data && hasWorldFiles(full.data) && await restore(full.data, DB_NAME)) {
+						currentUser = full.user || currentUser;
+						serverVersion = full.version || "";
+						lastHash = serverVersion;
+						lastSyncedHash = serverVersion;
+						localDirty = false;
+						deltaReady = true;
+						trackedChanges.clear();
+						deltaOpaque = false;
+						setUnsaved(false);
+						writeSyncedHash(currentUser, serverVersion);
+					}
+					return;
+				}
 				if (result?.chain) {
 					if (await applyRemoteDeltas(result.chain.deltas)) {
 						serverVersion = result.version || meta.version;
@@ -1597,7 +1698,7 @@
 						writeSyncedHash(currentUser, serverVersion);
 						remoteNoticeVersion = "";
 						notify("saved", { at: Date.parse(meta.updatedAt) || Date.now() });
-					} else if (remoteNoticeVersion !== meta.version) {
+					} else {
 						remoteNoticeVersion = meta.version;
 						notify("remote", { at: Date.parse(meta.updatedAt) || null });
 					}
@@ -1605,9 +1706,21 @@
 					serverVersion = result.version || meta.version;
 					lastSyncedHash = serverVersion;
 					writeSyncedHash(currentUser, serverVersion);
-				} else if (remoteNoticeVersion !== meta.version) {
-					remoteNoticeVersion = meta.version;
-					notify("remote", { at: Date.parse(meta.updatedAt) || null });
+				} else if (result?.data && hasWorldFiles(result.data)) {
+					const digest = await versionOf(result.data);
+					if (await restore(result.data, DB_NAME)) {
+						serverVersion = result.version || meta.version;
+						lastHash = digest;
+						lastSyncedHash = serverVersion;
+						localDirty = false;
+						deltaReady = true;
+						deltaOpaque = false;
+						trackedChanges.clear();
+						setUnsaved(false);
+						writeSyncedHash(currentUser, serverVersion);
+						remoteNoticeVersion = "";
+						notify("saved", { at: Date.now() });
+					}
 				}
 				return;
 			}
