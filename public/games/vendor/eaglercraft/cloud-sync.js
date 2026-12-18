@@ -1107,18 +1107,11 @@
 			deltaOpaque = true;
 			return false;
 		}
-		if (synced) {
-			// Cambiaron los dos lados desde la última sincronización.
-			conflict = true;
-			notify("conflict");
-			lastHash = localDigest;
-			lastSyncedHash = synced;
-			localDirty = true;
-			deltaReady = false;
-			return false;
-		}
-		// Primera vez sin marca de sincronización: el servidor manda en los
-		// mundos duplicados, pero se conservan los que solo existen en local.
+		// Marca de sincronización antigua/incompatible (por ejemplo de una
+		// versión anterior): se fusiona igual que en la primera carga para no
+		// dejar al jugador en un conflicto permanente.
+		// El servidor manda en los mundos duplicados, pero se conservan los
+		// que solo existen en local.
 		try {
 			const merged = await mergeSnapshots(local, server);
 			if (!merged || !hasWorldFiles(merged)) {
@@ -1557,11 +1550,15 @@
 			const controller =
 				typeof AbortController !== "undefined" ? new AbortController() : null;
 			const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+			const have = readSyncedHash(currentUser) || serverVersion;
+			const metaHeaders = {};
+			if (have) metaHeaders["X-Eaglercraft-Have-Version"] = have;
 			let response;
 			try {
 				response = await fetch(API + "/meta", {
 					credentials: "same-origin",
 					cache: "no-store",
+					headers: metaHeaders,
 					signal: controller ? controller.signal : undefined,
 				});
 			} finally {
@@ -1572,6 +1569,21 @@
 			if (!meta || !meta.version || meta.version === serverVersion) return;
 			if (uploading) return;
 			if (!localDirty) {
+				if (have && have === meta.version) {
+					serverVersion = meta.version;
+					lastSyncedHash = meta.version;
+					writeSyncedHash(currentUser, meta.version);
+					return;
+				}
+				// Si el servidor dice que no hay cadena de deltas desde nuestra
+				// versión, no descargamos 9-18 MB cada 25 s: se avisa una vez y
+				// la próxima recarga hará la descarga completa.
+				if (remoteNoticeVersion === meta.version) return;
+				if (meta.delta === false) {
+					remoteNoticeVersion = meta.version;
+					notify("remote", { at: Date.parse(meta.updatedAt) || null });
+					return;
+				}
 				const result = await fetchSnapshot();
 				if (result?.chain) {
 					if (await applyRemoteDeltas(result.chain.deltas)) {
@@ -1585,17 +1597,17 @@
 						writeSyncedHash(currentUser, serverVersion);
 						remoteNoticeVersion = "";
 						notify("saved", { at: Date.parse(meta.updatedAt) || Date.now() });
-					} else {
-						if (remoteNoticeVersion !== meta.version) {
-							remoteNoticeVersion = meta.version;
-							notify("remote", { at: Date.parse(meta.updatedAt) || null });
-						}
-					}
-				} else {
-					if (remoteNoticeVersion !== meta.version) {
+					} else if (remoteNoticeVersion !== meta.version) {
 						remoteNoticeVersion = meta.version;
 						notify("remote", { at: Date.parse(meta.updatedAt) || null });
 					}
+				} else if (result?.notModified) {
+					serverVersion = result.version || meta.version;
+					lastSyncedHash = serverVersion;
+					writeSyncedHash(currentUser, serverVersion);
+				} else if (remoteNoticeVersion !== meta.version) {
+					remoteNoticeVersion = meta.version;
+					notify("remote", { at: Date.parse(meta.updatedAt) || null });
 				}
 				return;
 			}

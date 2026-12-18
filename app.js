@@ -7048,6 +7048,25 @@ function recordEaglerDiffInBackground(fromSnapshot, fromVersion, toSnapshot, toV
 	}, 250);
 }
 
+async function eaglerDeltaChainAvailable(have, current) {
+	if (
+		!EAGLER_VERSION_RE.test(String(have || "")) ||
+		!EAGLER_VERSION_RE.test(String(current || "")) ||
+		have === current
+	) {
+		return false;
+	}
+	const byFrom = await loadEaglerDeltaIndex();
+	let cursor = have;
+	for (let step = 0; step < EAGLER_DELTA_MAX_CHAIN_STEPS; step++) {
+		const next = byFrom.get(cursor);
+		if (!next) return false;
+		cursor = next.to;
+		if (cursor === current) return true;
+	}
+	return false;
+}
+
 async function findEaglerDeltaChain(have, current) {
 	if (!EAGLER_VERSION_RE.test(have) || !EAGLER_VERSION_RE.test(current)) return null;
 	const byFrom = await loadEaglerDeltaIndex();
@@ -7164,7 +7183,11 @@ app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
 		if (entry.empty) return res.json({ empty: true });
 		if (entry.corrupt) return res.status(500).json({ error: "snapshot-corrupt" });
 		const { version, updatedAt, savedBy } = entry.meta;
-		res.json({ version, updatedAt, savedBy, size: entry.size });
+		const haveVersion = String(req.get("X-Eaglercraft-Have-Version") || "").trim();
+		const delta = haveVersion
+			? await eaglerDeltaChainAvailable(haveVersion, version)
+			: null;
+		res.json({ version, updatedAt, savedBy, size: entry.size, delta });
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-meta", message: err.message });
 	}
