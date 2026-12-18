@@ -21,6 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import net from "node:net";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -6944,43 +6945,53 @@ eaglerSnapshotFile();
 // que un cliente que ya tiene una versión antigua descargue solo lo cambiado
 // en vez de los 18 MB completos.
 const EAGLER_DELTA_DIR = path.join(EAGLER_SNAPSHOT_DIR, "deltas");
-const EAGLER_DELTA_MAX_FILES = 150;
-const EAGLER_DELTA_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const EAGLER_DELTA_MAX_FILES = 200;
 const EAGLER_DELTA_MAX_CHAIN_BYTES = 8 * 1024 * 1024;
-const EAGLER_DELTA_MAX_CHAIN_STEPS = 64;
+const EAGLER_DELTA_MAX_CHAIN_STEPS = 128;
 const EAGLER_VERSION_RE = /^[a-f0-9]{64}$/;
 
 function eaglerDeltaFile(from, to) {
 	return path.join(EAGLER_DELTA_DIR, `${from}_${to}.json`);
 }
 
-async function pruneEaglerDeltas() {
-	let names = [];
+// Índice y caché en memoria del historial de deltas. Antes se hacía readdir +
+// stat de toda la carpeta en cada guardado, lo que saturaba la NAS.
+let eaglerDeltaIndex = null;
+const eaglerDeltaCache = new Map();
+
+async function loadEaglerDeltaIndex() {
+	if (eaglerDeltaIndex) return eaglerDeltaIndex;
+	const map = new Map();
 	try {
-		names = await fs.promises.readdir(EAGLER_DELTA_DIR);
-	} catch {
-		return;
-	}
-	const entries = [];
-	for (const name of names) {
-		if (!name.endsWith(".json")) continue;
-		const file = path.join(EAGLER_DELTA_DIR, name);
-		try {
-			const stat = await fs.promises.stat(file);
-			entries.push({ file, mtime: stat.mtimeMs });
-		} catch {}
-	}
-	entries.sort((a, b) => b.mtime - a.mtime);
-	const now = Date.now();
-	for (let i = 0; i < entries.length; i++) {
-		if (i < EAGLER_DELTA_MAX_FILES && now - entries[i].mtime < EAGLER_DELTA_MAX_AGE_MS) {
-			continue;
+		const names = await fs.promises.readdir(EAGLER_DELTA_DIR);
+		for (const name of names) {
+			if (!name.endsWith(".json")) continue;
+			const base = name.slice(0, -5);
+			if (base.length !== 129 || base[64] !== "_") continue;
+			const from = base.slice(0, 64);
+			const to = base.slice(65);
+			if (!EAGLER_VERSION_RE.test(from) || !EAGLER_VERSION_RE.test(to)) continue;
+			map.set(from, { to, file: path.join(EAGLER_DELTA_DIR, name), at: 0 });
 		}
-		await fs.promises.unlink(entries[i].file).catch(() => {});
+	} catch {}
+	eaglerDeltaIndex = map;
+	return map;
+}
+
+async function pruneEaglerDeltas(index) {
+	if (index.size <= EAGLER_DELTA_MAX_FILES) return;
+	const entries = [...index.entries()].sort((a, b) => a[1].at - b[1].at);
+	const remove = entries.slice(0, index.size - EAGLER_DELTA_MAX_FILES);
+	for (const [from, info] of remove) {
+		index.delete(from);
+		eaglerDeltaCache.delete(`${from}_${info.to}`);
+		await fs.promises.unlink(info.file).catch(() => {});
 	}
 }
 
-async function rememberEaglerDelta(fromSnapshot, fromVersion, toSnapshot, toVersion) {
+// Guarda un delta ya calculado (el que manda el cliente o la diferencia de
+// una subida completa) para que otros clientes puedan alcanzar esta versión.
+async function recordEaglerDelta(fromVersion, toVersion, puts, deletes) {
 	if (
 		!EAGLER_VERSION_RE.test(String(fromVersion || "")) ||
 		!EAGLER_VERSION_RE.test(String(toVersion || "")) ||
@@ -6988,69 +6999,159 @@ async function rememberEaglerDelta(fromSnapshot, fromVersion, toSnapshot, toVers
 	) {
 		return;
 	}
+	if (!puts?.length && !deletes?.length) return;
 	try {
-		const delta = snapshotRecordDelta(fromSnapshot, toSnapshot);
-		if (!delta || (!delta.puts.length && !delta.deletes.length)) return;
 		const payload = JSON.stringify({
 			from: fromVersion,
 			to: toVersion,
 			at: new Date().toISOString(),
-			puts: delta.puts,
-			deletes: delta.deletes,
+			puts,
+			deletes,
 		});
 		if (Buffer.byteLength(payload) > 6 * 1024 * 1024) return;
-		await fs.promises.mkdir(EAGLER_DELTA_DIR, { recursive: true, mode: 0o700 });
 		const file = eaglerDeltaFile(fromVersion, toVersion);
+		await fs.promises.mkdir(EAGLER_DELTA_DIR, { recursive: true, mode: 0o700 });
 		const tmp = file + ".tmp";
 		await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
 		await fs.promises.rename(tmp, file);
-		await pruneEaglerDeltas();
+		const index = await loadEaglerDeltaIndex();
+		index.set(fromVersion, { to: toVersion, file, at: Date.now() });
+		eaglerDeltaCache.set(`${fromVersion}_${toVersion}`, {
+			from: fromVersion,
+			to: toVersion,
+			puts,
+			deletes,
+		});
+		await pruneEaglerDeltas(index);
 	} catch (err) {
 		console.warn("[eaglercraft] no se pudo guardar el delta:", err.message);
 	}
 }
 
+function recordEaglerDiffInBackground(fromSnapshot, fromVersion, toSnapshot, toVersion) {
+	if (
+		!fromSnapshot ||
+		!EAGLER_VERSION_RE.test(String(fromVersion || "")) ||
+		!EAGLER_VERSION_RE.test(String(toVersion || "")) ||
+		fromVersion === toVersion
+	) {
+		return;
+	}
+	setTimeout(() => {
+		try {
+			const delta = snapshotRecordDelta(fromSnapshot, toSnapshot);
+			if (!delta) return;
+			recordEaglerDelta(fromVersion, toVersion, delta.puts, delta.deletes).catch(() => {});
+		} catch (err) {
+			console.warn("[eaglercraft] no se pudo calcular el delta:", err.message);
+		}
+	}, 250);
+}
+
 async function findEaglerDeltaChain(have, current) {
 	if (!EAGLER_VERSION_RE.test(have) || !EAGLER_VERSION_RE.test(current)) return null;
-	let names;
-	try {
-		names = await fs.promises.readdir(EAGLER_DELTA_DIR);
-	} catch {
-		return null;
-	}
-	const byFrom = new Map();
-	for (const name of names) {
-		if (!name.endsWith(".json")) continue;
-		const base = name.slice(0, -5);
-		if (base.length !== 129 || base[64] !== "_") continue;
-		const from = base.slice(0, 64);
-		const to = base.slice(65);
-		if (!EAGLER_VERSION_RE.test(from) || !EAGLER_VERSION_RE.test(to)) continue;
-		byFrom.set(from, { to, file: path.join(EAGLER_DELTA_DIR, name) });
-	}
+	const byFrom = await loadEaglerDeltaIndex();
 	const deltas = [];
 	let cursor = have;
 	let bytes = 0;
 	for (let step = 0; step < EAGLER_DELTA_MAX_CHAIN_STEPS; step++) {
 		const next = byFrom.get(cursor);
 		if (!next) return null;
-		let raw;
-		try {
-			raw = await fs.promises.readFile(next.file, "utf8");
-		} catch {
-			return null;
+		const cacheKey = `${cursor}_${next.to}`;
+		let parsed = eaglerDeltaCache.get(cacheKey);
+		if (!parsed) {
+			let raw;
+			try {
+				raw = await fs.promises.readFile(next.file, "utf8");
+			} catch {
+				return null;
+			}
+			bytes += Buffer.byteLength(raw);
+			if (bytes > EAGLER_DELTA_MAX_CHAIN_BYTES) return null;
+			try {
+				parsed = JSON.parse(raw);
+			} catch {
+				return null;
+			}
+			eaglerDeltaCache.set(cacheKey, parsed);
 		}
-		bytes += Buffer.byteLength(raw);
-		if (bytes > EAGLER_DELTA_MAX_CHAIN_BYTES) return null;
-		try {
-			deltas.push(JSON.parse(raw));
-		} catch {
-			return null;
-		}
+		deltas.push(parsed);
 		cursor = next.to;
 		if (cursor === current) return { deltas, version: current };
 	}
 	return null;
+}
+
+// Caché de la copia compartida en memoria: evita leer 18 MB de la NAS en cada
+// GET y en cada guardado. Se valida con mtime y tamaño por si el watcher o
+// otro proceso toca el fichero.
+let eaglerCache = null;
+
+function scheduleEaglerGzip(entry) {
+	if (!entry || entry.gzip || entry.gzipPending || entry.raw.length < 512 * 1024) return;
+	entry.gzipPending = true;
+	zlib.gzip(Buffer.from(entry.raw), (err, buf) => {
+		entry.gzipPending = false;
+		if (!err && buf) entry.gzip = buf;
+	});
+}
+
+function setEaglerCacheEntry(file, stat, snapshot, raw, meta, version) {
+	const entry = {
+		file,
+		mtimeMs: stat.mtimeMs,
+		size: stat.size,
+		snapshot,
+		version,
+		raw,
+		meta,
+		gzip: null,
+		gzipPending: false,
+	};
+	eaglerCache = entry;
+	scheduleEaglerGzip(entry);
+	return entry;
+}
+
+async function readEaglerSnapshotCached(file) {
+	let stat;
+	try {
+		stat = await fs.promises.stat(file);
+	} catch {
+		return null;
+	}
+	if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return { empty: true, stat };
+	if (
+		eaglerCache &&
+		eaglerCache.file === file &&
+		eaglerCache.mtimeMs === stat.mtimeMs &&
+		eaglerCache.size === stat.size
+	) {
+		return eaglerCache;
+	}
+	const [raw, metaRaw] = await Promise.all([
+		fs.promises.readFile(file, "utf8"),
+		fs.promises.readFile(snapshotMetaFile(file), "utf8").catch(() => ""),
+	]);
+	let snapshot;
+	try {
+		snapshot = JSON.parse(raw);
+	} catch {
+		return { corrupt: true, stat };
+	}
+	let meta = {};
+	try {
+		meta = JSON.parse(metaRaw);
+	} catch {}
+	const version = meta.version || snapshotVersion(snapshot);
+	const updatedAt = meta.updatedAt || stat.mtime.toISOString();
+	const cleanMeta = {
+		version,
+		updatedAt,
+		savedBy: String(meta.savedBy || ""),
+		size: stat.size,
+	};
+	return setEaglerCacheEntry(file, stat, snapshot, raw, cleanMeta, version);
 }
 
 app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
@@ -7058,18 +7159,12 @@ app.get("/api/eaglercraft/snapshot/meta", async (req, res) => {
 	const file = eaglerSnapshotFile(req.user.username);
 	if (!fs.existsSync(file)) return res.json({ empty: true });
 	try {
-		const stat = await fs.promises.stat(file);
-		const meta = readSnapshotMeta(file) || {};
-		let version = meta.version || "";
-		let savedBy = meta.savedBy || "";
-		let updatedAt = meta.updatedAt || stat.mtime.toISOString();
-		if (!version) {
-			const raw = await fs.promises.readFile(file, "utf8");
-			const data = JSON.parse(raw);
-			version = snapshotVersion(data);
-			updatedAt = stat.mtime.toISOString();
-		}
-		res.json({ version, updatedAt, savedBy, size: stat.size });
+		const entry = await readEaglerSnapshotCached(file);
+		if (!entry) return res.json({ empty: true });
+		if (entry.empty) return res.json({ empty: true });
+		if (entry.corrupt) return res.status(500).json({ error: "snapshot-corrupt" });
+		const { version, updatedAt, savedBy } = entry.meta;
+		res.json({ version, updatedAt, savedBy, size: entry.size });
 	} catch (err) {
 		res.status(500).json({ error: "snapshot-meta", message: err.message });
 	}
@@ -7081,21 +7176,16 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 		res.set("Cache-Control", "no-store");
 		res.set("X-Eaglercraft-User", req.user.username);
 		if (!fs.existsSync(file)) return res.json({ empty: true });
-		const stat = await fs.promises.stat(file);
-		if (!stat.isFile() || stat.size > 64 * 1024 * 1024) {
-			return res.json({ empty: true });
+		const entry = await readEaglerSnapshotCached(file);
+		if (!entry || entry.empty) return res.json({ empty: true });
+		if (entry.corrupt) {
+			return res.status(500).json({ error: "snapshot-corrupt" });
 		}
-		const meta = readSnapshotMeta(file) || {};
-		let version = meta.version || "";
-		if (!version) {
-			const raw = await fs.promises.readFile(file, "utf8");
-			const data = JSON.parse(raw);
-			version = snapshotVersion(data);
-		}
+		const { version, updatedAt, savedBy } = entry.meta;
 		res.set("ETag", `"${version}"`);
 		res.set("X-Eaglercraft-Version", version);
-		res.set("X-Eaglercraft-Updated-At", meta.updatedAt || stat.mtime.toISOString());
-		if (meta.savedBy) res.set("X-Eaglercraft-Saved-By", meta.savedBy);
+		res.set("X-Eaglercraft-Updated-At", updatedAt);
+		if (savedBy) res.set("X-Eaglercraft-Saved-By", savedBy);
 		const ifNoneMatch = String(req.get("If-None-Match") || "").replace(/^"|"$/g, "");
 		if (ifNoneMatch && ifNoneMatch === version) return res.status(304).end();
 		const haveVersion = String(req.get("X-Eaglercraft-Have-Version") || "").trim();
@@ -7104,7 +7194,7 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 			if (chain) {
 				res.set("X-Eaglercraft-Delta-Chain", "1");
 				res.set("X-Eaglercraft-Version", version);
-				res.set("X-Eaglercraft-Updated-At", meta.updatedAt || stat.mtime.toISOString());
+				res.set("X-Eaglercraft-Updated-At", updatedAt);
 				return res.json({
 					deltaChain: true,
 					baseVersion: haveVersion,
@@ -7114,12 +7204,15 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 			}
 		}
 		res.type("application/json");
-		res.sendFile(file, (err) => {
-			if (!err || res.headersSent) return;
-			try {
-				res.status(500).json({ error: "snapshot-read", message: err.message });
-			} catch {}
-		});
+		res.set("Vary", "Accept-Encoding");
+		if (/\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""))) {
+			scheduleEaglerGzip(entry);
+			if (entry.gzip) {
+				res.set("Content-Encoding", "gzip");
+				return res.send(entry.gzip);
+			}
+		}
+		res.send(entry.raw);
 	} catch (err) {
 		try {
 			res.status(500).json({ error: "snapshot-read", message: err.message });
@@ -7141,7 +7234,8 @@ async function writeEaglerSnapshot(file, snapshot, savedBy) {
 	// así su hash local coincide con el del servidor y puede usar deltas.
 	const normalized = normalizeSnapshot(snapshot);
 	const payload = JSON.stringify(normalized);
-	if (Buffer.byteLength(payload) > 60 * 1024 * 1024) {
+	const size = Buffer.byteLength(payload);
+	if (size > 60 * 1024 * 1024) {
 		const err = new Error("snapshot-too-large");
 		err.status = 413;
 		throw err;
@@ -7149,27 +7243,33 @@ async function writeEaglerSnapshot(file, snapshot, savedBy) {
 	const nextVersion = snapshotVersion(normalized);
 	const tmp = file + ".tmp";
 	await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
-	// La copia de seguridad completa es cara (18 MB): basta con refrescarla
-	// de vez en cuando, no en cada autoguardado.
-	try {
-		const bak = file + ".bak";
-		let backup = true;
-		try {
-			const stat = await fs.promises.stat(bak);
-			backup = Date.now() - stat.mtimeMs > 10 * 60 * 1000;
-		} catch {}
-		if (backup && fs.existsSync(file)) await fs.promises.copyFile(file, bak);
-	} catch {}
 	await fs.promises.rename(tmp, file);
 	const now = new Date().toISOString();
 	const meta = {
 		version: nextVersion,
 		updatedAt: now,
 		savedBy: String(savedBy || "").slice(0, 80),
-		size: Buffer.byteLength(payload),
+		size,
 	};
 	await fs.promises.writeFile(snapshotMetaFile(file), JSON.stringify(meta), { mode: 0o600 });
-	return { version: nextVersion, updatedAt: now, size: meta.size, snapshot: normalized };
+	let stat = { mtimeMs: Date.now(), size };
+	try {
+		stat = await fs.promises.stat(file);
+	} catch {}
+	setEaglerCacheEntry(file, stat, normalized, payload, { ...meta }, nextVersion);
+	// La copia de seguridad completa es cara (18 MB): se hace en segundo plano
+	// y como mucho cada 10 minutos.
+	setTimeout(() => {
+		const bak = file + ".bak";
+		fs.promises
+			.stat(bak)
+			.then((bakStat) => {
+				if (Date.now() - bakStat.mtimeMs <= 10 * 60 * 1000) return null;
+				return fs.promises.copyFile(file, bak);
+			})
+			.catch(() => fs.promises.copyFile(file, bak).catch(() => {}));
+	}, 500);
+	return { version: nextVersion, updatedAt: now, size, snapshot: normalized };
 }
 
 async function handleEaglerSnapshotDelta(req, res) {
@@ -7192,21 +7292,23 @@ async function handleEaglerSnapshotDelta(req, res) {
 				res.set("X-Eaglercraft-Version", "");
 				return res.status(409).json({ error: "conflict", version: "" });
 			}
-			const raw = await fs.promises.readFile(file, "utf8");
-			let current;
-			try {
-				current = JSON.parse(raw);
-			} catch {
+			const entry = await readEaglerSnapshotCached(file);
+			if (!entry || entry.empty) {
+				res.set("X-Eaglercraft-Version", "");
+				return res.status(409).json({ error: "conflict", version: "" });
+			}
+			if (entry.corrupt) {
 				return res.status(500).json({ error: "snapshot-corrupt" });
 			}
-			const meta = readSnapshotMeta(file) || {};
-			const currentVersion = meta.version || snapshotVersion(current);
+			const current = entry.snapshot;
+			const currentVersion = entry.version;
+			const meta = entry.meta;
 			if (!base || base !== currentVersion) {
 				res.set("X-Eaglercraft-Version", currentVersion);
 				return res.status(409).json({
 					error: "conflict",
 					version: currentVersion,
-					updatedAt: snapshotUpdatedAt(file, meta),
+					updatedAt: meta.updatedAt || "",
 				});
 			}
 			if (delta.db !== current.db) {
@@ -7223,13 +7325,22 @@ async function handleEaglerSnapshotDelta(req, res) {
 			if (!hasWorldFiles(result.snapshot)) {
 				return res.status(400).json({ error: "invalid-snapshot" });
 			}
-			const version = snapshotVersion(result.snapshot);
 			const written = await writeEaglerSnapshot(
 				file,
 				result.snapshot,
 				req.get("X-Eaglercraft-Client"),
 			);
-			await rememberEaglerDelta(current, currentVersion, written.snapshot, written.version);
+			// El propio delta del cliente ES la diferencia entre versiones:
+			// no hace falta recalcularla recorriendo 18 MB. Se escribe en
+			// segundo plano para responder cuanto antes.
+			setTimeout(() => {
+				recordEaglerDelta(
+					currentVersion,
+					written.version,
+					Array.isArray(delta.puts) ? delta.puts : [],
+					Array.isArray(delta.deletes) ? delta.deletes : [],
+				).catch(() => {});
+			}, 0);
 			res.set("X-Eaglercraft-Version", written.version);
 			res.set("X-Eaglercraft-Updated-At", written.updatedAt);
 			res.json({ ok: true, delta: true, version: written.version, updatedAt: written.updatedAt });
@@ -7254,11 +7365,13 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 		return res.status(400).json({ error: "invalid-snapshot" });
 	}
 	let version;
+	let normalized = snapshot;
 	try {
 		if (!hasWorldFiles(snapshot)) {
 			return res.status(400).json({ error: "invalid-snapshot" });
 		}
-		version = snapshotVersion(snapshot);
+		normalized = normalizeSnapshot(snapshot);
+		version = snapshotVersion(normalized);
 	} catch {
 		return res.status(400).json({ error: "invalid-snapshot" });
 	}
@@ -7274,15 +7387,15 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 
 		await withEaglerSnapshotLock(async () => {
 			let currentVersion = "";
-			let currentMeta = readSnapshotMeta(file);
-			if (currentMeta?.version && fs.existsSync(file)) {
-				currentVersion = currentMeta.version;
-			} else if (fs.existsSync(file)) {
-				try {
-					const raw = await fs.promises.readFile(file, "utf8");
-					currentVersion = snapshotVersion(JSON.parse(raw));
-					currentMeta = readSnapshotMeta(file);
-				} catch {}
+			let currentMeta = null;
+			let previousSnapshot = null;
+			if (fs.existsSync(file)) {
+				const entry = await readEaglerSnapshotCached(file);
+				if (entry && !entry.empty && !entry.corrupt) {
+					currentVersion = entry.version;
+					currentMeta = entry.meta;
+					previousSnapshot = entry.snapshot;
+				}
 			}
 
 			if (currentVersion && currentVersion === version) {
@@ -7291,7 +7404,7 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 					ok: true,
 					unchanged: true,
 					version,
-					updatedAt: snapshotUpdatedAt(file, currentMeta),
+					updatedAt: currentMeta?.updatedAt || snapshotUpdatedAt(file, currentMeta),
 				});
 			}
 
@@ -7305,29 +7418,23 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 				return res.status(409).json({
 					error: "conflict",
 					version: currentVersion,
-					updatedAt: snapshotUpdatedAt(file, currentMeta),
+					updatedAt: currentMeta?.updatedAt || snapshotUpdatedAt(file, currentMeta),
 				});
 			}
 
 			console.log(
 				"[eaglercraft] snapshot POST",
 				req.user.username,
-				snapshot.stores.reduce((total, store) => total + (store.records?.length || 0), 0),
+				normalized.stores.reduce((total, store) => total + (store.records?.length || 0), 0),
 				"registros",
 			);
-			let previousSnapshot = null;
-			if (currentVersion && fs.existsSync(file)) {
-				try {
-					previousSnapshot = JSON.parse(await fs.promises.readFile(file, "utf8"));
-				} catch {}
-			}
 			const written = await writeEaglerSnapshot(
 				file,
-				snapshot,
+				normalized,
 				req.get("X-Eaglercraft-Client"),
 			);
 			if (previousSnapshot) {
-				await rememberEaglerDelta(
+				recordEaglerDiffInBackground(
 					previousSnapshot,
 					currentVersion,
 					written.snapshot,

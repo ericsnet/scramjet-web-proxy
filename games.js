@@ -182,7 +182,7 @@ export const GAMES = Object.freeze({
 		subtitle: "Minecraft 1.8.8 con /fly y mundos persistentes",
 		description:
 			"Juega tus mundos de singleplayer desde cualquier cuenta o dispositivo, vuela con /fly y entra al servidor comunitario en multijugador.",
-		path: "/games/vendor/eaglercraft-fly/index.html?v=12",
+		path: "/games/vendor/eaglercraft-fly/index.html?v=15",
 		aspect: "16 / 9",
 		metric: "none",
 		higherIsBetter: true,

@@ -31,11 +31,21 @@
 	let uploadTimer = null;
 	let deltasSinceFull = 0;
 	const trackedChanges = new Map();
+	const UNSAVED_KEY = "eaglercraft-cloud-unsaved";
+	let suppressTracking = false;
+
+	function setUnsaved(value) {
+		try {
+			if (value) localStorage.setItem(UNSAVED_KEY, "1");
+			else localStorage.removeItem(UNSAVED_KEY);
+		} catch {}
+	}
 
 	function markLocalDirty() {
 		localDirty = true;
 		dirtyGeneration += 1;
 		lastWriteAt = Date.now();
+		setUnsaved(true);
 		scheduleUpload();
 	}
 
@@ -56,6 +66,7 @@
 	}
 
 	function trackChange(dbName, storeName, kind, key) {
+		if (suppressTracking) return;
 		if (dbName !== DB_NAME) {
 			if (dbName === OLD_DB_NAME) {
 				deltaOpaque = true;
@@ -631,28 +642,35 @@
 	// de 3500 registros de golpe congelaba el juego varios segundos.
 	async function restoreInPlace(db, prepared) {
 		const CHUNK = 200;
-		for (const store of prepared) {
-			const total = store.records.length;
-			const chunks = Math.max(1, Math.ceil(total / CHUNK));
-			for (let chunk = 0; chunk < chunks; chunk++) {
-				const tx = db.transaction(store.name, "readwrite");
-				const objectStore = tx.objectStore(store.name);
-				if (chunk === 0) objectStore.clear();
-				const slice = store.records.slice(chunk * CHUNK, (chunk + 1) * CHUNK);
-				for (const record of slice) {
-					try {
-						if (store.keyPath === null || store.keyPath === undefined) {
-							objectStore.put(record.value, record.key);
-						} else {
-							objectStore.put(record.value);
+		suppressTracking = true;
+		try {
+			for (const store of prepared) {
+				const total = store.records.length;
+				const chunks = Math.max(1, Math.ceil(total / CHUNK));
+				for (let chunk = 0; chunk < chunks; chunk++) {
+					const tx = db.transaction(store.name, "readwrite");
+					const objectStore = tx.objectStore(store.name);
+					if (chunk === 0) objectStore.clear();
+					const slice = store.records.slice(chunk * CHUNK, (chunk + 1) * CHUNK);
+					for (const record of slice) {
+						try {
+							const key = record.key !== undefined ? decode(record.key) : undefined;
+							const value = decode(record.value);
+							if (store.keyPath === null || store.keyPath === undefined) {
+								objectStore.put(value, key);
+							} else {
+								objectStore.put(value);
+							}
+						} catch (err) {
+							console.warn("[eaglercraft-cloud] registro omitido", err);
 						}
-					} catch (err) {
-						console.warn("[eaglercraft-cloud] registro omitido", err);
 					}
+					await transactionDone(tx);
+					await yieldToMain();
 				}
-				await transactionDone(tx);
-				await yieldToMain();
 			}
+		} finally {
+			suppressTracking = false;
 		}
 	}
 
@@ -666,16 +684,20 @@
 		) {
 			return false;
 		}
-		// Decodificar todo antes de tocar la copia local: si el snapshot esta
-		// corrupto no queremos dejar al jugador sin su mundo actual.
+		// Se validan las estructuras antes de tocar la copia local; la
+		// decodificación base64 se hace por trozos para no bloquear el hilo.
 		const prepared = [];
 		for (const store of data.stores) {
-			if (!store || typeof store.name !== "string") return false;
-			const records = [];
-			for (const record of store.records || []) {
-				records.push({ key: decode(record.key), value: decode(record.value) });
+			if (!store || typeof store.name !== "string" || !Array.isArray(store.records)) {
+				return false;
 			}
-			prepared.push({ ...store, records });
+			prepared.push({
+				name: store.name,
+				keyPath: store.keyPath,
+				autoIncrement: !!store.autoIncrement,
+				indexes: Array.isArray(store.indexes) ? store.indexes : [],
+				records: store.records,
+			});
 		}
 		// Si la base ya existe con el mismo esquema se sobrescribe en sitio:
 		// borrar la base con el juego abierto puede dejarlo bloqueado.
@@ -725,9 +747,13 @@
 
 	// Aplica una cadena de deltas del servidor sobre la copia local sin
 	// borrarla ni reescribir los miles de registros que no han cambiado.
-	async function applyRemoteDeltas(deltas) {
+	async function applyRemoteDeltas(deltas, skipKeys = null) {
 		const db = await openExisting(DB_NAME);
 		if (!db) return false;
+		const skipped = (storeName, rawKey) =>
+			skipKeys && skipKeys.has(storeName + "\u0000" + keyId(rawKey));
+		const wasSuppressed = suppressTracking;
+		suppressTracking = true;
 		try {
 			for (const delta of deltas) {
 				if (!delta || !Array.isArray(delta.puts) || !Array.isArray(delta.deletes)) {
@@ -754,16 +780,20 @@
 					if (!db.objectStoreNames.contains(storeName)) return false;
 					const tx = db.transaction(storeName, "readwrite");
 					const store = tx.objectStore(storeName);
-					for (const key of changes.deletes) {
+					for (const encodedKey of changes.deletes) {
 						try {
-							store.delete(decode(key));
+							const rawKey = decode(encodedKey);
+							if (skipped(storeName, rawKey)) continue;
+							store.delete(rawKey);
 						} catch {}
 					}
 					for (const record of changes.puts) {
 						try {
+							const rawKey = decode(record.key);
+							if (skipped(storeName, rawKey)) continue;
 							const value = decode(record.value);
 							if (store.keyPath === null || store.keyPath === undefined) {
-								store.put(value, decode(record.key));
+								store.put(value, rawKey);
 							} else {
 								store.put(value);
 							}
@@ -780,6 +810,7 @@
 			console.warn("[eaglercraft-cloud] no se pudo aplicar el delta remoto", err);
 			return false;
 		} finally {
+			suppressTracking = wasSuppressed;
 			db.close();
 		}
 	}
@@ -868,7 +899,25 @@
 					localStorage.setItem("eaglercraft-cloud-owner", result.user);
 				} catch {}
 			}
-			const local = (await databaseExists(DB_NAME)) ? await snapshot() : null;
+			const hasLocal = await databaseExists(DB_NAME);
+			let unsaved = false;
+			try {
+				unsaved = localStorage.getItem(UNSAVED_KEY) === "1";
+			} catch {}
+			if (hasLocal && !unsaved) {
+				// La copia local ya estaba sincronizada con esta misma versión:
+				// no hace falta leer ni hashear 18 MB en cada carga.
+				lastHash = serverVersion;
+				lastSyncedHash = serverVersion;
+				localDirty = false;
+				deltaReady = true;
+				deltaOpaque = false;
+				trackedChanges.clear();
+				setUnsaved(false);
+				writeSyncedHash(currentUser, serverVersion);
+				return true;
+			}
+			const local = hasLocal ? await snapshot() : null;
 			if (local) {
 				const localDigest = await versionOf(local);
 				lastSyncedHash = serverVersion;
@@ -876,6 +925,7 @@
 					lastHash = localDigest;
 					localDirty = false;
 					deltaReady = true;
+					setUnsaved(false);
 					writeSyncedHash(currentUser, serverVersion);
 					return true;
 				}
@@ -891,13 +941,18 @@
 		}
 		if (result?.chain) {
 			// El servidor nos manda solo los registros que cambiaron desde
-			// nuestra versión. Solo se aplica si la copia local está limpia.
+			// nuestra versión. Si la copia local estaba limpia (hash guardado
+			// y sin cambios pendientes) se aplica directamente sin leer ni
+			// hashear los 18 MB.
 			currentUser = result.user || "";
 			serverVersion = result.version || "";
-			const local = (await databaseExists(DB_NAME)) ? await snapshot() : null;
+			const hasLocal = await databaseExists(DB_NAME);
 			const synced = readSyncedHash(currentUser);
-			const localDigest = local ? await versionOf(local) : "";
-			if (local && synced && localDigest === synced) {
+			let unsaved = false;
+			try {
+				unsaved = localStorage.getItem(UNSAVED_KEY) === "1";
+			} catch {}
+			if (hasLocal && synced && !unsaved) {
 				legacyMigrationAllowed = true;
 				if (await applyRemoteDeltas(result.chain.deltas)) {
 					lastHash = "";
@@ -908,6 +963,7 @@
 					trackedChanges.clear();
 					deltaOpaque = false;
 					conflict = false;
+					setUnsaved(false);
 					writeSyncedHash(currentUser, serverVersion);
 					if (uploadTimer) {
 						clearTimeout(uploadTimer);
@@ -930,6 +986,7 @@
 							trackedChanges.clear();
 							deltaOpaque = false;
 							conflict = false;
+							setUnsaved(false);
 							writeSyncedHash(currentUser, serverVersion);
 							console.info("[eaglercraft-cloud] mundo restaurado tras fallo del delta");
 							return true;
@@ -985,6 +1042,9 @@
 				lastSyncedHash = serverDigest;
 				localDirty = false;
 				deltaReady = true;
+				trackedChanges.clear();
+				deltaOpaque = false;
+				setUnsaved(false);
 				writeSyncedHash(currentUser, serverDigest);
 				await cleanupLegacyDbs();
 				console.info("[eaglercraft-cloud] mundo restaurado");
@@ -1004,6 +1064,7 @@
 			deltaReady = true;
 			trackedChanges.clear();
 			deltaOpaque = false;
+			setUnsaved(false);
 			writeSyncedHash(currentUser, serverDigest);
 			return true;
 		}
@@ -1024,6 +1085,7 @@
 				deltaReady = true;
 				trackedChanges.clear();
 				deltaOpaque = false;
+				setUnsaved(false);
 				writeSyncedHash(currentUser, serverDigest);
 				await cleanupLegacyDbs();
 				console.info("[eaglercraft-cloud] cambios del servidor aplicados");
@@ -1075,7 +1137,10 @@
 			lastSyncedHash = serverDigest;
 			localDirty = mergedDigest !== serverDigest;
 			deltaReady = mergedDigest === serverDigest;
-			if (mergedDigest === serverDigest) writeSyncedHash(currentUser, serverDigest);
+			if (mergedDigest === serverDigest) {
+				setUnsaved(false);
+				writeSyncedHash(currentUser, serverDigest);
+			}
 			await cleanupLegacyDbs();
 			console.info(
 				mergedDigest === serverDigest
@@ -1260,26 +1325,47 @@
 		}
 	}
 
+	async function fetchDeltaChainFrom(fromVersion) {
+		if (!fromVersion) return null;
+		try {
+			const controller =
+				typeof AbortController !== "undefined" ? new AbortController() : null;
+			const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+			let response;
+			try {
+				response = await fetch(API, {
+					credentials: "same-origin",
+					cache: "no-store",
+					headers: { "X-Eaglercraft-Have-Version": fromVersion },
+					signal: controller ? controller.signal : undefined,
+				});
+			} finally {
+				if (timer) clearTimeout(timer);
+			}
+			if (!response.ok) return null;
+			const payload = await response.json().catch(() => null);
+			if (payload && payload.deltaChain && Array.isArray(payload.deltas)) return payload;
+			return null;
+		} catch {
+			return null;
+		}
+	}
+
+	function localTrackedKeySet() {
+		const set = new Set();
+		for (const [storeName, entry] of trackedChanges) {
+			if (entry.cleared || entry.opaque) return null;
+			for (const id of entry.puts.keys()) set.add(storeName + "\u0000" + id);
+			for (const id of entry.deletes.keys()) set.add(storeName + "\u0000" + id);
+		}
+		return set;
+	}
+
 	async function upload(force, options = {}) {
 		if (!enabled || uploading) return;
 		if (conflict && !options.force) {
 			if (force) notify("conflict");
 			return;
-		}
-		// Si la copia local estaba "sucia" pero ya coincide con el
-		// servidor, no hace falta subir nada: se marca limpia.
-		if (!force && !options.force && localDirty && lastSyncedHash && serverVersion === lastSyncedHash) {
-			const local = await snapshot();
-			const digest = local ? await versionOf(local) : "";
-			if (digest && digest === serverVersion) {
-				lastHash = digest;
-				localDirty = false;
-				deltaReady = true;
-				trackedChanges.clear();
-				deltaOpaque = false;
-				writeSyncedHash(currentUser, digest);
-				return;
-			}
 		}
 		if (!force && !options.force && !localDirty) return;
 		if (
@@ -1300,12 +1386,18 @@
 				!deltaOpaque &&
 				trackedChanges.size
 			) {
-				const delta = await collectDelta();
-				if (delta) {
+				// Reintenta si otro dispositivo guardó mientras tanto: aplica
+				// el delta remoto sobre lo que no hemos tocado y reenvía el
+				// nuestro. Así varias personas pueden jugar a la vez sin
+				// conflictos constantes.
+				for (let attempt = 0; attempt < 4; attempt++) {
+					const delta = await collectDelta();
+					if (!delta) break;
 					if (!delta.puts.length && !delta.deletes.length) {
 						if (dirtyGeneration === generation) {
 							trackedChanges.clear();
 							localDirty = false;
+							setUnsaved(false);
 						}
 						return;
 					}
@@ -1322,23 +1414,23 @@
 						if (dirtyGeneration === generation) {
 							trackedChanges.clear();
 							localDirty = false;
+							setUnsaved(false);
 						}
 						writeSyncedHash(currentUser, serverVersion);
 						notify("saved", { at: Date.now() });
-						// Cada cierto número de deltas se comprueba la copia
-						// completa: si el juego escribió algo que no pudimos
-						// seguir, se reconcilia con una subida completa.
-						deltasSinceFull += 1;
-						if (deltasSinceFull >= 10) {
-							deltaReady = false;
-							localDirty = true;
-							scheduleUpload();
-						}
 						return;
 					}
 					if (response.status === 409) {
-						conflict = true;
 						const info = await response.json().catch(() => ({}));
+						const skip = localTrackedKeySet();
+						const chain = skip ? await fetchDeltaChainFrom(serverVersion) : null;
+						if (chain && (await applyRemoteDeltas(chain.deltas, skip))) {
+							serverVersion = chain.version || serverVersion;
+							lastSyncedHash = serverVersion;
+							writeSyncedHash(currentUser, serverVersion);
+							continue;
+						}
+						conflict = true;
 						if (info.version) serverVersion = info.version;
 						notify("conflict", { at: Date.parse(info.updatedAt) || null });
 						return;
@@ -1351,6 +1443,7 @@
 					// El servidor no pudo aplicar el delta (esquema distinto):
 					// se manda la copia completa.
 					deltaReady = false;
+					break;
 				}
 			}
 			let data = await snapshot();
@@ -1370,8 +1463,10 @@
 				lastSyncedHash = digest;
 				localDirty = false;
 				deltaReady = true;
-				deltasSinceFull = 0;
-				if (dirtyGeneration === generation) trackedChanges.clear();
+				if (dirtyGeneration === generation) {
+					trackedChanges.clear();
+					setUnsaved(false);
+				}
 				writeSyncedHash(currentUser, digest);
 				return;
 			}
@@ -1379,6 +1474,7 @@
 				if (dirtyGeneration === generation) {
 					trackedChanges.clear();
 					localDirty = false;
+					setUnsaved(false);
 				}
 				return;
 			}
@@ -1428,16 +1524,16 @@
 				if (result.version) serverVersion = result.version;
 				remoteNoticeVersion = "";
 				lastHash = digest;
-				lastSyncedHash = digest;
+				lastSyncedHash = serverVersion || digest;
 				conflict = false;
 				deltaReady = true;
 				deltaOpaque = false;
-				deltasSinceFull = 0;
 				if (dirtyGeneration === generation) {
 					trackedChanges.clear();
 					localDirty = false;
+					setUnsaved(false);
 				}
-				writeSyncedHash(currentUser, digest);
+				writeSyncedHash(currentUser, serverVersion || digest);
 				notify("saved", { at: Date.now() });
 			} else {
 				if (response.status === 401 || response.status === 403) enabled = false;
@@ -1485,6 +1581,7 @@
 						deltaReady = true;
 						trackedChanges.clear();
 						deltaOpaque = false;
+						setUnsaved(false);
 						writeSyncedHash(currentUser, serverVersion);
 						remoteNoticeVersion = "";
 						notify("saved", { at: Date.parse(meta.updatedAt) || Date.now() });
@@ -1502,14 +1599,10 @@
 				}
 				return;
 			}
-			// Hay cambios locales y el servidor también cambió desde la última
-			// sincronización. No se serializa toda la biblioteca aquí: se avisa
-			// una vez y el siguiente guardado resolverá el conflicto o subirá
-			// su delta.
-			if (remoteNoticeVersion !== meta.version) {
-				remoteNoticeVersion = meta.version;
-				notify("conflict", { at: Date.parse(meta.updatedAt) || null });
-			}
+			// Hay cambios locales y el servidor también cambió. No se avisa de
+			// conflicto preventivamente: el siguiente guardado fusiona ambos
+			// cambios automáticamente si no chocan en el mismo fichero.
+			scheduleUpload();
 		} catch {} finally {
 			checkingRemote = false;
 		}
@@ -1572,6 +1665,7 @@
 		deltaOpaque = false;
 		trackedChanges.clear();
 		conflict = false;
+		setUnsaved(false);
 		writeSyncedHash(currentUser, digest);
 		await cleanupLegacyDbs();
 		notify("saved", { at: Date.now() });
