@@ -1678,15 +1678,7 @@ function isChatModerator(user) {
 }
 
 function chatOnlineCount() {
-	const cutoff = Date.now() - 5 * 60 * 1000;
-	const users = new Set();
-	for (const session of listSessions()) {
-		const seen = new Date(session.lastActiveAt || session.lastSeenAt).getTime();
-		if (Number.isFinite(seen) && seen >= cutoff) {
-			users.add(String(session.username).toLowerCase());
-		}
-	}
-	return users.size;
+	return liveOnlineUsers().length;
 }
 
 let chatMetaCache = { at: 0, map: new Map() };
@@ -2081,6 +2073,7 @@ function registerSessionStream(username, sessionId, res) {
 	}
 	const entry = { key, sessionId, res };
 	set.add(entry);
+	schedulePresenceBroadcast();
 	return entry;
 }
 
@@ -2089,6 +2082,7 @@ function removeSessionStream(entry) {
 	if (!set) return;
 	set.delete(entry);
 	if (!set.size) sessionStreams.delete(entry.key);
+	schedulePresenceBroadcast();
 }
 
 function sendUserEvent(username, event, data) {
@@ -2114,7 +2108,7 @@ function sendUserEvent(username, event, data) {
 }
 
 const SCREEN_WATCH_OFFLINE_MS = 20_000;
-const SCREEN_PRESENCE_TTL_MS = 120_000;
+const SCREEN_PRESENCE_TTL_MS = 20_000;
 const screenWatches = new Map();
 const screenPresence = new Map();
 
@@ -2145,17 +2139,19 @@ function canModerateScreenRequest(req) {
 function touchScreenPresence(username, clientId = "tab", now = Date.now()) {
 	const key = String(username || "").toLowerCase();
 	if (!key) return;
+	const id = String(clientId || "tab").slice(0, 80) || "tab";
 	let tabs = screenPresence.get(key);
+	const isNew = !tabs || !tabs.has(id);
 	if (!tabs) {
 		tabs = new Map();
 		screenPresence.set(key, tabs);
 	}
-	const id = String(clientId || "tab").slice(0, 80) || "tab";
 	tabs.set(id, now);
 	for (const [tabId, at] of tabs) {
 		if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
 	}
 	if (!tabs.size) screenPresence.delete(key);
+	if (isNew) schedulePresenceBroadcast();
 }
 
 function leaveScreenPresence(username, clientId = "", now = Date.now()) {
@@ -2163,12 +2159,14 @@ function leaveScreenPresence(username, clientId = "", now = Date.now()) {
 	const tabs = screenPresence.get(key);
 	if (!tabs) return;
 	const id = String(clientId || "").slice(0, 80);
+	const had = id ? tabs.has(id) : tabs.size > 0;
 	if (id) tabs.delete(id);
 	else tabs.clear();
 	for (const [tabId, at] of tabs) {
 		if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
 	}
 	if (!tabs.size) screenPresence.delete(key);
+	if (had) schedulePresenceBroadcast();
 }
 
 function isScreenTargetOnline(username, now = Date.now()) {
@@ -2261,6 +2259,74 @@ function onlineModerationUsers(excludeName, viewerUser = null) {
 		if (isScreenTargetOnline(key)) add(key);
 	}
 	return [...names.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+// Presencia en vivo: conexiones SSE abiertas, latidos de presencia recientes
+// y actividad real de los últimos 30 s. Es lo que usan "En línea" y Vigilancia.
+function liveOnlineUsers(now = Date.now()) {
+	const names = new Map();
+	const add = (name) => {
+		const key = String(name || "").toLowerCase();
+		if (!key) return;
+		const user = getUser(key);
+		if (!user || user.effectivelyBlocked) return;
+		names.set(key, user.username);
+	};
+	for (const key of sessionStreams.keys()) add(key);
+	for (const [key, tabs] of screenPresence) {
+		for (const at of tabs.values()) {
+			if (now - Number(at || 0) <= SCREEN_PRESENCE_TTL_MS) {
+				add(key);
+				break;
+			}
+		}
+	}
+	for (const session of listSessions()) {
+		const seen = new Date(session.lastActiveAt || session.lastSeenAt).getTime();
+		if (Number.isFinite(seen) && now - seen <= 30_000) add(session.username);
+	}
+	return [...names.values()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+function isUserLiveOnline(username, now = Date.now()) {
+	const key = String(username || "").toLowerCase();
+	if (!key) return false;
+	const set = sessionStreams.get(key);
+	if (set && set.size) return true;
+	const tabs = screenPresence.get(key);
+	if (tabs) {
+		for (const at of tabs.values()) {
+			if (now - Number(at || 0) <= SCREEN_PRESENCE_TTL_MS) return true;
+		}
+	}
+	for (const session of sessionsForUser(username)) {
+		const seen = new Date(session.lastActiveAt || session.lastSeenAt).getTime();
+		if (Number.isFinite(seen) && now - seen <= 30_000) return true;
+	}
+	return false;
+}
+
+let presenceBroadcastTimer = null;
+function schedulePresenceBroadcast() {
+	if (presenceBroadcastTimer) return;
+	presenceBroadcastTimer = setTimeout(() => {
+		presenceBroadcastTimer = null;
+		const frame = `event: presence-update\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`;
+		for (const set of [...sessionStreams.values()]) {
+			for (const entry of [...set]) {
+				try {
+					if (entry.res.writableEnded) throw new Error("closed");
+					entry.res.write(frame);
+				} catch {
+					try {
+						entry.res.end();
+					} catch {}
+					set.delete(entry);
+				}
+			}
+		}
+	}, 100);
+	presenceBroadcastTimer.unref?.();
 }
 
 const screenControlBuckets = new Map();
@@ -4458,15 +4524,7 @@ app.post("/api/activity", sameOrigin, (req, res) => {
 /* ------------------------------ chat interno ------------------------------ */
 
 function chatOnlineUsers() {
-	const cutoff = Date.now() - 5 * 60 * 1000;
-	const names = new Map();
-	for (const session of listSessions()) {
-		const seen = new Date(session.lastActiveAt || session.lastSeenAt).getTime();
-		if (Number.isFinite(seen) && seen >= cutoff) {
-			names.set(String(session.username).toLowerCase(), session.username);
-		}
-	}
-	return [...names.values()].sort((a, b) => a.localeCompare(b, "es"));
+	return liveOnlineUsers();
 }
 
 function chatOnlineIcons(names) {
@@ -6061,12 +6119,7 @@ app.get("/u/:username", (req, res) => {
 	if (!target) {
 		return sendHttpError(req, res, 404, "Perfil no encontrado", "Ese perfil no existe.");
 	}
-	const sessions = sessionsForUser(target.username);
-	const online = sessions.some(
-		(session) =>
-			Date.now() - new Date(session.lastActiveAt || session.lastSeenAt).getTime() <
-			5 * 60 * 1000,
-	);
+	const online = isUserLiveOnline(target.username);
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		profilePage({
@@ -8225,11 +8278,7 @@ function adminOverviewData(req) {
 	const users = hideCreatorData(req, listUsers(), (entry) => entry.username);
 	const traffic = trafficSnapshot();
 	const security = securitySummary();
-	const online = new Set(
-		sessions
-			.filter((session) => Date.now() - new Date(session.lastSeenAt).getTime() < 5 * 60 * 1000)
-			.map((session) => String(session.username).toLowerCase()),
-	).size;
+	const online = hideCreatorData(req, liveOnlineUsers(), (name) => name).length;
 	const recent = hideCreatorData(
 		req,
 		listAudit({ limit: 10 }),
@@ -8690,6 +8739,7 @@ app.post("/api/admin/security/jev/refresh", requireAdmin, sameOrigin, async (req
 
 function monitorSnapshot(req) {
 	const now = Date.now();
+	const onlineSet = new Set(liveOnlineUsers(now).map((name) => name.toLowerCase()));
 	const sessions = hideCreatorData(req, listSessions(), (session) => session.username);
 	const users = hideCreatorData(req, listUsers(), (entry) => entry.username);
 	const userMap = new Map(users.map((entry) => [entry.username.toLowerCase(), entry]));
@@ -8752,7 +8802,7 @@ function monitorSnapshot(req) {
 			canKick:
 				String(entry.username).toLowerCase() !== String(req.user.username).toLowerCase() &&
 				canManageRole(req.user.role, entry.role),
-			online: now - new Date(entry.lastActiveAt).getTime() < 5 * 60 * 1000,
+			online: onlineSet.has(String(entry.username).toLowerCase()),
 			ips: [...entry.ips].filter(Boolean).slice(0, 4),
 			sessions: entry.sessions,
 			lastSeenAt: entry.lastSeenAt,
@@ -8784,11 +8834,23 @@ function monitorSnapshot(req) {
 			gameId: entry.gameId || "",
 			at: entry.at,
 		}));
+	const liveSessionIds = new Set();
+	for (const set of sessionStreams.values()) {
+		for (const entry of set) {
+			if (entry.sessionId) liveSessionIds.add(entry.sessionId);
+		}
+	}
+	let activeSessions = liveSessionIds.size;
+	for (const entry of resultUsers) {
+		if (entry.online && !sessionStreams.has(String(entry.username).toLowerCase())) {
+			activeSessions += 1;
+		}
+	}
 	return {
 		generatedAt: new Date(now).toISOString(),
 		stats: {
 			online: resultUsers.filter((entry) => entry.online).length,
-			sessions: sessions.length,
+			sessions: activeSessions,
 			streams: wisp.length,
 			recent: recent.length,
 		},
@@ -8808,6 +8870,50 @@ app.get("/api/admin/monitor", requireAdmin, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.json(monitorSnapshot(req));
 });
+
+// Vigilancia en directo: el servidor empuja la instantánea cada segundo por
+// SSE a las pestañas de administración que la tienen abierta.
+const monitorStreams = new Set();
+
+function writeMonitorStream(entry, data) {
+	try {
+		if (entry.res.writableEnded || entry.res.destroyed) throw new Error("closed");
+		entry.res.write(`event: monitor\ndata: ${JSON.stringify(data)}\n\n`);
+	} catch {
+		monitorStreams.delete(entry);
+		try {
+			entry.res.end();
+		} catch {}
+	}
+}
+
+app.get("/api/admin/monitor/stream", requireAdmin, (req, res) => {
+	res.status(200).set({
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-store, must-revalidate",
+		Connection: "keep-alive",
+		"X-Accel-Buffering": "no",
+	});
+	if (typeof res.flushHeaders === "function") res.flushHeaders();
+	res.write("retry: 2000\n\n");
+	const entry = { req, res };
+	monitorStreams.add(entry);
+	writeMonitorStream(entry, monitorSnapshot(req));
+	const cleanup = () => monitorStreams.delete(entry);
+	req.on("close", cleanup);
+	res.on("close", cleanup);
+});
+
+setInterval(() => {
+	if (!monitorStreams.size) return;
+	for (const entry of [...monitorStreams]) {
+		try {
+			writeMonitorStream(entry, monitorSnapshot(entry.req));
+		} catch {
+			monitorStreams.delete(entry);
+		}
+	}
+}, 1000).unref();
 
 app.get("/admin/traffic", requireAdmin, (req, res) => {
 	const snapshot = trafficSnapshot();
@@ -10202,6 +10308,7 @@ app.get("/admin/groups/:id", requireStaff, (req, res) => {
 			group,
 			members,
 			sessions,
+			onlineUsers: liveOnlineUsers(),
 			activity,
 			groups: listGroups(),
 			canEditRules: isAdminRole(req.user.role),

@@ -1140,6 +1140,7 @@ export function groupPanelPage({
 	group,
 	members = [],
 	sessions = [],
+	onlineUsers = null,
 	activity = [],
 	groups = [],
 	canEditRules = false,
@@ -1148,6 +1149,9 @@ export function groupPanelPage({
 } = {}) {
 	const rules = group?.rules || {};
 	const now = Date.now();
+	const liveOnlineSet = Array.isArray(onlineUsers)
+		? new Set(onlineUsers.map((name) => String(name).toLowerCase()))
+		: null;
 	const dayLabels = [
 		[0, "D"],
 		[1, "L"],
@@ -1176,13 +1180,16 @@ export function groupPanelPage({
 		const key = String(entry.username || "").toLowerCase();
 		if (!latest.has(key)) latest.set(key, entry);
 	}
-	const onlineCount = members.filter((member) => {
-		const stats = sessionStats.get(member.username.toLowerCase());
-		return (
-			stats?.lastActiveAt &&
-			now - new Date(stats.lastActiveAt).getTime() < 5 * 60 * 1000
-		);
-	}).length;
+	const isMemberOnline = (username, stats) =>
+		liveOnlineSet
+			? liveOnlineSet.has(String(username).toLowerCase())
+			: Boolean(
+					stats?.lastActiveAt &&
+						now - new Date(stats.lastActiveAt).getTime() < 5 * 60 * 1000,
+				);
+	const onlineCount = members.filter((member) =>
+		isMemberOnline(member.username, sessionStats.get(member.username.toLowerCase())),
+	).length;
 	const schedule = rules.schedule?.enabled
 		? rules.schedule
 		: { enabled: false, days: [1, 2, 3, 4, 5], start: "08:00", end: "20:00" };
@@ -1210,9 +1217,7 @@ export function groupPanelPage({
 			const key = member.username.toLowerCase();
 			const stats = sessionStats.get(key);
 			const current = latest.get(key);
-			const online =
-				stats?.lastActiveAt &&
-				now - new Date(stats.lastActiveAt).getTime() < 5 * 60 * 1000;
+			const online = isMemberOnline(member.username, stats);
 			const manageable =
 				member.username.toLowerCase() !== user.username.toLowerCase() &&
 				canManageRole(user.role, member.role);
@@ -6009,7 +6014,7 @@ export function monitorPage({ user, snapshot = {} } = {}) {
 ${adminTabs("monitor", user.role)}
 <div class="card">
   <div class="traffic-head">
-    <div><h1>Vigilancia</h1><p class="muted">Quién está usando el proxy ahora, qué webs visita y qué juegos está jugando. Se actualiza automáticamente.</p></div>
+    <div><h1>Vigilancia</h1><p class="muted">Quién está usando el proxy ahora, qué webs visita y qué juegos está jugando. Se actualiza en directo.</p></div>
     <span class="traffic-live"><i></i> En directo</span>
   </div>
   <div class="stats">
@@ -6027,7 +6032,7 @@ ${adminTabs("monitor", user.role)}
   <div class="scroll"><table class="monitor-recent"><thead><tr><th>Hora</th><th>Usuario</th><th>Web / búsqueda</th></tr></thead><tbody id="monitor-recent-body">${recent.map(recentRow).join("") || '<tr><td colspan="3" class="empty">Sin actividad reciente.</td></tr>'}</tbody></table></div>
   <p class="hint" id="monitor-updated">Actualizado: ${esc(fmtDate(snapshot.generatedAt || new Date().toISOString()))}</p>
 </div>
-<script src="/monitor.js?v=20261214a" defer></script>`;
+<script src="/monitor.js?v=20261218a" defer></script>`;
 	return shell("Vigilancia · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 

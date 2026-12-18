@@ -1455,6 +1455,9 @@
 			watchStream.markDirty?.();
 			void watchStream.send();
 		};
+		window.addEventListener("inici:presence-update", () => {
+			if (canModerate) void refreshUsers();
+		});
 		window.addEventListener("focus", () => {
 			kick();
 			void pollPresence();

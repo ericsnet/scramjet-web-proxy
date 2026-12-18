@@ -4,6 +4,9 @@
 	const currentUser = String(usersBox.dataset.currentUser || "").toLowerCase();
 	let inFlight = false;
 	let stopped = false;
+	let source = null;
+	let fallbackTimer = 0;
+	let lastRender = 0;
 
 	const esc = (value) =>
 		String(value ?? "")
@@ -155,9 +158,64 @@
 		setTimeout(refresh, 350);
 	});
 
+	function startFallback() {
+		if (fallbackTimer) return;
+		fallbackTimer = setInterval(refresh, 3000);
+	}
+	function stopFallback() {
+		if (!fallbackTimer) return;
+		clearInterval(fallbackTimer);
+		fallbackTimer = 0;
+	}
+	function startStream() {
+		if (stopped || !("EventSource" in window)) {
+			startFallback();
+			return;
+		}
+		try {
+			source?.close();
+		} catch {}
+		try {
+			source = new EventSource("/api/admin/monitor/stream");
+		} catch {
+			startFallback();
+			return;
+		}
+		source.addEventListener("monitor", (event) => {
+			try {
+				update(JSON.parse(event.data));
+				lastRender = Date.now();
+			} catch {}
+		});
+		source.onopen = () => stopFallback();
+		source.onerror = () => {
+			// EventSource reconecta solo; mientras tanto, respaldo por polling.
+			if (!source || source.readyState === 2) {
+				try {
+					source?.close();
+				} catch {}
+				source = null;
+				setTimeout(startStream, 2500);
+			}
+			startFallback();
+		};
+	}
+
 	document.addEventListener("visibilitychange", () => {
-		if (!document.hidden) refresh();
+		if (document.hidden) return;
+		refresh();
+		if (!source) startStream();
+	});
+	window.addEventListener("pagehide", () => {
+		try {
+			source?.close();
+		} catch {}
+		source = null;
+		stopFallback();
+	});
+	window.addEventListener("pageshow", () => {
+		if (!source) startStream();
 	});
 	refresh();
-	setInterval(refresh, 3000);
+	startStream();
 })();

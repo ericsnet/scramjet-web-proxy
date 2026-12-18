@@ -3958,6 +3958,13 @@
 			refreshChannels();
 		}, 160);
 	});
+	window.addEventListener("inici:presence-update", () => {
+		clearTimeout(realtimeRefreshTimer);
+		realtimeRefreshTimer = setTimeout(() => {
+			refresh();
+			refreshChannels();
+		}, 60);
+	});
 	window.addEventListener("inici:chat-channel-removed", (event) => {
 		const detail = event.detail || {};
 		if (!detail.channelId) return;

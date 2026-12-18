@@ -75,6 +75,7 @@
 			window.dispatchEvent(new CustomEvent("inici:chat-channel-removed", { detail }));
 		});
 		for (const name of [
+			"presence-update",
 			"screen-watch",
 			"screen-watch-stop",
 			"screen-watch-ended",
