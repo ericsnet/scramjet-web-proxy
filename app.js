@@ -745,11 +745,24 @@ app.use((req, res, next) => {
 // Las cuentas de prueba nunca entran en las rutas reales: se atienden en un
 // sandbox en memoria antes de los parsers de cuerpo y de cualquier acceso a
 // datos. Solo se dejan pasar logout, healthz y el favicon estático.
+const SANDBOX_ASSET_PREFIXES = ["/css/", "/island/", "/fonts/", "/games/vendor/", "/games/thumbs/", "/vendor/"];
+function isSandboxAssetPath(pathname) {
+	const value = String(pathname || "");
+	if (SANDBOX_ASSET_PREFIXES.some((prefix) => value.startsWith(prefix))) return true;
+	return /\.(?:js|css|png|jpe?g|gif|webp|svg|ico|woff2?)$/i.test(value) && !value.startsWith("/api/");
+}
+function isSandboxPassthroughPath(pathname) {
+	return isSandboxAssetPath(pathname) || pathname === "/" || pathname === "/index.html";
+}
 app.use((req, res, next) => {
 	const testUsername = activeTestSession(req);
 	if (!testUsername) return next();
 	if (!isAllowedHost(hostName(req))) {
 		return res.status(421).type("text/plain").send("Destino no válido");
+	}
+	if ((req.method === "GET" || req.method === "HEAD") && isSandboxPassthroughPath(req.path)) {
+		req._testUser = testUsername;
+		return next();
 	}
 	if (
 		req.path === "/logout" ||
@@ -1473,6 +1486,12 @@ function requireAuth(req, res, next) {
 
 	if (session.testUser) {
 		req.user = session;
+		if (
+			(req.method === "GET" || req.method === "HEAD") &&
+			isSandboxPassthroughPath(req.path)
+		) {
+			return next();
+		}
 		return handleSandboxRequest(req, res, {
 			user: {
 				username: session.username,

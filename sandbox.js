@@ -1,4 +1,47 @@
 import { isAdminRole, isReportsRole, isStaffRole, hasRole, ROLE_LABELS } from "./roles.js";
+import {
+	accountPage,
+	activityPage,
+	adminLogsPage,
+	adminPage,
+	adminReportDetailPage,
+	adminReportsPage,
+	agendaPage,
+	announcementsPage,
+	auditPage,
+	bookmarksPage,
+	chatPage,
+	concursoPage,
+	errorPage,
+	gamePage,
+	gamesPage,
+	groupOnboardingPage,
+	groupPanelPage,
+	historyPage,
+	invitesPage,
+	localifyPage,
+	monitorPage,
+	overviewPage,
+	profilePage,
+	reportsPage,
+	requestsPage,
+	schedulesPage,
+	securityAlertPage,
+	securityPage,
+	sessionsPage,
+	settingsPage,
+	specialistWorkspacePage,
+	systemFilesPage,
+	systemPage,
+	templatesPage,
+	tokensPage,
+	trafficPage,
+	usagePage,
+	userReviewPage,
+	vaultPage,
+} from "./pages.js";
+import { getGame, listGames } from "./games.js";
+import { DEFAULTS as SETTINGS_DEFAULTS } from "./settings.js";
 
 const states = new Map();
 const MAX_STATES = 500;
@@ -215,607 +258,294 @@ function roleBadges(user) {
 	return roles.map((role) => `<span class="sb-badge role-${esc(role)}">${esc(roleName(role))}</span>`).join(" ");
 }
 
-const CSS = `
-:root{color-scheme:dark;--bg:#161513;--bg2:#12110f;--surface:#1c1a18;--surface2:#262421;--border:rgba(239,233,222,.1);--text:#efe9de;--muted:#aba398;--accent:#8fb6f0;--accent-soft:rgba(143,182,240,.14);--danger:#e88b8b;--danger-soft:rgba(232,139,139,.12);--warn:#d6a35c;--warn-soft:rgba(214,163,92,.12);--ok:#7ac697;--ok-soft:rgba(122,198,151,.12)}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
-.sb-layout{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
-.sb-side{border-right:1px solid var(--border);background:var(--bg2);padding:18px 14px;display:flex;flex-direction:column;gap:14px}
-.sb-brand{font-weight:700;letter-spacing:.01em;padding:4px 8px}
-.sb-brand small{display:block;color:var(--muted);font-weight:500;font-size:11px;margin-top:2px}
-.sb-user{border:1px solid var(--border);border-radius:12px;padding:10px;background:var(--surface)}
-.sb-user strong{display:block;font-size:14px;overflow-wrap:anywhere}
-.sb-user small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.sb-nav{display:flex;flex-direction:column;gap:2px}
-.sb-nav a{display:block;padding:8px 10px;border-radius:8px;color:var(--muted);font-size:13.5px}
-.sb-nav a:hover{background:var(--surface2);color:var(--text);text-decoration:none}
-.sb-nav a.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
-.sb-nav .grp{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em;padding:10px 10px 4px}
-.sb-main{padding:22px;min-width:0}
-.sb-wrap{max-width:1120px;margin:0 auto}
-.sb-banner{display:flex;gap:10px;align-items:flex-start;border:1px solid rgba(214,163,92,.35);background:var(--warn-soft);color:#f1d6ad;border-radius:12px;padding:11px 14px;margin-bottom:16px;font-size:13px}
-.sb-banner strong{white-space:nowrap;color:#f4dcc0}
-.sb-top{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
-.sb-top h1{margin:0;font-size:26px}
-.sb-card{border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:18px;margin-bottom:16px}
-.sb-card h2{margin:0 0 8px;font-size:18px}
-.sb-card h3{margin:14px 0 6px;font-size:15px}
-.sb-muted{color:var(--muted);font-size:13.5px}
-.sb-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:16px}
-.sb-stat{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:14px}
-.sb-stat b{display:block;font-size:24px;margin-top:2px}
-.sb-stat span{color:var(--muted);font-size:12px}
-.sb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
-.sb-badge{display:inline-block;border:1px solid var(--border);border-radius:999px;background:var(--surface2);padding:2px 8px;font-size:11.5px;color:var(--muted);white-space:nowrap}
-.sb-badge.test{border-color:rgba(214,163,92,.45);background:var(--warn-soft);color:#f1d6ad}
-.sb-badge.ok{border-color:rgba(122,198,151,.4);background:var(--ok-soft);color:#a8e2bc}
-.sb-badge.bad{border-color:rgba(232,139,139,.4);background:var(--danger-soft);color:#f1b4b4}
-.sb-badge.role-admin,.sb-badge.role-creator{border-color:rgba(143,182,240,.4);background:var(--accent-soft);color:var(--accent)}
-.sb-badge.role-moderator{border-color:rgba(122,198,151,.35);background:var(--ok-soft);color:#a8e2bc}
-.sb-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
-.sb-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);color:var(--text);padding:7px 11px;font:inherit;font-size:13px;cursor:pointer}
-.sb-btn:hover{border-color:rgba(239,233,222,.24);text-decoration:none}
-.sb-btn.primary{border-color:rgba(143,182,240,.5);background:var(--accent);color:#12110f;font-weight:600}
-.sb-btn.danger{border-color:rgba(232,139,139,.4);background:var(--danger-soft);color:var(--danger)}
-.sb-input,.sb-select,.sb-text{width:100%;border:1px solid var(--border);border-radius:8px;background:var(--bg2);color:var(--text);padding:9px 10px;font:inherit;font-size:13.5px}
-.sb-form{display:grid;gap:10px;margin-top:10px}
-.sb-form-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
-.sb-label{display:grid;gap:4px;font-size:12.5px;color:var(--muted)}
-.sb-check{display:flex;gap:8px;align-items:center;font-size:13.5px}
-.sb-table-wrap{overflow:auto;margin-top:10px}
-table.sb-table{width:100%;border-collapse:collapse;font-size:13px}
-.sb-table th,.sb-table td{border-bottom:1px solid var(--border);padding:9px 8px;text-align:left;vertical-align:top}
-.sb-table th{color:var(--muted);font-weight:600;font-size:12px}
-.sb-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
-.sb-flash{border:1px solid rgba(122,198,151,.35);background:var(--ok-soft);color:#c4ecd2;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:13px}
-.sb-warn{border:1px solid rgba(214,163,92,.35);background:var(--warn-soft);color:#f1d6ad;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13px}
-.sb-msg{border:1px solid var(--border);border-radius:10px;background:var(--bg2);padding:10px 12px;margin-top:8px}
-.sb-msg strong{font-size:13px}.sb-msg small{color:var(--muted);font-size:11.5px;margin-left:6px}.sb-msg p{margin:4px 0 0;font-size:13.5px;white-space:pre-wrap;overflow-wrap:anywhere}
-.sb-list{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13.5px}.sb-list li{margin:4px 0}
-.sb-footer{color:var(--muted);font-size:12px;margin-top:20px;text-align:center}
-@media (max-width:820px){.sb-layout{grid-template-columns:1fr}.sb-side{border-right:0;border-bottom:1px solid var(--border)}.sb-nav{flex-direction:row;flex-wrap:wrap}.sb-nav .grp{display:none}.sb-main{padding:14px}}
-`;
+const DEMO_GROUP = { id: "demo-group", name: "1rA" };
 
-function navLink(path, current, href, label) {
-	const active =
-		href === "/"
-			? current === "/"
-			: current === href || (href !== "/admin" && current.startsWith(`${href}/`));
-	return `<a href="${href}"${active ? ' class="active"' : ""}>${esc(label)}</a>`;
+function demoTodayKey(offsetDays = 0) {
+	const d = new Date();
+	d.setDate(d.getDate() + offsetDays);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function renderLayout({ user, path, title, content, flash = "" }) {
-	const roles = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role];
-	const staff = isStaffRole(roles);
-	const reports = isReportsRole(roles);
-	const nav = [
-		`<div class="grp">General</div>`,
-		navLink("/", path, "/", "Inicio"),
-		navLink("/chat", path, "/chat", "Chat"),
-		navLink("/games", path, "/games", "Juegos"),
-		navLink("/agenda", path, "/agenda", "Agenda"),
-		navLink("/history", path, "/history", "Historial"),
-		navLink("/bookmarks", path, "/bookmarks", "Favoritos"),
-		navLink("/localify", path, "/localify", "Localify"),
-		navLink("/account", path, "/account", "Mi cuenta"),
+function demoIsoToday(time = "09:00") {
+	const [h, m] = String(time).split(":").map(Number);
+	const d = new Date();
+	d.setHours(h || 9, m || 0, 0, 0);
+	return d.toISOString();
+}
+
+function demoIsoForActivity(at) {
+	const text = String(at || "");
+	const time = (text.match(/(\d{1,2}:\d{2})/) || [])[1] || "09:00";
+	const d = new Date();
+	if (/^Ayer/i.test(text)) d.setDate(d.getDate() - 1);
+	const [h, m] = time.split(":").map(Number);
+	d.setHours(h || 9, m || 0, 0, 0);
+	return d.toISOString();
+}
+
+function demoUserFull(user) {
+	return {
+		username: user.username,
+		role: user.role,
+		roles: [...(user.roles || [user.role])],
+		group: user.group || "",
+		icon: null,
+		createdAt: "2026-09-01T09:00:00.000Z",
+		lastActiveAt: new Date().toISOString(),
+		lastSeenAt: new Date().toISOString(),
+		usageOptOut: false,
+		notify: {},
+		shortcuts: [],
+		mustChangePassword: false,
+		testUser: true,
+		blocked: false,
+	};
+}
+
+function demoUsersList(user, state) {
+	const me = demoUserFull(user);
+	const rest = (state.users || []).map((entry) => ({
+		...demoUserFull({ username: entry.username, role: entry.role, roles: entry.roles, group: entry.group }),
+		blocked: !!entry.blocked,
+	}));
+	return [me, ...rest];
+}
+
+function demoGroupFor(user) {
+	return user.group ? { id: "demo-group", name: String(user.group) } : null;
+}
+
+function demoOnlineNames() {
+	return ["alumno.demo", "profesora.demo", "mod.demo"];
+}
+
+function demoChatSettings() {
+	return { chatEnabled: true, chatTitle: "Chat", chatShowOnline: true, chatAllowUserDelete: false, chatMaxLength: 1000 };
+}
+
+function demoMessageUsername(from, viewer) {
+	const map = { "Alumno Demo": "alumno.demo", "Profesora Demo": "profesora.demo", "Soporte Demo": "soporte" };
+	if (from === viewer) return viewer;
+	return map[from] || String(from || "demo").toLowerCase().replace(/\s+/g, ".");
+}
+
+function demoMappedMessages(state, user, channel = "general") {
+	return state.messages
+		.filter((message) => !channel || message.channel === channel)
+		.map((message, index) => {
+			const username = demoMessageUsername(message.from, user.username);
+			return {
+				id: message.id,
+				seq: index + 1,
+				username,
+				displayName: message.from === username ? username : message.from,
+				role: username === "mod.demo" ? "moderator" : "user",
+				icon: null,
+				text: message.text,
+				at: demoIsoToday(message.at),
+				reactions: {},
+				poll: null,
+				attachment: null,
+				bot: username === "soporte",
+				seen: { total: 1, count: 1, all: true },
+			};
+		});
+}
+
+function demoChannels(user) {
+	const names = [user.username, ...demoOnlineNames()];
+	return [
+		{ id: "general", name: "General", type: "public", unread: 0, members: names },
+		{ id: "soporte", name: "Soporte", type: "support", unread: 0, owner: user.username, support: { status: "open", node: "" } },
 	];
-	if (staff) {
-		nav.push(
-			`<div class="grp">Administración</div>`,
-			navLink("/admin", path, "/admin", "Resumen"),
-			navLink("/admin/users", path, "/admin/users", "Usuarios"),
-			navLink("/admin/security", path, "/admin/security", "Seguridad"),
-			navLink("/admin/security/review", path, "/admin/security/review", "Repaso diario"),
-			navLink("/admin/activity", path, "/admin/activity", "Actividad"),
-			navLink("/admin/audit", path, "/admin/audit", "Auditoría"),
-			navLink("/admin/sessions", path, "/admin/sessions", "Sesiones"),
-			navLink("/admin/traffic", path, "/admin/traffic", "Tráfico"),
-			navLink("/admin/settings", path, "/admin/settings", "Ajustes"),
-			navLink("/admin/system", path, "/admin/system", "Sistema"),
-		);
-	}
-	if (reports || hasRole(roles, "designer") || hasRole(roles, "pentester") || hasRole(roles, "qa")) {
-		nav.push(
-			`<div class="grp">Herramientas</div>`,
-			navLink("/reports", path, "/reports", "Informes"),
-			hasRole(roles, "designer") ? navLink("/design", path, "/design", "Diseño") : "",
-			hasRole(roles, "pentester") ? navLink("/pentest", path, "/pentest", "Pentest") : "",
-			hasRole(roles, "qa") ? navLink("/qa", path, "/qa", "QA") : "",
-		);
-	}
-	return `<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>${esc(title)} · Sandbox</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%238fb6f0'/%3E%3C/svg%3E">
-<style>${CSS}</style>
-</head>
-<body>
-<div class="sb-layout">
-  <aside class="sb-side">
-    <div class="sb-brand">Inici · Sandbox<small>Entorno de prueba aislado</small></div>
-    <div class="sb-user">
-      <strong>${esc(user.username)}</strong>
-      <small>${esc(roleName(user.role))}${user.group ? ` · ${esc(user.group)}` : ""}</small>
-      <div class="sb-actions"><span class="sb-badge test">Cuenta de prueba</span>${roleBadges({ role: user.role, roles })}</div>
-    </div>
-    <nav class="sb-nav">${nav.filter(Boolean).join("")}</nav>
-    <form method="post" action="/logout"><button class="sb-btn" type="submit">Cerrar sesión</button></form>
-    <div class="sb-muted" style="font-size:11.5px;padding:0 4px">Datos 100 % ficticios. Sin acceso a la app real.</div>
-  </aside>
-  <main class="sb-main">
-    <div class="sb-wrap">
-      <div class="sb-banner"><strong>Modo prueba aislado</strong><span>Todo lo que ves y haces aquí es ficticio. Ninguna acción puede leer ni modificar usuarios, chat, archivos, ajustes, seguridad ni ningún dato real de la aplicación.</span></div>
-      <div class="sb-top"><h1>${esc(title)}</h1><span class="sb-badge test">Sesión sandbox</span></div>
-      ${flash ? `<div class="sb-flash">${esc(flash)}</div>` : ""}
-      ${content}
-      <div class="sb-footer">Inici · Entorno de prueba · Aislamiento de datos activo</div>
-    </div>
-  </main>
-</div>
-</body>
-</html>`;
 }
 
-function renderRestricted(section) {
-	return `<div class="sb-card"><h2>Acceso restringido en modo prueba</h2><p class="sb-muted">Tu rol de prueba no tiene permiso para <strong>${esc(section)}</strong>. Recuerda que esto es una simulación: aunque intentes acceder por API o cambiando la URL, las rutas reales están bloqueadas por completo.</p><div class="sb-actions"><a class="sb-btn" href="/">Volver al inicio</a></div></div>`;
+function demoAgendaEntries(state, user) {
+	return state.agenda.map((entry, index) => ({
+		id: `demo-agenda-${index}`,
+		title: entry.title,
+		subject: entry.subject || "Demostración",
+		type: "task",
+		dueDate: demoTodayKey(),
+		dueTime: "",
+		notes: "Entrada ficticia de demostración.",
+		link: "",
+		done: 0,
+		mine: true,
+		personal: true,
+		doneable: true,
+		canDelete: true,
+		canVerify: false,
+		canSeeReports: false,
+		reports: 0,
+		reportList: [],
+		author: user.username,
+		authorRole: user.role,
+		status: "open",
+		locked: false,
+		concurso: false,
+		slug: "",
+	}));
 }
 
-function renderHome(user, state) {
-	const roles = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role];
-	return `
-<div class="sb-card">
-  <h2>Hola, ${esc(user.username)}</h2>
-  <p class="sb-muted">Estás dentro de una copia ficticia del entorno. Puedes probar la interfaz, los roles y los formularios, pero no existe conexión con datos ni servicios reales.</p>
-  <div class="sb-actions"><a class="sb-btn primary" href="/chat">Abrir chat ficticio</a><a class="sb-btn" href="/admin/users">Ver usuarios ficticios</a>${isStaffRole(roles) ? '<a class="sb-btn" href="/admin">Panel de administración ficticio</a>' : ""}</div>
-</div>
-<div class="sb-stats">
-  <div class="sb-stat"><span>Usuarios ficticios</span><b>${esc(state.users.length + 1)}</b></div>
-  <div class="sb-stat"><span>Mensajes ficticios</span><b>${esc(state.messages.length)}</b></div>
-  <div class="sb-stat"><span>Alertas ficticias</span><b>${esc(state.alerts.filter((a) => a.status === "abierta").length)}</b></div>
-  <div class="sb-stat"><span>Actividad ficticia</span><b>${esc(state.activity.length)}</b></div>
-</div>
-<div class="sb-card">
-  <h2>Qué está aislado</h2>
-  <ul class="sb-list">
-    <li>No hay acceso a usuarios, sesiones, contraseñas, actividad, auditoría, chat ni alertas reales.</li>
-    <li>No hay acceso a archivos, NAS, Localify, copias de seguridad, registros, sistema ni red del servidor.</li>
-    <li>No se abre el proxy real, ni Wisp, ni servidores de Minecraft; aquí no existen conexiones externas.</li>
-    <li>Aunque tu cuenta tenga rol de administrador o moderador, cualquier petición a rutas reales se queda en este sandbox.</li>
-    <li>Las acciones de los formularios son simuladas en memoria y desaparecen al recargar o reiniciar.</li>
-  </ul>
-</div>
-<div class="sb-card">
-  <h2>Actividad ficticia reciente</h2>
-  ${state.activity
-		.slice(0, 5)
-		.map(
-			(item) =>
-				`<div class="sb-msg"><strong>${esc(item.target)}</strong><small>${esc(item.at)}</small><p>${esc(item.detail)}</p></div>`,
-		)
-		.join("")}
-</div>`;
+function demoHistoryItems(state) {
+	return state.activity.map((item, index) => ({
+		id: `demo-hist-${index}`,
+		at: demoIsoForActivity(item.at),
+		url: item.kind === "game" ? "" : item.target === "biblioteca.demo" ? "https://biblioteca.example/" : `https://${String(item.target || "").replace(/\s+/g, "-").toLowerCase()}.example/`,
+		game: item.kind === "game" ? "Juego de prueba" : "",
+		query: item.kind === "web" ? "búsqueda ficticia" : "",
+	}));
 }
 
-function renderChat(user, state) {
-	const general = state.messages.filter((m) => m.channel === "general");
-	const support = state.messages.filter((m) => m.channel === "soporte");
-	const messageHtml = (list) =>
-		list
-			.map(
-				(message) =>
-					`<div class="sb-msg"><strong>${esc(message.from)}</strong><small>${esc(message.at)}</small><p>${esc(message.text)}</p></div>`,
-			)
-			.join("") || '<p class="sb-muted">Sin mensajes ficticios en este canal.</p>';
-	return `
-<div class="sb-card">
-  <h2>Chat ficticio</h2>
-  <p class="sb-muted">Los mensajes se guardan solo en la memoria de tu sandbox. No se envían a usuarios reales ni se escriben en el chat de la aplicación.</p>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="send_message">
-    <input type="hidden" name="return" value="/chat">
-    <div class="sb-form-row">
-      <label class="sb-label">Canal
-        <select class="sb-select" name="channel">
-          <option value="general">General (ficticio)</option>
-          <option value="soporte">Soporte (ficticio)</option>
-        </select>
-      </label>
-      <label class="sb-label">Mensaje
-        <input class="sb-input" name="text" maxlength="300" placeholder="Escribe un mensaje ficticio…" required>
-      </label>
-    </div>
-    <div><button class="sb-btn primary" type="submit">Enviar mensaje ficticio</button></div>
-  </form>
-</div>
-<div class="sb-grid">
-  <div class="sb-card"><h2>General</h2>${messageHtml(general)}</div>
-  <div class="sb-card"><h2>Soporte</h2>${messageHtml(support)}</div>
-</div>`;
+function demoMonitorSnapshot(user, state) {
+	const users = demoUsersList(user, state)
+		.slice(0, 3)
+		.map((entry) => ({
+			username: entry.username,
+			role: entry.role,
+			icon: null,
+			online: true,
+			lastActiveAt: entry.lastActiveAt,
+			lastSeenAt: entry.lastSeenAt,
+			createdAt: entry.createdAt,
+			ips: ["192.0.2.10"],
+			sessions: 1,
+			streams: [],
+			currentUrl: "https://aula.example/",
+			currentGame: "",
+			canKick: false,
+		}));
+	return {
+		generatedAt: new Date().toISOString(),
+		stats: { online: users.length, sessions: users.length, streams: 0, recent: state.activity.length },
+		users,
+		recent: state.activity.map((item) => ({
+			at: demoIsoForActivity(item.at),
+			username: "alumno.demo",
+			url: String(item.target || ""),
+			game: item.kind === "game" ? String(item.target || "") : "",
+		})),
+	};
 }
 
-function renderGames(state) {
-	return `
-<div class="sb-card">
-  <h2>Juegos ficticios</h2>
-  <p class="sb-muted">No se ejecuta ningún juego real ni se consultan marcas reales. Las puntuaciones son inventadas solo para este sandbox.</p>
-  <div class="sb-grid">
-    ${state.games
-			.map(
-				(game) =>
-					`<div class="sb-card" style="margin:0"><h3 style="margin-top:0">${esc(game.name)}</h3><p class="sb-muted">Mejor marca ficticia: ${esc(game.best)}</p></div>`,
-			)
-			.join("")}
-  </div>
-  <form class="sb-actions" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="demo_game">
-    <input type="hidden" name="return" value="/games">
-    <button class="sb-btn primary" type="submit">Simular una partida</button>
-  </form>
-</div>`;
+function demoSettingsFull() {
+	const settings = JSON.parse(JSON.stringify(SETTINGS_DEFAULTS));
+	settings.revision = "sandbox";
+	settings.quickLinks = [{ label: "Aula ficticia", url: "https://aula.example/" }];
+	settings.blockedSites = [];
+	settings.allowedSites = [];
+	return settings;
 }
 
-function renderAgenda(state) {
-	return `
-<div class="sb-card">
-  <h2>Agenda ficticia</h2>
-  <p class="sb-muted">Eventos de ejemplo sin relación con la agenda real.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Título</th><th>Fecha</th><th>Asignatura</th><th>Tipo</th></tr></thead><tbody>
-    ${state.agenda
-			.map(
-				(event) =>
-					`<tr><td>${esc(event.title)}</td><td>${esc(event.date)}</td><td>${esc(event.subject)}</td><td>${esc(event.type)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="add_agenda">
-    <input type="hidden" name="return" value="/agenda">
-    <div class="sb-form-row">
-      <label class="sb-label">Título <input class="sb-input" name="title" maxlength="80" placeholder="Tarea de prueba" required></label>
-      <label class="sb-label">Fecha <input class="sb-input" name="date" maxlength="40" placeholder="Mañana" required></label>
-    </div>
-    <div><button class="sb-btn primary" type="submit">Añadir evento ficticio</button></div>
-  </form>
-</div>`;
+function demoReport(user) {
+	return {
+		id: "demo-report",
+		createdAt: new Date().toISOString(),
+		createdBy: user.username,
+		type: "qa",
+		severity: "media",
+		area: "Cabecera",
+		title: "Informe de ejemplo",
+		description: "Descripción ficticia para probar el formulario.",
+		steps: "Pasos de ejemplo.",
+		expected: "Comportamiento esperado.",
+		actual: "Comportamiento actual.",
+		url: "https://aula.example/",
+		browser: "Navegador ficticio",
+		status: "open",
+		adminNote: "",
+	};
 }
 
-function renderHistory(state) {
-	return `
-<div class="sb-card">
-  <h2>Historial ficticio</h2>
-  <p class="sb-muted">Solo hay entradas de demostración; no se consulta el historial real de ninguna cuenta.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Hora</th><th>Tipo</th><th>Destino</th><th>Detalle</th></tr></thead><tbody>
-    ${state.activity
-			.map(
-				(item) =>
-					`<tr><td class="sb-mono">${esc(item.at)}</td><td>${esc(item.kind)}</td><td>${esc(item.target)}</td><td>${esc(item.detail)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
+function demoConcursoState(user, state) {
+	return {
+		name: "Torneo Pvp",
+		status: "closed",
+		statusLabel: "Cerrado",
+		joined: false,
+		canJoin: false,
+		champion: null,
+		currentMatch: null,
+		matches: [],
+		participants: demoUsersList(user, state).map((entry) => ({ username: entry.username, role: entry.role })),
+		participantCount: demoUsersList(user, state).length,
+		format: { bestOf: 3, roundMinutes: 5 },
+		schedule: { calendar: [] },
+		live: { available: false, events: [] },
+		comments: [],
+		demo: false,
+		isStaff: false,
+		canVar: false,
+		canManage: false,
+	};
 }
 
-function renderBookmarks(state) {
-	return `
-<div class="sb-card">
-  <h2>Favoritos ficticios</h2>
-  <p class="sb-muted">Marcadores de ejemplo; no se guardan en la app real.</p>
-  <div class="sb-grid">
-    ${state.bookmarks
-			.map(
-				(item) =>
-					`<div class="sb-card" style="margin:0"><h3 style="margin-top:0">${esc(item.name)}</h3><p class="sb-mono">${esc(item.url)}</p><p class="sb-muted">${esc(item.note)}</p></div>`,
-			)
-			.join("")}
-  </div>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="add_bookmark">
-    <input type="hidden" name="return" value="/bookmarks">
-    <div class="sb-form-row">
-      <label class="sb-label">Nombre <input class="sb-input" name="name" maxlength="60" placeholder="Favorito de prueba" required></label>
-      <label class="sb-label">URL ficticia <input class="sb-input" name="url" maxlength="120" placeholder="https://ejemplo.example/" required></label>
-    </div>
-    <div><button class="sb-btn primary" type="submit">Añadir favorito ficticio</button></div>
-  </form>
-</div>`;
+function demoQuota() {
+	return { used: 0, limit: 5368709120, exempt: false, remaining: 5368709120, maxFileBytes: 262144000 };
 }
 
-function renderLocalify(state) {
-	return `
-<div class="sb-card">
-  <h2>Localify ficticio</h2>
-  <p class="sb-muted">Lista simulada. No se accede a música, archivos, carátulas, letras ni streams reales del NAS.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Título</th><th>Artista</th><th>Duración</th></tr></thead><tbody>
-    ${state.localify
-			.map(
-				(track) =>
-					`<tr><td>${esc(track.title)}</td><td>${esc(track.artist)}</td><td>${esc(track.duration)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
+function demoLocalifyTracks(user) {
+	const now = new Date().toISOString();
+	return [{
+		id: "demo-track-1",
+		owner: user.username,
+		mine: true,
+		shared: false,
+		global: false,
+		sharedWithUsers: [],
+		sharedWithGroups: [],
+		title: "Canción de prueba",
+		artist: "Artista Ficticio",
+		album: "Álbum Demo",
+		folder: "Local",
+		path: "Canción de prueba.mp3",
+		duration: 0.5,
+		size: 8000,
+		estimatedSize: 8000,
+		status: "ready",
+		error: "",
+		fingerprint: "demo-fingerprint",
+		sourceKey: "demo-source",
+		public: false,
+		publicUrl: "",
+		cover: "",
+		hasLyrics: false,
+		stream: "/api/localify/tracks/demo-track-1/stream",
+		createdAt: now,
+		updatedAt: now,
+		moderation: false,
+	}];
 }
 
-function renderAccount(user, state, roles) {
-	return `
-<div class="sb-card">
-  <h2>Mi cuenta de prueba</h2>
-  <div class="sb-stats" style="margin-top:12px">
-    <div class="sb-stat"><span>Usuario</span><b style="font-size:17px">${esc(user.username)}</b></div>
-    <div class="sb-stat"><span>Rol</span><b style="font-size:17px">${esc(roleName(user.role))}</b></div>
-    <div class="sb-stat"><span>Grupo</span><b style="font-size:17px">${esc(user.group || "Grupo Demo")}</b></div>
-    <div class="sb-stat"><span>Tipo</span><b style="font-size:17px">Sandbox</b></div>
-  </div>
-  <p class="sb-muted">Roles asignados: ${roleBadges({ role: user.role, roles })}</p>
-  <p class="sb-muted">Esta cuenta está marcada como usuario de prueba. Cualquier cambio de contraseña, MFA, sesiones o preferencias se simula aquí y no altera la cuenta real.</p>
-</div>
-<div class="sb-card">
-  <h2>Simular cambio de contraseña</h2>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="fake_password">
-    <input type="hidden" name="return" value="/account">
-    <div class="sb-form-row">
-      <label class="sb-label">Contraseña actual <input class="sb-input" type="password" name="current" placeholder="No se envía a ningún sitio"></label>
-      <label class="sb-label">Contraseña nueva <input class="sb-input" type="password" name="next" placeholder="Simulada"></label>
-    </div>
-    <div><button class="sb-btn primary" type="submit">Simular cambio</button></div>
-  </form>
-</div>`;
+const TINY_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=", "base64");
+
+function silentWavBuffer() {
+	const rate = 8000;
+	const samples = Math.floor(rate / 2);
+	const dataSize = samples * 2;
+	const buf = Buffer.alloc(44 + dataSize);
+	buf.write("RIFF", 0);
+	buf.writeUInt32LE(36 + dataSize, 4);
+	buf.write("WAVEfmt ", 8);
+	buf.writeUInt32LE(16, 16);
+	buf.writeUInt16LE(1, 20);
+	buf.writeUInt16LE(1, 22);
+	buf.writeUInt32LE(rate, 24);
+	buf.writeUInt32LE(rate * 2, 28);
+	buf.writeUInt16LE(2, 32);
+	buf.writeUInt16LE(16, 34);
+	buf.write("data", 36);
+	buf.writeUInt32LE(dataSize, 40);
+	return buf;
 }
 
-function renderAdminHome(user, state) {
-	const openAlerts = state.alerts.filter((alert) => alert.status === "abierta").length;
-	return `
-<div class="sb-stats">
-  <div class="sb-stat"><span>Usuarios ficticios</span><b>${esc(state.users.length + 1)}</b></div>
-  <div class="sb-stat"><span>Mensajes ficticios</span><b>${esc(state.messages.length)}</b></div>
-  <div class="sb-stat"><span>Alertas ficticias</span><b>${esc(openAlerts)}</b></div>
-  <div class="sb-stat"><span>Acciones de auditoría ficticias</span><b>${esc(state.audit.length)}</b></div>
-</div>
-<div class="sb-card">
-  <h2>Panel de administración ficticio</h2>
-  <p class="sb-muted">Puedes probar la interfaz y los roles, pero todos los datos y botones trabajan sobre este sandbox en memoria. Nada de esto toca la app real.</p>
-  <div class="sb-actions">
-    <a class="sb-btn" href="/admin/users">Usuarios ficticios</a>
-    <a class="sb-btn" href="/admin/security">Seguridad ficticia</a>
-    <a class="sb-btn" href="/admin/security/review">Repaso diario ficticio</a>
-    <a class="sb-btn" href="/admin/settings">Ajustes ficticios</a>
-    <a class="sb-btn" href="/admin/system">Sistema ficticio</a>
-  </div>
-</div>
-<div class="sb-card">
-  <h2>Últimos movimientos ficticios</h2>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Hora</th><th>Actor</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
-    ${state.audit
-			.slice(-8)
-			.reverse()
-			.map(
-				(item) =>
-					`<tr><td class="sb-mono">${esc(item.at)}</td><td>${esc(item.actor)}</td><td>${esc(item.action)}</td><td>${esc(item.detail)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
-}
+const SILENT_WAV = silentWavBuffer();
 
-function renderAdminUsers(user, state) {
-	const manageable = isAdminRole(user.roles);
-	const roles = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role];
-	const rows = [
-		`<tr><td><strong>${esc(user.username)}</strong> <span class="sb-badge test">tú · prueba</span></td><td>${esc(roleName(user.role))}</td><td>${esc(user.group || "Grupo Demo")}</td><td><span class="sb-badge ok">activa (ficticia)</span></td><td class="sb-muted">Cuenta de prueba actual</td></tr>`,
-		...state.users.map((entry) => {
-			const entryRoles = Array.isArray(entry.roles) && entry.roles.length ? entry.roles : [entry.role];
-			const actions = manageable
-				? `<form method="post" action="/sandbox/action" style="display:inline"><input type="hidden" name="action" value="toggle_block"><input type="hidden" name="return" value="/admin/users"><input type="hidden" name="target" value="${esc(entry.username)}"><button class="sb-btn" type="submit">${entry.blocked ? "Desbloquear" : "Bloquear"}</button></form>
-				   <form method="post" action="/sandbox/action" style="display:inline"><input type="hidden" name="action" value="delete_user"><input type="hidden" name="return" value="/admin/users"><input type="hidden" name="target" value="${esc(entry.username)}"><button class="sb-btn danger" type="submit">Eliminar</button></form>`
-				: '<span class="sb-muted">Solo lectura</span>';
-			return `<tr><td><strong>${esc(entry.username)}</strong> <span class="sb-badge">ficticio</span></td><td>${esc(roleName(entry.role))} <span class="sb-muted">${roleBadges({ role: entry.role, roles: entryRoles })}</span></td><td>${esc(entry.group)}</td><td>${entry.blocked ? '<span class="sb-badge bad">bloqueado (ficticio)</span>' : '<span class="sb-badge ok">activo (ficticio)</span>'}</td><td>${actions}</td></tr>`;
-		}),
-	].join("");
-	const createForm = manageable
-		? `<div class="sb-card">
-  <h2>Crear usuario ficticio</h2>
-  <p class="sb-muted">Se añade solo a esta lista de demostración. No se crea ninguna cuenta real ni se escribe en disco.</p>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="create_user">
-    <input type="hidden" name="return" value="/admin/users">
-    <div class="sb-form-row">
-      <label class="sb-label">Usuario <input class="sb-input" name="username" maxlength="24" placeholder="nuevo.demo" required></label>
-      <label class="sb-label">Contraseña simulada <input class="sb-input" type="password" name="password" placeholder="No se guarda"></label>
-      <label class="sb-label">Rol
-        <select class="sb-select" name="role">
-          <option value="user">Usuario</option>
-          <option value="moderator">Moderador</option>
-          <option value="designer">Diseñador gráfico</option>
-          <option value="pentester">Pentester</option>
-          <option value="qa">QA / bugs</option>
-          <option value="admin">Administrador</option>
-        </select>
-      </label>
-    </div>
-    <div><button class="sb-btn primary" type="submit">Crear usuario ficticio</button></div>
-  </form>
-</div>`
-		: "";
-	return `
-<div class="sb-card">
-  <h2>Usuarios ficticios (${state.users.length + 1})</h2>
-  <p class="sb-muted">Lista de demostración. Los cambios afectan solo a este sandbox; no existen usuarios reales aquí.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Usuario</th><th>Rol</th><th>Grupo</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>${rows}</tbody></table></div>
-</div>
-${createForm}
-<div class="sb-card">
-  <p class="sb-muted">Roles de tu cuenta de prueba: ${roleBadges({ role: user.role, roles })}. Aunque tengas permisos elevados, cualquier operación administrativa sobre la app real está bloqueada.</p>
-</div>`;
-}
-
-function renderAdminSecurity(user, state) {
-	return `
-<div class="sb-card">
-  <h2>Seguridad ficticia</h2>
-  <p class="sb-muted">Alertas de ejemplo. No se ha ejecutado Jev sobre datos reales ni se consulta el escáner real.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Alerta</th><th>Usuario ficticio</th><th>IP ficticia</th><th>Motivos de ejemplo</th><th>Estado</th><th>Jev simulado</th><th></th></tr></thead><tbody>
-    ${state.alerts
-			.map(
-				(alert) => `<tr>
-  <td><strong>${esc(alert.kind)}</strong></td>
-  <td>${esc(alert.user)}</td>
-  <td class="sb-mono">${esc(alert.ip)}</td>
-  <td>${esc((alert.reasons || []).join(", "))}</td>
-  <td>${alert.status === "abierta" ? '<span class="sb-badge bad">abierta</span>' : '<span class="sb-badge">descartada</span>'}</td>
-  <td>${esc(alert.jev)}</td>
-  <td>${
-		alert.status === "abierta"
-			? `<form method="post" action="/sandbox/action"><input type="hidden" name="action" value="dismiss_alert"><input type="hidden" name="return" value="/admin/security"><input type="hidden" name="id" value="${esc(alert.id)}"><button class="sb-btn" type="submit">Descartar (simulado)</button></form>`
-			: '<span class="sb-muted">—</span>'
-	}</td>
-</tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-  <div class="sb-actions">
-    <form method="post" action="/sandbox/action"><input type="hidden" name="action" value="fake_jev"><input type="hidden" name="return" value="/admin/security"><button class="sb-btn primary" type="submit">Simular evaluación Jev</button></form>
-    <a class="sb-btn" href="/admin/security/review">Ver repaso diario ficticio</a>
-  </div>
-</div>`;
-}
-
-function renderAdminReview(user, state) {
-	const rows = state.users
-		.map((entry, index) => {
-			const verdict = index % 3 === 0 ? "Normal" : index % 3 === 1 ? "Dudoso" : "Normal";
-			const labels = index % 3 === 0 ? "Juega mucho (ejemplo)" : index % 3 === 1 ? "Ve mucho porno (ejemplo)" : "Sin etiquetas destacadas";
-			return `<tr><td><strong>${esc(entry.username)}</strong></td><td><span class="sb-badge ${verdict === "Normal" ? "ok" : ""}">${esc(verdict)}</span></td><td>${esc(labels)}</td><td class="sb-muted">Simulado · sin datos reales</td></tr>`;
-		})
-		.join("");
-	return `
-<div class="sb-card">
-  <h2>Repaso diario ficticio</h2>
-  <p class="sb-muted">Simulación de la tabla de revisión diaria. No se envía nada a Jev ni se lee actividad, chat o auditoría real.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Usuario ficticio</th><th>Evaluación</th><th>Clasificaciones de ejemplo</th><th>Origen</th></tr></thead><tbody>${rows}</tbody></table></div>
-  <form class="sb-actions" method="post" action="/sandbox/action"><input type="hidden" name="action" value="fake_jev"><input type="hidden" name="return" value="/admin/security/review"><button class="sb-btn primary" type="submit">Repasar ahora (simulado)</button></form>
-</div>`;
-}
-
-function renderAdminSettings(user, state) {
-	const s = state.settings;
-	return `
-<div class="sb-card">
-  <h2>Ajustes ficticios</h2>
-  <p class="sb-muted">Estos interruptores solo cambian el estado de tu sandbox. La configuración real de la aplicación no se modifica.</p>
-  <form class="sb-form" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="save_settings">
-    <input type="hidden" name="return" value="/admin/settings">
-    <label class="sb-check"><input type="checkbox" name="chatEnabled"${s.chatEnabled ? " checked" : ""}> Chat activado (ficticio)</label>
-    <label class="sb-check"><input type="checkbox" name="gamesEnabled"${s.gamesEnabled ? " checked" : ""}> Juegos activados (ficticio)</label>
-    <label class="sb-check"><input type="checkbox" name="activityEnabled"${s.activityEnabled ? " checked" : ""}> Registro de actividad (ficticio)</label>
-    <label class="sb-check"><input type="checkbox" name="maintenanceMode"${s.maintenanceMode ? " checked" : ""}> Mantenimiento (ficticio)</label>
-    <label class="sb-check"><input type="checkbox" name="quarantineMode"${s.quarantineMode ? " checked" : ""}> Cuarentena (ficticia)</label>
-    <div><button class="sb-btn primary" type="submit">Guardar ajustes ficticios</button></div>
-  </form>
-</div>`;
-}
-
-function renderAdminActivity(state) {
-	return `
-<div class="sb-card">
-  <h2>Actividad ficticia</h2>
-  <p class="sb-muted">No se muestra actividad real de ningún usuario.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Hora</th><th>Tipo</th><th>Destino ficticio</th><th>Detalle</th></tr></thead><tbody>
-    ${state.activity
-			.map(
-				(item) =>
-					`<tr><td class="sb-mono">${esc(item.at)}</td><td>${esc(item.kind)}</td><td>${esc(item.target)}</td><td>${esc(item.detail)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
-}
-
-function renderAdminAudit(state) {
-	return `
-<div class="sb-card">
-  <h2>Auditoría ficticia</h2>
-  <p class="sb-muted">Entradas de ejemplo; la auditoría real no es accesible desde cuentas de prueba.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Hora</th><th>Actor</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
-    ${state.audit
-			.slice(-20)
-			.reverse()
-			.map(
-				(item) =>
-					`<tr><td class="sb-mono">${esc(item.at)}</td><td>${esc(item.actor)}</td><td>${esc(item.action)}</td><td>${esc(item.detail)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
-}
-
-function renderAdminSystem() {
-	return `
-<div class="sb-card">
-  <h2>Sistema ficticio</h2>
-  <p class="sb-muted">No hay acceso a archivos, NAS, copias de seguridad, logs, servicios, sistema operativo ni red del servidor.</p>
-  <ul class="sb-list">
-    <li>Servidor ficticio: <span class="sb-mono">demo-sandbox.local</span></li>
-    <li>Copia de seguridad ficticia: <span class="sb-mono">demo-backup-ficticio</span></li>
-    <li>Archivos reales: bloqueados por completo</li>
-    <li>Consola / RCON / servicios del sistema: inexistentes en modo prueba</li>
-  </ul>
-  <form class="sb-actions" method="post" action="/sandbox/action">
-    <input type="hidden" name="action" value="fake_system">
-    <input type="hidden" name="return" value="/admin/system">
-    <button class="sb-btn primary" type="submit">Simular acción de sistema</button>
-  </form>
-</div>`;
-}
-
-function renderAdminSessions() {
-	return `
-<div class="sb-card">
-  <h2>Sesiones ficticias</h2>
-  <p class="sb-muted">No se muestran sesiones reales.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Usuario ficticio</th><th>IP ficticia</th><th>Navegador</th><th>Estado</th></tr></thead><tbody>
-    <tr><td>alumno.demo</td><td class="sb-mono">192.0.2.10</td><td>Navegador de ejemplo</td><td><span class="sb-badge ok">ejemplo</span></td></tr>
-  </tbody></table></div>
-</div>`;
-}
-
-function renderAdminTraffic() {
-	return `
-<div class="sb-card">
-  <h2>Tráfico ficticio</h2>
-  <p class="sb-muted">Estadísticas inventadas; no hay peticiones, streams ni hosts reales aquí.</p>
-  <div class="sb-stats">
-    <div class="sb-stat"><span>Peticiones ficticias</span><b>42</b></div>
-    <div class="sb-stat"><span>Streams ficticios</span><b>0</b></div>
-    <div class="sb-stat"><span>Hosts ficticios</span><b>3</b></div>
-    <div class="sb-stat"><span>Bytes ficticios</span><b>12 KB</b></div>
-  </div>
-</div>`;
-}
-
-function renderGenericSection(title, note) {
-	return `<div class="sb-card"><h2>${esc(title)}</h2><p class="sb-muted">${esc(note)}</p><p class="sb-warn">Esta sección no está conectada a ningún dato real. Cualquier formulario o API de esta ruta se queda dentro del sandbox.</p><div class="sb-actions"><a class="sb-btn" href="/">Volver al inicio</a></div></div>`;
-}
-
-function renderVault(user, state) {
-	return `
-<div class="sb-card">
-  <h2>Bóveda ficticia</h2>
-  <p class="sb-muted">Datos inventados; no se accede a ninguna bóveda ni contraseña real.</p>
-  <div class="sb-table-wrap"><table class="sb-table"><thead><tr><th>Nombre</th><th>Usuario</th><th>Nota</th></tr></thead><tbody>
-    ${state.vault
-			.map(
-				(entry) =>
-					`<tr><td>${esc(entry.name)}</td><td class="sb-mono">${esc(entry.user)}</td><td>${esc(entry.note)}</td></tr>`,
-			)
-			.join("")}
-  </tbody></table></div>
-</div>`;
+function noticeFromQuery(req) {
+	const ok = String(req?.query?.ok || "");
+	if (ok === "sandbox") return "Acción simulada en el entorno de prueba. No se ha modificado nada real.";
+	return ok;
 }
 
 function applyAction(user, state, values) {
@@ -953,130 +683,287 @@ function applyAction(user, state, values) {
 	}
 }
 
-function renderPage(user, state, path) {
+function renderSandboxPage(req, user, state, path) {
 	const roles = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role];
-	const admin = isAdminRole(roles);
-	const staff = isStaffRole(roles);
+	const fullUser = demoUserFull(user);
+	const notice = noticeFromQuery(req);
+	const errorFor = (status, title, message) => errorPage({ status, title, message, user: fullUser });
+	const forbidden = (section) => errorPage({ status: 403, title: "Acceso restringido", message: `Tu rol de prueba no tiene permiso para ${section}.`, user: fullUser });
 	const safePath = String(path || "/");
+	const staff = isStaffRole(roles);
+	const admin = isAdminRole(roles);
+	const demoGroup = DEMO_GROUP;
+	const demoGroups = [demoGroup];
+
 	if (safePath === "/" || safePath === "/index.html") {
-		return { title: "Inicio de prueba", content: renderHome(user, state) };
+		// La landing real la sirve el passthrough de app.js; esto es respaldo.
+		return overviewPage({ user: fullUser, data: { stats: {}, actions: [], recent: [], status: {} } });
 	}
 	if (safePath === "/chat" || safePath.startsWith("/chat/")) {
-		return { title: "Chat ficticio", content: renderChat(user, state) };
+		const channel = String(req.query?.channel || "general");
+		const messages = demoMappedMessages(state, user, channel);
+		return chatPage({
+			user: fullUser,
+			settings: demoChatSettings(),
+			messages,
+			pinned: [],
+			readSeq: messages.length,
+			readSeqs: {},
+			hasMore: false,
+			latestSeq: messages.length,
+			revision: 1,
+			online: demoOnlineNames().length,
+			onlineUsers: demoOnlineNames(),
+			channels: demoChannels(user),
+			currentChannel: channel,
+			users: demoUsersList(user, state),
+			friends: [],
+			incomingRequests: [],
+			outgoingRequests: [],
+			requestableUsers: demoUsersList(user, state).filter((entry) => entry.username.toLowerCase() !== user.username.toLowerCase()),
+			canModerate: staff,
+			canDelete: staff,
+			notice,
+			error: "",
+		});
 	}
-	if (safePath === "/games" || safePath.startsWith("/games/")) {
-		return { title: "Juegos ficticios", content: renderGames(state) };
+	if (safePath === "/games" || safePath === "/games/") {
+		return gamesPage({
+			user: fullUser,
+			games: listGames(),
+			bests: {},
+			rankings: {},
+			group: demoGroupFor(user),
+			groups: admin ? demoGroups : [],
+			canPickGroup: admin,
+			notice,
+			error: "",
+		});
 	}
-	if (safePath === "/agenda" || safePath.startsWith("/agenda/")) {
-		return { title: "Agenda ficticia", content: renderAgenda(state) };
+	if (safePath.startsWith("/games/play/")) {
+		const id = decodeURIComponent(safePath.slice("/games/play/".length).split("/")[0] || "");
+		const game = getGame(id);
+		if (!game) return errorFor(404, "Juego no encontrado", "Ese juego no existe en el entorno de prueba.");
+		return gamePage({ user: fullUser, game, best: null, ranking: [], group: demoGroupFor(user), privateAccess: false, concursoAccess: false });
+	}
+	if (safePath === "/games/credits") {
+		return gamesCreditsPage({ user: fullUser, games: listGames() });
+	}
+	if (safePath === "/agenda") {
+		return agendaPage({
+			user: fullUser,
+			group: demoGroupFor(user),
+			groups: admin ? demoGroups : [],
+			entries: demoAgendaEntries(state, user),
+			subjects: ["Matemáticas", "Demostración"],
+			types: [],
+			filters: {},
+			memberCount: demoUsersList(user, state).length,
+			concursoEntries: [],
+			notice,
+			error: "",
+		});
 	}
 	if (safePath === "/history") {
-		return { title: "Historial ficticio", content: renderHistory(state) };
+		const items = demoHistoryItems(state);
+		return historyPage({ user: fullUser, activity: items, total: items.length, page: 1, pages: 1, search: "", type: "", fromDate: "", toDate: "", canClear: false, notice, error: "" });
 	}
 	if (safePath === "/bookmarks") {
-		return { title: "Favoritos ficticios", content: renderBookmarks(state) };
+		return bookmarksPage({
+			user: fullUser,
+			bookmarks: state.bookmarks.map((bookmark, index) => ({ id: `demo-bm-${index}`, label: bookmark.name, url: bookmark.url, createdAt: new Date().toISOString() })),
+			notice,
+			error: "",
+		});
 	}
 	if (safePath === "/localify" || safePath.startsWith("/localify/")) {
-		return { title: "Localify ficticio", content: renderLocalify(state) };
+		return localifyPage(fullUser);
 	}
 	if (safePath === "/vault") {
-		return { title: "Bóveda ficticia", content: renderVault(user, state) };
+		return vaultPage({ user: fullUser });
 	}
 	if (safePath === "/account" || safePath.startsWith("/account/")) {
-		return { title: "Cuenta de prueba", content: renderAccount(user, state, roles) };
+		return accountPage({
+			user: fullUser,
+			sessions: [{ id: "sandbox-session", username: user.username, createdAt: new Date().toISOString(), lastActiveAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), ip: "192.0.2.1", userAgent: "Sandbox", canRevoke: false }],
+			currentId: "sandbox-session",
+			allowPasswordChange: true,
+			mfa: { enabled: false },
+			group: user.group || "",
+			forced: false,
+			notice,
+			error: "",
+			usage: { enabled: false, optOut: false, top: [] },
+			shortcuts: null,
+			push: { enabled: false, publicKey: "", subscriptions: [], notify: {} },
+		});
 	}
 	if (safePath === "/welcome") {
-		return {
-			title: "Bienvenida de prueba",
-			content: `<div class="sb-card"><h2>Bienvenido al sandbox</h2><p class="sb-muted">No hace falta completar ningún onboarding real. Tu cuenta de prueba ya está aislada.</p><div class="sb-actions"><a class="sb-btn primary" href="/">Ir al inicio</a></div></div>`,
-		};
+		return groupOnboardingPage({ user: fullUser, groups: demoGroups, next: "/", error: "" });
 	}
-	if (safePath === "/admin" || safePath === "/admin/overview") {
-		if (!staff) return { title: "Administración ficticia", content: renderRestricted("administración") };
-		return { title: "Administración ficticia", content: renderAdminHome(user, state) };
+	if (safePath.startsWith("/u/")) {
+		const name = decodeURIComponent(safePath.slice(3).split("/")[0] || "");
+		const target = demoUsersList(user, state).find((entry) => entry.username.toLowerCase() === name.toLowerCase()) || demoUserFull({ username: name || "alumno.demo", role: "user", roles: ["user"], group: "1rA" });
+		return profilePage({ user: fullUser, target, groupName: target.group || "", online: true, isSelf: target.username.toLowerCase() === user.username.toLowerCase() });
 	}
-	if (safePath.startsWith("/admin")) {
-		if (!staff) return { title: "Administración ficticia", content: renderRestricted("administración") };
-		if (safePath === "/admin/users") return { title: "Usuarios ficticios", content: renderAdminUsers(user, state) };
-		if (safePath === "/admin/security") return { title: "Seguridad ficticia", content: renderAdminSecurity(user, state) };
-		if (safePath === "/admin/security/review") return { title: "Repaso diario ficticio", content: renderAdminReview(user, state) };
-		if (safePath.startsWith("/admin/security/alerts/"))
-			return { title: "Alerta ficticia", content: renderGenericSection("Movimientos de alerta", "Los movimientos reales de alertas no están accesibles en modo prueba.") };
-		if (safePath === "/admin/settings") return { title: "Ajustes ficticios", content: renderAdminSettings(user, state) };
-		if (safePath === "/admin/activity") return { title: "Actividad ficticia", content: renderAdminActivity(state) };
-		if (safePath === "/admin/audit") return { title: "Auditoría ficticia", content: renderAdminAudit(state) };
-		if (safePath === "/admin/system" || safePath.startsWith("/admin/system/"))
-			return { title: "Sistema ficticio", content: renderAdminSystem() };
-		if (safePath === "/admin/sessions") return { title: "Sesiones ficticias", content: renderAdminSessions() };
-		if (safePath === "/admin/traffic" || safePath === "/admin/monitor")
-			return { title: "Tráfico ficticio", content: renderAdminTraffic() };
-		if (safePath === "/admin/usage" || safePath === "/admin/stats")
-			return { title: "Estadísticas ficticias", content: renderAdminTraffic() };
-		return {
-			title: "Sección administrativa ficticia",
-			content: renderGenericSection(
-				"Sección administrativa aislada",
-				"Esta sección administrativa no está conectada a datos reales. Puedes probar formularios, pero no tendrán efecto fuera del sandbox.",
-			),
-		};
+	if (safePath === "/invites") {
+		const canInvite = ["creator", "admin", "moderator"].includes(fullUser.role) || roles.some((role) => ["creator", "admin", "moderator"].includes(role));
+		if (!canInvite) return forbidden("invitaciones");
+		return invitesPage({
+			user: fullUser,
+			invites: [{ id: "demo-invite", status: "active", createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), uses: 0, maxUses: 1, usedBy: [] }],
+			newLink: "",
+			notice,
+			error: "",
+		});
 	}
 	if (safePath === "/reports" || safePath.startsWith("/reports/")) {
 		if (!isReportsRole(roles) && !hasRole(roles, "designer") && !hasRole(roles, "pentester") && !hasRole(roles, "qa"))
-			return { title: "Informes ficticios", content: renderRestricted("informes") };
-		return {
-			title: "Informes ficticios",
-			content: renderGenericSection(
-				"Informes de prueba",
-				"Este listado es una simulación. Los informes reales no son accesibles ni se guarda nada en la app real.",
-			),
-		};
+			return forbidden("informes");
+		return reportsPage({ user: fullUser, reports: [demoReport(user)], notice, error: "", browser: "" });
 	}
 	if (safePath === "/design" || safePath === "/pentest" || safePath === "/qa") {
-		const needed = safePath.slice(1);
-		if (!hasRole(roles, needed) && !isAdminRole(roles))
-			return { title: "Herramienta ficticia", content: renderRestricted(`herramienta ${needed}`) };
-		return {
-			title: `Herramienta ${needed} ficticia`,
-			content: renderGenericSection(
-				`Herramienta ${needed} de prueba`,
-				"Las herramientas reales no están disponibles en modo prueba. Todo lo que hay aquí es una simulación aislada.",
-			),
-		};
+		const tool = safePath.slice(1);
+		if (!hasRole(roles, tool === "design" ? "designer" : tool) && !admin)
+			return forbidden(`herramienta ${tool}`);
+		return specialistWorkspacePage({ user: fullUser, tool: tool === "design" ? "designer" : tool, reports: [demoReport(user)], security: { open: 2, bots: 1, banned: 0, last24h: 3 }, notice, error: "" });
 	}
 	if (safePath === "/concurso" || safePath === "/torneo") {
-		return {
-			title: "Torneo ficticio",
-			content: renderGenericSection(
-				"Torneo demo",
-				"No hay participantes, combates ni calendario reales. El torneo real no es accesible desde el sandbox.",
-			),
-		};
+		return concursoPage({ user: fullUser, state: demoConcursoState(user, state), notice: "", error: "" });
 	}
-	if (safePath === "/invites") {
-		return {
-			title: "Invitaciones ficticias",
-			content: renderGenericSection(
-				"Invitaciones aisladas",
-				"En modo prueba no se pueden crear enlaces de invitación válidos ni usar invitaciones reales.",
-			),
-		};
+	if (safePath === "/admin" || safePath === "/admin/users") {
+		if (!staff) return forbidden("administración");
+		return adminPage({ user: fullUser, users: demoUsersList(user, state), counts: {}, canManage: fullUser.role === "creator", blockTemplates: [], groups: demoGroups, notice, error: "" });
 	}
-	if (safePath.startsWith("/u/")) {
-		return {
-			title: "Perfil ficticio",
-			content: renderGenericSection(
-				"Perfil público de ejemplo",
-				"Los perfiles reales no están disponibles en modo prueba; este perfil es ficticio.",
-			),
-		};
+	if (safePath === "/admin/overview") {
+		if (!admin) return forbidden("el resumen");
+		return overviewPage({
+			user: fullUser,
+			data: {
+				stats: { users: demoUsersList(user, state).length, online: 2, sessions: 2, alerts: 2, requests: 0, invites: 1, backups: 0, reports: 1, requestsPerMinute: 0, streams: 0 },
+				actions: [],
+				recent: demoHistoryItems(state).map((item) => ({ username: "alumno.demo", at: item.at, url: item.url, game: item.game })),
+				status: {},
+			},
+		});
 	}
-	return {
-		title: "Sección bloqueada",
-		content: renderGenericSection(
-			"Contenido real bloqueado",
-			`La ruta ${safePath} pertenece a la aplicación real y está completamente bloqueada para cuentas de prueba. No se ha leído ni modificado ningún dato real.`,
-		),
-	};
+	if (safePath.startsWith("/admin")) {
+		if (!staff) return forbidden("administración");
+		if (safePath === "/admin/monitor") return monitorPage({ user: fullUser, snapshot: demoMonitorSnapshot(user, state) });
+		if (safePath === "/admin/security") {
+			return securityPage({
+				user: fullUser,
+				alerts: state.alerts.map((alert) => ({ ...alert, username: alert.user, createdAt: demoIsoToday("09:00"), jev: { status: "ok", attackProbability: 0.2, normalProbability: 0.8, at: demoIsoToday("09:05") } })),
+				jevStatus: {},
+				jevFailures: [],
+				bans: [],
+				summary: {},
+				currentIp: "192.0.2.1",
+				currentDevice: "",
+				quarantineAttempts: [],
+				includeDismissed: false,
+				userReview: null,
+				notice,
+				error: "",
+			});
+		}
+		if (safePath === "/admin/security/review") {
+			const demoDay = {
+				date: demoTodayKey(),
+				finishedAt: new Date().toISOString(),
+				usage: { requests: 3, inputTokens: 100, outputTokens: 50 },
+				users: Object.fromEntries(demoUsersList(user, state).map((entry, index) => [entry.username, index === 0 ? { status: "ok", dangerProbability: 0.05, risk: 0, labels: [], classification: "normal", at: new Date().toISOString() } : { status: "ok", dangerProbability: 0.4, risk: 1, labels: ["juega"], classification: "unclear", at: new Date().toISOString() }])),
+			};
+			return userReviewPage({ user: fullUser, date: demoTodayKey(), availableDates: [demoTodayKey()], day: demoDay, status: {}, users: demoUsersList(user, state), notice, error: "" });
+		}
+		if (safePath.startsWith("/admin/security/alerts/")) {
+			const alert = state.alerts[0] || { id: "a1", kind: "alerta de ejemplo", user: "alumno.demo", ip: "192.0.2.10", reasons: [], score: 1, status: "abierta" };
+			return securityAlertPage({ user: fullUser, alert: { ...alert, username: alert.user, createdAt: demoIsoToday("09:00"), jev: { status: "ok", attackProbability: 0.2, normalProbability: 0.8, at: demoIsoToday("09:05") } } });
+		}
+		if (safePath === "/admin/activity") {
+			return activityPage({ user: fullUser, users: demoUsersList(user, state), counts: {}, activity: demoHistoryItems(state).map((item) => ({ ...item, username: "alumno.demo" })), filter: "", search: "", matchedUsers: [], notice, retention: 0, activityEnabled: true, canManage: admin, protectedHistory: [], error: "" });
+		}
+		if (safePath === "/admin/audit") {
+			return auditPage({ user: fullUser, events: state.audit.map((item) => ({ at: demoIsoToday(item.at?.slice(0, 5) || "09:00"), actor: item.actor, action: item.action, detail: item.detail })), users: demoUsersList(user, state), actions: ["inicio", "ajuste"], filters: {}, canManage: admin, canClear: false, integrity: { ok: true, count: state.audit.length }, notice });
+		}
+		if (safePath === "/admin/sessions") {
+			return sessionsPage({ user: fullUser, users: demoUsersList(user, state), sessions: [{ id: "sandbox-session", username: user.username, ip: "192.0.2.1", userAgent: "Sandbox", createdAt: new Date().toISOString(), lastSeenAt: new Date().toISOString(), canRevoke: false }], filter: "", currentId: "sandbox-session", notice, error: "" });
+		}
+		if (safePath === "/admin/traffic") {
+			return trafficPage({ user: fullUser, snapshot: { generatedAt: new Date().toISOString(), http: { recent: [], requestsPerSecond: 0, lastMinute: 0, activeUsers: 1, statusCounts: {}, topPaths: [] }, wisp: { hosts: [], streams: [], activeStreams: 0, bytesIn: 0, bytesOut: 0 } }, sessions: 1, security: { open: 2 } });
+		}
+		if (safePath === "/admin/settings") {
+			return settingsPage({ user: fullUser, settings: demoSettingsFull(), notice, error: "", adblock: { count: 0, updatedAt: "" }, supportAi: { keyConfigured: false, model: "hy4-flash", jevModel: "jev-1.14", codeAccess: "all", usage: { total: {} } } });
+		}
+		if (safePath === "/admin/system") {
+			return systemPage({
+				user: fullUser,
+				stats: { disk: { total: 0, used: 0, free: 0 }, uptime: 0, load: [0, 0, 0], memTotal: 0, memFree: 0, platform: "sandbox", arch: "", hostname: "demo-sandbox.local", version: "sandbox" },
+				services: { webproxy: "active", "webproxy-storage-watch": "active", haproxy: "active" },
+				funnel: {},
+				counts: {},
+				url: "https://raspi-eric.tail41ccf3.ts.net:8443",
+				backups: [],
+				nodes: {
+					app: { hostname: "demo-sandbox.local", address: "192.0.2.1", platform: "sandbox", arch: "", uptime: 0, load: [0, 0, 0], memTotal: 0, memFree: 0, version: "sandbox", disk: { total: 0, used: 0, free: 0 } },
+					data: { hostname: "demo", source: "sandbox", mountpoint: "/sandbox", online: true, disk: { total: 0, used: 0, free: 0 } },
+					worker: { hostname: "PC", online: false },
+				},
+				notice,
+				error: "",
+			});
+		}
+		if (safePath === "/admin/system/files") {
+			return systemFilesPage({ user: fullUser, files: [], path: "/sandbox", notice, error: "" });
+		}
+		if (safePath === "/admin/reports") {
+			if (fullUser.role !== "creator") return forbidden("informes de administración");
+			return adminReportsPage({ user: fullUser, reports: [demoReport(user)], status: "", notice, error: "" });
+		}
+		if (safePath.startsWith("/admin/reports/")) {
+			if (fullUser.role !== "creator") return forbidden("informes de administración");
+			return adminReportDetailPage({ user: fullUser, report: demoReport(user), notice, error: "" });
+		}
+		if (safePath === "/admin/announcements") {
+			if (!admin) return forbidden("anuncios");
+			return announcementsPage({ user: fullUser, announcements: [{ id: "demo-ann", title: "Anuncio de ejemplo", html: "<p>Contenido ficticio.</p>", author: user.username, active: true, createdAt: new Date().toISOString() }], editing: null, notice, error: "" });
+		}
+		if (safePath === "/admin/requests") {
+			return requestsPage({ user: fullUser, requests: [{ id: "demo-req", username: "alumno.demo", host: "aula.example", reason: "Ejemplo ficticio", createdAt: new Date().toISOString(), status: "pending" }], status: "pending", canManage: admin });
+		}
+		if (safePath === "/admin/stats") {
+			return usagePage({ user: fullUser, snapshot: { features: [], pages: [], users: [] }, days: 30, notice, error: "" });
+		}
+		if (safePath === "/admin/usage") {
+			return usagePage({ user: fullUser, snapshot: { features: [], pages: [], users: [] }, days: 30, notice, error: "" });
+		}
+		if (safePath === "/admin/logs") {
+			return adminLogsPage({ user: fullUser, unit: "webproxy", lines: 200, output: "[sandbox] Sin acceso a logs reales.\n[sandbox] Todo es ficticio.", error: "" });
+		}
+		if (safePath === "/admin/schedules") {
+			if (!admin) return forbidden("programación");
+			return schedulesPage({ user: fullUser, jobs: [{ id: "demo-job", type: "maintenance", start: new Date(Date.now() + 86400000).toISOString(), end: new Date(Date.now() + 90000000).toISOString(), createdBy: user.username }], notice, error: "" });
+		}
+		if (safePath === "/admin/templates") {
+			if (!admin) return forbidden("plantillas");
+			return templatesPage({ user: fullUser, blockTemplates: [{ id: "demo-block", label: "Bloqueo de ejemplo", text: "Cuenta bloqueada por seguridad (ejemplo)." }], notesTemplates: [], notice, error: "" });
+		}
+		if (safePath === "/admin/tokens") {
+			if (!admin) return forbidden("tokens");
+			return tokensPage({ user: fullUser, tokens: [], currentSessionId: "", notice, error: "" });
+		}
+		if (safePath === "/admin/agenda") {
+			return agendaPage({ user: fullUser, group: demoGroupFor(user), groups: demoGroups, entries: demoAgendaEntries(state, user), subjects: [], types: [], filters: {}, memberCount: demoUsersList(user, state).length, concursoEntries: [], notice, error: "" });
+		}
+		if (safePath === "/admin/error-preview") {
+			return errorPage({ status: 500, user: fullUser, previewCodes: [403, 404, 500] });
+		}
+		if (safePath.startsWith("/admin/groups/")) {
+			return groupPanelPage({ user: fullUser, group: demoGroup, members: demoUsersList(user, state), sessions: [], onlineUsers: demoOnlineNames(), activity: [], groups: demoGroups, canEditRules: admin, notice, error: "" });
+		}
+		return errorFor(404, "Sección no encontrada", "Esta sección no existe en el entorno de prueba.");
+	}
+	return errorFor(404, "Página no encontrada", "Esta ruta no existe en el entorno de prueba.");
 }
 
 async function handleSandbox(req, res, { user = {} } = {}) {
@@ -1100,7 +987,7 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 	res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
 	res.setHeader(
 		"Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
+		"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
 	);
 	const method = String(req.method || "GET").toUpperCase();
 	if (path === "/healthz") {
@@ -1127,7 +1014,81 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 			res.redirect(303, safeReturn(values.return || "/"));
 			return;
 		}
+		const wantsHtml = String(req.headers.accept || "").includes("text/html");
+		const htmlRedirect = () => {
+			let target = safeReturn(values.next || "");
+			if (target === "/") {
+				try {
+					const ref = new URL(req.headers.referer || "");
+					if (ref.pathname && ref.pathname !== path) target = ref.pathname + ref.search;
+				} catch {}
+			}
+			const sep = target.includes("?") ? "&" : "?";
+			res.redirect(303, `${target}${sep}ok=sandbox`);
+		};
+		if (path === "/api/chat/messages") {
+			const text = String(values.text || "").trim().slice(0, 1000);
+			if (!text) {
+				res.status(400).json({ error: "empty", sandbox: true });
+				return;
+			}
+			const channel = String(values.channel || "general");
+			state.messages.push({
+				id: `m${Date.now().toString(36)}`,
+				channel,
+				from: sandboxUser.username,
+				text,
+				at: new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+			});
+			if (state.messages.length > 200) state.messages.splice(0, state.messages.length - 200);
+			const mapped = demoMappedMessages(state, sandboxUser, channel).at(-1);
+			res.status(201).json({ ok: true, sandbox: true, simulated: true, message: mapped });
+			return;
+		}
+		if (path === "/api/vault/init") {
+			state.vaultCipher = {
+				configured: true,
+				salt: String(values.salt || ""),
+				checkIv: String(values.checkIv || ""),
+				checkCiphertext: String(values.checkCiphertext || ""),
+				entries: state.vaultCipher?.entries || [],
+			};
+			res.status(201).json({ ok: true, sandbox: true, vault: { configured: true } });
+			return;
+		}
+		if (path === "/api/vault/entries") {
+			if (!state.vaultCipher) state.vaultCipher = { configured: true, salt: "", checkIv: "", checkCiphertext: "", entries: [] };
+			const entries = state.vaultCipher.entries || (state.vaultCipher.entries = []);
+			const entry = {
+				id: String(values.id || `demo-${Date.now()}`),
+				iv: String(values.iv || ""),
+				ciphertext: String(values.ciphertext || ""),
+				updatedAt: new Date().toISOString(),
+			};
+			const idx = entries.findIndex((item) => item.id === entry.id);
+			if (idx >= 0) entries[idx] = entry;
+			else entries.push(entry);
+			res.status(201).json({ ok: true, sandbox: true, entry });
+			return;
+		}
+		if (path.startsWith("/api/vault/entries/") && path.endsWith("/delete")) {
+			const id = decodeURIComponent(path.split("/")[4] || "");
+			if (state.vaultCipher) {
+				state.vaultCipher.entries = (state.vaultCipher.entries || []).filter((entry) => entry.id !== id);
+			}
+			res.json({ ok: true, sandbox: true });
+			return;
+		}
+		if (path === "/api/vault/reset") {
+			state.vaultCipher = { configured: false, salt: "", checkIv: "", checkCiphertext: "", entries: [] };
+			res.json({ ok: true, sandbox: true });
+			return;
+		}
 		if (path.startsWith("/api/")) {
+			if (wantsHtml) {
+				htmlRedirect();
+				return;
+			}
 			res.status(200).json({
 				ok: true,
 				sandbox: true,
@@ -1137,11 +1098,57 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 			});
 			return;
 		}
-		state.flash = "Acción simulada en el entorno de prueba. No se ha modificado nada real.";
-		res.redirect(303, safeReturn(path === "/" ? "/" : "/"));
+		htmlRedirect();
 		return;
 	}
 	if (path.startsWith("/api/")) {
+		const startSse = (eventName, payloadFn, intervalMs = 1000) => {
+			res.status(200).set({
+				"Content-Type": "text/event-stream; charset=utf-8",
+				"Cache-Control": "no-cache, no-store, must-revalidate",
+				Connection: "keep-alive",
+				"X-Accel-Buffering": "no",
+			});
+			if (typeof res.flushHeaders === "function") res.flushHeaders();
+			res.write("retry: 2000\n\n");
+			const send = () => {
+				try {
+					res.write(`event: ${eventName}\ndata: ${JSON.stringify(payloadFn())}\n\n`);
+				} catch {}
+			};
+			send();
+			const timer = setInterval(send, intervalMs);
+			timer.unref?.();
+			const cleanup = () => clearInterval(timer);
+			req.on("close", cleanup);
+			res.on("close", cleanup);
+		};
+		if (path === "/api/session/events") {
+			res.status(200).set({
+				"Content-Type": "text/event-stream; charset=utf-8",
+				"Cache-Control": "no-cache, no-store, must-revalidate",
+				Connection: "keep-alive",
+				"X-Accel-Buffering": "no",
+			});
+			if (typeof res.flushHeaders === "function") res.flushHeaders();
+			res.write("retry: 2000\n\n");
+			const timer = setInterval(() => {
+				try { res.write(": ping\n\n"); } catch {}
+			}, 25000);
+			timer.unref?.();
+			const cleanup = () => clearInterval(timer);
+			req.on("close", cleanup);
+			res.on("close", cleanup);
+			return;
+		}
+		if (path === "/api/admin/monitor/stream") {
+			if (!isAdminRole(roles)) {
+				res.status(403).json({ error: "forbidden", sandbox: true });
+				return;
+			}
+			startSse("monitor", () => demoMonitorSnapshot(sandboxUser, state), 1000);
+			return;
+		}
 		if (path === "/api/me") {
 			res.json({
 				username: sandboxUser.username,
@@ -1167,8 +1174,8 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 					bookmarks: true,
 					history: true,
 					vault: true,
-					invites: false,
-					reports: false,
+					invites: true,
+					reports: true,
 				},
 				blockedSites: [],
 				allowedSites: [],
@@ -1177,22 +1184,90 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 			return;
 		}
 		if (path === "/api/chat/channels") {
-			res.json({
-				sandbox: true,
-				channels: [
-					{ id: "general", name: "General (ficticio)", type: "public" },
-					{ id: "soporte", name: "Soporte (ficticio)", type: "support" },
-				],
-				online: ["Alumno Demo", "Profesora Demo"],
-			});
+			res.json({ sandbox: true, channels: demoChannels(sandboxUser), online: demoOnlineNames(), onlineIcons: {} });
 			return;
 		}
 		if (path === "/api/chat/messages") {
+			const channel = String(req.query?.channel || "general");
+			const after = Math.max(0, Number.parseInt(String(req.query?.after || "0"), 10) || 0);
+			const mapped = demoMappedMessages(state, sandboxUser, channel);
 			res.json({
 				sandbox: true,
+				messages: mapped.filter((message) => message.seq > after),
+				pinned: [],
+				revision: "sandbox-1",
+				reset: false,
+				readSeqs: {},
+				typing: [],
+				online: demoOnlineNames(),
+				onlineIcons: {},
+				canModerate: isStaffRole(roles),
+				allowUserDelete: false,
+				maxLength: 1000,
 				currentUser: sandboxUser.username,
-				messages: state.messages.slice(-20),
+				unread: 0,
+				latestSeq: mapped.length,
+				hasMore: false,
 			});
+			return;
+		}
+		if (path === "/api/announcements/unseen") {
+			res.json({ items: [] });
+			return;
+		}
+		if (path === "/api/screen/presence") {
+			res.json({ watch: null, targets: [], online: [] });
+			return;
+		}
+		if (path === "/api/localify/tracks") {
+			res.json({ tracks: demoLocalifyTracks(sandboxUser), quota: demoQuota() });
+			return;
+		}
+		if (path === "/api/localify/quota") {
+			res.json(demoQuota());
+			return;
+		}
+		if (path === "/api/localify/share-options") {
+			res.json({
+				friends: demoOnlineNames().map((name) => ({ username: name, icon: null })),
+				groups: [{ id: DEMO_GROUP.id, name: DEMO_GROUP.name }],
+			});
+			return;
+		}
+		if (/^\/api\/localify\/tracks\/[^/]+\/stream$/.test(path)) {
+			res.set("Content-Type", "audio/wav");
+			res.set("Content-Length", String(SILENT_WAV.length));
+			res.send(SILENT_WAV);
+			return;
+		}
+		if (/^\/api\/localify\/tracks\/[^/]+\/cover$/.test(path)) {
+			res.set("Content-Type", "image/png");
+			res.send(TINY_PNG);
+			return;
+		}
+		if (path === "/api/vault") {
+			const vc = state.vaultCipher;
+			if (!vc?.configured) {
+				res.json({ configured: false, entries: [] });
+				return;
+			}
+			res.json({ configured: true, salt: vc.salt || "", check: { iv: vc.checkIv || "", ciphertext: vc.checkCiphertext || "" }, entries: vc.entries || [] });
+			return;
+		}
+		if (path === "/api/eaglercraft/snapshot") {
+			res.json({ empty: true });
+			return;
+		}
+		if (path === "/api/eaglercraft/snapshot/meta") {
+			res.json({ empty: true, deletedWorlds: [] });
+			return;
+		}
+		if (path === "/api/admin/monitor") {
+			res.json(demoMonitorSnapshot(sandboxUser, state));
+			return;
+		}
+		if (path.startsWith("/api/search")) {
+			res.json({ results: [], hits: [] });
 			return;
 		}
 		res.json({
@@ -1205,20 +1280,13 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 		});
 		return;
 	}
+
 	if (path === "/sandbox/action") {
 		res.redirect(303, "/");
 		return;
 	}
-	const page = renderPage(sandboxUser, state, path === "/index.html" ? "/" : path);
-	const flash = state.flash;
+	const html = renderSandboxPage(req, sandboxUser, state, path === "/index.html" ? "/" : path);
 	state.flash = "";
-	const html = renderLayout({
-		user: sandboxUser,
-		path,
-		title: page.title,
-		content: page.content,
-		flash,
-	});
 	if (method === "HEAD") {
 		res.type("html").send("");
 		return;
