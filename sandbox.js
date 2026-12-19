@@ -335,8 +335,9 @@ function demoUsersList(user, state) {
 	return [me, ...rest];
 }
 
-function demoGroupFor(user) {
-	return user.group ? { id: "demo-group", name: String(user.group) } : null;
+function demoGroupFor(user, state) {
+	if (state?.demoGroupName) return { id: "demo-group", name: state.demoGroupName };
+	return user.group ? DEMO_GROUP : null;
 }
 
 function demoOnlineNames() {
@@ -757,7 +758,7 @@ function renderSandboxPage(req, user, state, path) {
 			games: listGames(),
 			bests: {},
 			rankings: {},
-			group: demoGroupFor(user),
+			group: demoGroupFor(user, state),
 			groups: admin ? demoGroups : [],
 			canPickGroup: admin,
 			notice,
@@ -768,7 +769,7 @@ function renderSandboxPage(req, user, state, path) {
 		const id = decodeURIComponent(safePath.slice("/games/play/".length).split("/")[0] || "");
 		const game = getGame(id);
 		if (!game) return errorFor(404, "Juego no encontrado", "Ese juego no existe en el entorno de prueba.");
-		return gamePage({ user: fullUser, game, best: null, ranking: [], group: demoGroupFor(user), privateAccess: false, concursoAccess: false });
+		return gamePage({ user: fullUser, game, best: null, ranking: [], group: demoGroupFor(user, state), privateAccess: false, concursoAccess: false });
 	}
 	if (safePath === "/games/credits") {
 		return gamesCreditsPage({ user: fullUser, games: listGames() });
@@ -776,7 +777,7 @@ function renderSandboxPage(req, user, state, path) {
 	if (safePath === "/agenda") {
 		return agendaPage({
 			user: fullUser,
-			group: demoGroupFor(user),
+			group: demoGroupFor(user, state),
 			groups: admin ? demoGroups : [],
 			entries: demoAgendaEntries(state, user),
 			subjects: ["Matemáticas", "Demostración"],
@@ -813,7 +814,7 @@ function renderSandboxPage(req, user, state, path) {
 			currentId: "sandbox-session",
 			allowPasswordChange: true,
 			mfa: { enabled: false },
-			group: user.group || "",
+			group: demoGroupFor(user, state)?.name || "",
 			forced: false,
 			notice,
 			error: "",
@@ -823,7 +824,7 @@ function renderSandboxPage(req, user, state, path) {
 		});
 	}
 	if (safePath === "/welcome") {
-		return groupOnboardingPage({ user: fullUser, groups: demoGroups, next: "/", error: "" });
+		return groupOnboardingPage({ user: fullUser, groups: demoGroups, next: "/", error: req.query?.error === "invalid" ? "Ese grupo ya no existe. Elige otro." : "" });
 	}
 	if (safePath.startsWith("/u/")) {
 		const name = decodeURIComponent(safePath.slice(3).split("/")[0] || "");
@@ -977,7 +978,7 @@ function renderSandboxPage(req, user, state, path) {
 			return tokensPage({ user: fullUser, tokens: [], currentSessionId: "", notice, error: "" });
 		}
 		if (safePath === "/admin/agenda") {
-			return agendaPage({ user: fullUser, group: demoGroupFor(user), groups: demoGroups, entries: demoAgendaEntries(state, user), subjects: [], types: [], filters: {}, memberCount: demoUsersList(user, state).length, concursoEntries: [], notice, error: "" });
+			return agendaPage({ user: fullUser, group: demoGroupFor(user, state), groups: demoGroups, entries: demoAgendaEntries(state, user), subjects: [], types: [], filters: {}, memberCount: demoUsersList(user, state).length, concursoEntries: [], notice, error: "" });
 		}
 		if (safePath === "/admin/error-preview") {
 			return errorPage({ status: 500, user: fullUser, previewCodes: [403, 404, 500] });
@@ -1000,6 +1001,7 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 		group: String(user.group || ""),
 	};
 	const state = getState(username);
+	if (state.demoGroupName) sandboxUser.group = state.demoGroupName;
 	const path = String(req.path || "/").slice(0, 300);
 	res.setHeader("Cache-Control", "no-store");
 	res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
@@ -1106,6 +1108,35 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 		if (path === "/api/vault/reset") {
 			state.vaultCipher = { configured: false, salt: "", checkIv: "", checkCiphertext: "", entries: [] };
 			res.json({ ok: true, sandbox: true });
+			return;
+		}
+		if (path === "/api/account/group") {
+			const rawNext = safeReturn(values.next || "/");
+			const next = rawNext === "/welcome" || rawNext.startsWith("/welcome?") ? "/" : rawNext;
+			if (String(values.action || "") === "skip") {
+				state.groupOnboarded = true;
+				res.redirect(303, next);
+				return;
+			}
+			const course = String(values.curso || "").trim();
+			const letter = String(values.letra || "").trim().toUpperCase();
+			const groupId = String(values.group || "").trim();
+			let groupName = "";
+			if (groupId === "demo-group") groupName = state.demoGroupName || DEMO_GROUP.name;
+			else if (course && /^[A-F]$/.test(letter)) groupName = `${course}${letter}`;
+			if (!groupName) {
+				res.redirect(303, `/welcome?error=invalid&next=${encodeURIComponent(next)}`);
+				return;
+			}
+			state.demoGroupName = groupName;
+			state.groupOnboarded = true;
+			state.audit.push({
+				at: new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+				actor: sandboxUser.username,
+				action: "group.self",
+				detail: groupName,
+			});
+			res.redirect(303, next);
 			return;
 		}
 		if (path.startsWith("/api/")) {
@@ -1307,6 +1338,11 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 
 	if (path === "/sandbox/action") {
 		res.redirect(303, "/");
+		return;
+	}
+	if (path === "/welcome" && state.groupOnboarded) {
+		const target = safeReturn(String(req.query?.next || "/"));
+		res.redirect(303, target === "/welcome" ? "/" : target);
 		return;
 	}
 	const html = renderSandboxPage(req, sandboxUser, state, path === "/index.html" ? "/" : path);
