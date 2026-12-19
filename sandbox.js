@@ -242,11 +242,35 @@ function safeReturn(value) {
 
 function sameOrigin(req) {
 	const site = req.headers["sec-fetch-site"];
-	if (site && site !== "same-origin" && site !== "none") return false;
+	if (site === "cross-site") return false;
 	const origin = req.headers.origin;
-	if (!origin) return true;
+	if (!origin || origin === "null") {
+		if (site === "same-origin" || site === "same-site") return true;
+		const referer = req.headers.referer;
+		if (referer) {
+			try {
+				const parsed = new URL(referer);
+				const local =
+					parsed.protocol === "http:" &&
+					["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+				if ((parsed.protocol === "https:" || local) && parsed.host === req.headers.host) {
+					return true;
+				}
+			} catch {}
+		}
+		return site !== "cross-site" && !origin;
+	}
 	try {
-		return new URL(origin).host === req.headers.host;
+		const parsed = new URL(origin);
+		const local =
+			parsed.protocol === "http:" &&
+			["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+		if (parsed.protocol !== "https:" && !local) return false;
+		if (parsed.host === req.headers.host) return true;
+		// Tras el proxy, el Host puede venir sin el puerto público (:8443):
+		// mismo hostname por HTTPS se acepta (en sandbox todo es simulado).
+		const hostName = String(req.headers.host || "").split(":")[0].toLowerCase();
+		return parsed.protocol === "https:" && parsed.hostname.toLowerCase() === hostName;
 	} catch {
 		return false;
 	}
