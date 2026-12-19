@@ -13,7 +13,7 @@ import {
 	sharedSnapshotFile,
 } from "./eaglercraft-worlds.js";
 import { formErrorMiddleware } from "./form-error-middleware.js";
-import { handleSandboxRequest } from "./sandbox.js";
+import { handleSandboxRequest, isSandboxOnboarded } from "./sandbox.js";
 import { sendMaintenancePage } from "./maintenance.js";
 
 import http from "node:http";
@@ -4297,7 +4297,11 @@ app.use((req, res, next) => {
 	) {
 		return next();
 	}
-	if (!needsGroupOnboarding(user)) return next();
+	const needsOnboarding =
+		req.user?.testUser || req._testUser
+			? !isSandboxOnboarded(req.user?.username || req._testUser)
+			: needsGroupOnboarding(user);
+	if (!needsOnboarding) return next();
 	const nextUrl = req.originalUrl || "/";
 	return res.redirect(303, `/welcome?next=${encodeURIComponent(nextUrl)}`);
 });

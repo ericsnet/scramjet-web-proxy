@@ -193,6 +193,11 @@ function getState(username) {
 	return state;
 }
 
+export function isSandboxOnboarded(username) {
+	const state = states.get(String(username || "").toLowerCase());
+	return !!state?.groupOnboarded;
+}
+
 function readBody(req) {
 	return new Promise((resolve) => {
 		if (req.readableEnded) return resolve("");
