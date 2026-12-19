@@ -4386,6 +4386,11 @@ app.use((req, res, next) => {
 	) {
 		return next();
 	}
+	if ((req.user?.testUser || req._testUser) && SANDBOX_UPSTREAM && !SANDBOX_UPSTREAM_MODE) {
+		// Con backend demo activo, el onboarding lo hace la instancia demo
+		// con su BD; el estado en memoria de esta instancia no aplica.
+		return next();
+	}
 	const needsOnboarding =
 		req.user?.testUser || req._testUser
 			? !isSandboxOnboarded(req.user?.username || req._testUser)
