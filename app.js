@@ -17,6 +17,7 @@ import { handleSandboxRequest, isSandboxOnboarded } from "./sandbox.js";
 import { sendMaintenancePage } from "./maintenance.js";
 
 import http from "node:http";
+import https from "node:https";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -754,6 +755,93 @@ function isSandboxAssetPath(pathname) {
 function isSandboxPassthroughPath(pathname) {
 	return isSandboxAssetPath(pathname) || pathname === "/" || pathname === "/index.html";
 }
+const SANDBOX_UPSTREAM = String(process.env.WEBPROXY_SANDBOX_URL || "").replace(/\/+$/, "");
+const SANDBOX_SECRET = String(process.env.WEBPROXY_SANDBOX_SECRET || "");
+const SANDBOX_UPSTREAM_MODE = process.env.WEBPROXY_SANDBOX_UPSTREAM === "1";
+
+function sandboxSecretMatches(provided) {
+	try {
+		const a = Buffer.from(String(provided || ""));
+		const b = Buffer.from(SANDBOX_SECRET);
+		return a.length === b.length && crypto.timingSafeEqual(a, b);
+	} catch {
+		return false;
+	}
+}
+
+// Solo en la instancia demo (loopback): el proxy de la instancia principal
+// identifica al usuario de prueba con cabeceras firmadas por el secreto.
+app.use((req, res, next) => {
+	if (!SANDBOX_UPSTREAM_MODE || !SANDBOX_SECRET) return next();
+	const username = String(req.headers["x-sandbox-user"] || "").trim();
+	if (!username || !sandboxSecretMatches(req.headers["x-sandbox-secret"])) return next();
+	const demoUser =
+		getUser(username) ||
+		{ username, role: "user", roles: ["user"], group: "", testUser: true, createdAt: new Date().toISOString() };
+	req._sandboxUserTrust = demoUser.username;
+	req.user = {
+		id: "sandbox-upstream",
+		username: demoUser.username,
+		role: demoUser.role,
+		roles: Array.isArray(demoUser.roles) && demoUser.roles.length ? demoUser.roles : [demoUser.role],
+		group: demoUser.group || "",
+		icon: demoUser.icon || null,
+		testUser: !!demoUser.testUser,
+		mustChangePassword: false,
+		lang: demoUser.lang || "",
+		usageOptOut: !!demoUser.usageOptOut,
+		notify: demoUser.notify || {},
+		shortcuts: demoUser.shortcuts || [],
+		createdAt: demoUser.createdAt,
+		lastActiveAt: demoUser.lastActiveAt,
+		lastSeenAt: demoUser.lastSeenAt,
+	};
+	return next();
+});
+
+function proxySandboxRequest(req, res, testUser) {
+	if (!SANDBOX_UPSTREAM || !SANDBOX_SECRET) {
+		return handleSandboxRequest(req, res, { user: testUser });
+	}
+	let target;
+	try {
+		target = new URL(SANDBOX_UPSTREAM);
+	} catch {
+		return handleSandboxRequest(req, res, { user: testUser });
+	}
+	const client = target.protocol === "https:" ? https : http;
+	const headers = {
+		...req.headers,
+		"x-sandbox-user": testUser.username,
+		"x-sandbox-secret": SANDBOX_SECRET,
+	};
+	const upstream = client.request(
+		{
+			hostname: target.hostname,
+			port: target.port || (target.protocol === "https:" ? 443 : 80),
+			path: req.originalUrl || req.url,
+			method: req.method,
+			headers,
+		},
+		(upRes) => {
+			res.status(upRes.statusCode || 502);
+			for (const [name, value] of Object.entries(upRes.headers)) {
+				if (value !== undefined) res.setHeader(name, value);
+			}
+			upRes.pipe(res);
+		},
+	);
+	upstream.on("error", (err) => {
+		console.error("[sandbox] upstream error:", err.message);
+		if (!res.headersSent) {
+			res.status(502).type("text/plain").send("Sandbox backend no disponible");
+		} else {
+			try { res.end(); } catch {}
+		}
+	});
+	req.pipe(upstream);
+}
+
 app.use((req, res, next) => {
 	const testUsername = activeTestSession(req);
 	if (!testUsername) return next();
@@ -775,7 +863,7 @@ app.use((req, res, next) => {
 		return next();
 	}
 	const testUser = getUser(testUsername);
-	return handleSandboxRequest(req, res, { user: testUser });
+	return proxySandboxRequest(req, res, testUser);
 });
 // El snapshot de los mundos de Eaglercraft puede pesar varios MB, asi que
 // este endpoint tiene su propio limite antes del parser general. Se exige
@@ -1475,6 +1563,7 @@ function ensureAccessToken(req, res, session) {
 }
 
 function requireAuth(req, res, next) {
+	if (req._sandboxUserTrust) return next();
 	const session = getSession(req);
 	if (!session) {
 		if (req.path.startsWith("/api/")) {
