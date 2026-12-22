@@ -4075,6 +4075,31 @@
 		if (stickToBottom) scrollBottom(true);
 	};
 	window.addEventListener("load", pinOnLoad, { once: true });
+	function openChatModal(title, content) {
+		const backdrop = document.createElement("div");
+		backdrop.className = "chat-share-modal-backdrop";
+		const modal = document.createElement("div");
+		modal.className = "chat-share-modal";
+		modal.innerHTML = `<div class="chat-share-modal-head"><strong>${escapeHtml(title)}</strong><button type="button" class="chat-share-modal-close" aria-label="Cerrar">×</button></div><div class="chat-share-modal-body"></div>`;
+		const body = modal.querySelector(".chat-share-modal-body");
+		body.appendChild(content);
+		backdrop.appendChild(modal);
+		document.body.appendChild(backdrop);
+		const close = () => backdrop.remove();
+		backdrop.addEventListener("click", (event) => {
+			if (event.target === backdrop) close();
+		});
+		modal.querySelector(".chat-share-modal-close")?.addEventListener("click", close);
+		const onKey = (event) => {
+			if (event.key === "Escape") {
+				close();
+				document.removeEventListener("keydown", onKey);
+			}
+		};
+		document.addEventListener("keydown", onKey);
+		return { close, body };
+	}
+
 	const shareTrackButton = document.getElementById("chat-share-track");
 	if (shareTrackButton) {
 		shareTrackButton.addEventListener("click", async () => {
@@ -4085,30 +4110,75 @@
 					alert("No tienes pistas en Localify.");
 					return;
 				}
-				const list = tracks.slice(0, 25).map((track, index) => `${index + 1}. ${track.title || "Pista"} - ${track.artist || ""}`).join("\\n");
-				const choice = window.prompt(`Elige una pista para compartir:\\n${list}\\n\\nNúmero:`);
-				const index = Number(choice) - 1;
-				if (!Number.isInteger(index) || index < 0 || index >= Math.min(tracks.length, 25)) return;
-				const track = tracks[index];
-				const input = document.getElementById("chat-input");
-				if (!input) return;
-				const token = `[[localify:${track.id}]]`;
-				input.value = `${input.value ? `${input.value} ` : ""}${token} `;
-				input.focus();
+				const search = document.createElement("input");
+				search.type = "search";
+				search.placeholder = "Buscar pista…";
+				search.className = "chat-share-search";
+				const list = document.createElement("div");
+				list.className = "chat-share-list";
+				const renderList = (query = "") => {
+					const q = String(query || "").toLowerCase();
+					list.innerHTML = "";
+					for (const track of tracks) {
+						if (q && !`${track.title || ""} ${track.artist || ""}`.toLowerCase().includes(q)) continue;
+						const item = document.createElement("button");
+						item.type = "button";
+						item.className = "chat-share-item";
+						item.innerHTML = `<strong>${escapeHtml(track.title || "Pista")}</strong><span>${escapeHtml(track.artist || "")}</span>`;
+						item.addEventListener("click", () => {
+							const input = document.getElementById("chat-input");
+							if (input) {
+								const token = `[[localify:${track.id}]]`;
+								input.value = `${input.value ? `${input.value} ` : ""}${token} `;
+								input.focus();
+							}
+							closeModal();
+						});
+						list.appendChild(item);
+					}
+					if (!list.children.length) list.innerHTML = '<p class="muted">Sin resultados.</p>';
+				};
+				const wrap = document.createElement("div");
+				wrap.className = "chat-share-wrap";
+				wrap.appendChild(search);
+				wrap.appendChild(list);
+				const { close: closeModal } = openChatModal("Compartir pista de Localify", wrap);
+				search.addEventListener("input", () => renderList(search.value));
+				renderList("");
+				setTimeout(() => search.focus(), 50);
 			} catch (error) {
 				alert(error.message || "No se pudo cargar Localify.");
 			}
 		});
 	}
+
 	const shareLinkButton = document.getElementById("chat-share-link");
 	if (shareLinkButton) {
 		shareLinkButton.addEventListener("click", () => {
-			const url = window.prompt("Pega la URL:");
-			if (!url) return;
-			const input = document.getElementById("chat-input");
-			if (!input) return;
-			input.value = `${input.value ? `${input.value} ` : ""}${url.trim()} `;
-			input.focus();
+			const input = document.createElement("input");
+			input.type = "url";
+			input.placeholder = "https://…";
+			input.className = "chat-share-url";
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "primary small";
+			button.textContent = "Compartir";
+			const wrap = document.createElement("div");
+			wrap.className = "chat-share-wrap";
+			wrap.appendChild(input);
+			wrap.appendChild(button);
+			const { close } = openChatModal("Compartir enlace", wrap);
+			button.addEventListener("click", () => {
+				const url = input.value.trim();
+				if (!url) return;
+				const chatInput = document.getElementById("chat-input");
+				if (chatInput) {
+					chatInput.value = `${chatInput.value ? `${chatInput.value} ` : ""}${url} `;
+					chatInput.focus();
+				}
+				close();
+			});
+			setTimeout(() => input.focus(), 50);
 		});
 	}
 	window.addEventListener("pageshow", pinOnLoad);

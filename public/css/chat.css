@@ -4856,3 +4856,88 @@ body.chat-body .chat-staff-context-dialog {
 	margin-top: 2px;
 	font-weight: 700;
 }
+
+/* ---------------- Chat · modales de compartir ---------------- */
+.chat-share-modal-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 10000;
+	display: grid;
+	place-items: center;
+	background: rgba(0, 0, 0, 0.55);
+	padding: 16px;
+}
+
+.chat-share-modal {
+	width: min(420px, 100%);
+	max-height: 70vh;
+	display: grid;
+	grid-template-rows: auto 1fr;
+	border-radius: var(--r-lg);
+	background: var(--surface);
+	border: 1px solid var(--border);
+	box-shadow: var(--shadow-lg);
+	overflow: hidden;
+}
+
+.chat-share-modal-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 12px 14px;
+	border-bottom: 1px solid var(--border);
+}
+
+.chat-share-modal-close {
+	border: 0;
+	background: transparent;
+	color: var(--muted);
+	font-size: 20px;
+	cursor: pointer;
+}
+
+.chat-share-modal-body {
+	padding: 12px 14px 14px;
+	overflow: auto;
+	display: grid;
+	gap: 10px;
+}
+
+.chat-share-wrap {
+	display: grid;
+	gap: 10px;
+}
+
+.chat-share-search,
+.chat-share-url {
+	width: 100%;
+}
+
+.chat-share-list {
+	display: grid;
+	gap: 6px;
+	max-height: 320px;
+	overflow: auto;
+}
+
+.chat-share-item {
+	display: grid;
+	gap: 2px;
+	text-align: left;
+	padding: 8px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--surface-2);
+	color: var(--text);
+	cursor: pointer;
+}
+
+.chat-share-item:hover {
+	border-color: var(--accent-line);
+	background: var(--surface-3);
+}
+
+.chat-share-item span {
+	color: var(--muted);
+	font-size: 12px;
+}
