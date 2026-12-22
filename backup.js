@@ -3,6 +3,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { getSettings } from "./settings.js";
+import { canAssignRole, canManageRole, normalizeRoleList } from "./roles.js";
+import { pruneVaults } from "./vault.js";
+import { removeSubscriptionsExcept } from "./push.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -78,6 +81,7 @@ function sanitizedUsers() {
 	for (const [name, user] of Object.entries(source)) {
 		out[name] = {
 			role: user.role,
+			roles: Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role],
 			blocked: !!user.blocked,
 			blockedUntil: user.blockedUntil || null,
 			mustChangePassword: !!user.mustChangePassword,
@@ -171,7 +175,7 @@ export function backupPath(name) {
 	return full;
 }
 
-export function restoreBackup(name) {
+export function restoreBackup(name, { actorRole = "admin", actorUsername = "" } = {}) {
 	const full = backupPath(name);
 	if (!full) return { error: "notfound" };
 	let data;
@@ -193,23 +197,81 @@ export function restoreBackup(name) {
 
 	createBackup("before-restore");
 	const current = usersMap();
+	const exportedAt = new Date(data.exportedAt || 0).getTime();
 	const restored = {};
+	const skipped = [];
 	for (const [name, record] of Object.entries(data.users)) {
-		const previous = current[name] || {};
+		if (!record || typeof record !== "object") continue;
+		const previous = current[name] || null;
+		// Si la cuenta se creó después de la copia (borrada y recreada),
+		// no se le aplica el estado antiguo.
+		if (
+			previous &&
+			Number.isFinite(exportedAt) &&
+			exportedAt > 0 &&
+			new Date(previous.createdAt || 0).getTime() > exportedAt
+		) {
+			restored[name] = previous;
+			skipped.push({ username: name, reason: "recreated" });
+			continue;
+		}
+		// Las copias antiguas no guardaban `roles`: en ese caso se conservan
+		// los roles actuales en vez de degradar a un único rol.
+		const storedRoles = Array.isArray(record.roles) && record.roles.length
+			? record.roles
+			: previous?.roles?.length
+				? previous.roles
+				: [record.role || "user"];
+		const wantedRoles = normalizeRoleList(storedRoles);
+		const wantedRole = wantedRoles.includes("creator")
+			? "creator"
+			: wantedRoles.includes("admin")
+				? "admin"
+				: wantedRoles.includes("moderator")
+					? "moderator"
+					: wantedRoles[0] || "user";
+		// Restaurar roles o bloqueos exige autoridad suficiente: un admin no
+		// revive ni bloquea a otro admin o al creator.
+		const privilegeChanged =
+			!previous ||
+			previous.role !== wantedRole ||
+			!!previous.blocked !== !!record.blocked ||
+			(previous.roles || []).join(",") !== wantedRoles.join(",");
+		if (
+			privilegeChanged &&
+			actorRole !== "creator" &&
+			(!canAssignRole(actorRole, wantedRole) ||
+				(previous && !canManageRole(actorRole, previous.role)) ||
+				!canManageRole(actorRole, wantedRole))
+		) {
+			if (previous) restored[name] = previous;
+			skipped.push({ username: name, reason: "forbidden" });
+			continue;
+		}
+		if (wantedRole === "creator" && actorRole !== "creator") {
+			if (previous) restored[name] = previous;
+			skipped.push({ username: name, reason: "forbidden" });
+			continue;
+		}
+		const roles = wantedRoles;
+		const role = wantedRole;
 		restored[name] = {
-			role: ["user", "moderator", "admin", "creator"].includes(record.role)
-				? record.role
-				: "user",
-			password: previous.password || "!disabled",
+			...previous,
+			role,
+			roles,
+			password: previous?.password || "!disabled",
+			// MFA y condición de cuenta de prueba nunca se quitan al restaurar.
+			mfa: previous?.mfa ?? null,
+			testUser: !!previous?.testUser,
 			blocked: !!record.blocked,
 			blockedUntil: record.blockedUntil || null,
-			blockMessage: previous.blockMessage || "",
-			notes: previous.notes || "",
-			mustChangePassword: previous.password ? !!record.mustChangePassword : true,
-			createdAt: record.createdAt || previous.createdAt || new Date().toISOString(),
-			lastLoginAt: previous.lastLoginAt || null,
-			lastSeenAt: previous.lastSeenAt || null,
-			loginCount: previous.loginCount || 0,
+			blockMessage: previous?.blockMessage || "",
+			notes: previous?.notes || "",
+			mustChangePassword: previous?.password ? !!record.mustChangePassword : true,
+			createdAt: record.createdAt || previous?.createdAt || new Date().toISOString(),
+			lastLoginAt: previous?.lastLoginAt || null,
+			lastSeenAt: previous?.lastSeenAt || null,
+			loginCount: previous?.loginCount || 0,
 			blockedSites: Array.isArray(record.blockedSites) ? record.blockedSites : [],
 			siteMessages:
 				record.siteMessages && typeof record.siteMessages === "object"
@@ -220,7 +282,26 @@ export function restoreBackup(name) {
 				: [],
 			lang: record.lang || "",
 			schedule: record.schedule || null,
+			group: typeof record.group === "string" ? record.group : previous?.group || "",
+			groupOnboarded:
+				record.groupOnboarded !== undefined
+					? !!record.groupOnboarded
+					: !!previous?.groupOnboarded,
+			groupRules:
+				record.groupRules !== undefined
+					? record.groupRules !== false
+					: previous?.groupRules !== false,
 		};
+	}
+	// Conservar cuentas actuales que no están en la copia solo si el actor
+	// puede gestionarlas; si no, se dejan como estaban (no se borran).
+	for (const [name, previous] of Object.entries(current)) {
+		if (restored[name]) continue;
+		if (actorRole === "creator" || canManageRole(actorRole, previous.role)) {
+			continue;
+		}
+		restored[name] = previous;
+		skipped.push({ username: name, reason: "kept" });
 	}
 	const write = (file, content) => {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -231,7 +312,10 @@ export function restoreBackup(name) {
 	write("users.json", { users: restored });
 	write("settings.json", data.settings);
 	if (Array.isArray(data.groups)) write("groups.json", { groups: data.groups });
-	return { ok: true };
+	const usernames = Object.keys(restored);
+	const removedVaults = pruneVaults(usernames);
+	const removedPush = removeSubscriptionsExcept(usernames);
+	return { ok: true, skipped, removedVaults, removedPush };
 }
 
 export function backupCount() {

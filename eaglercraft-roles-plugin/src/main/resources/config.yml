@@ -5,6 +5,10 @@
 # creator: todos los nodos utiles de EssentialsX + LogBlock completo.
 # admin: EssentialsX sin exempt/sudo/reload/backup + LogBlock sin clearlog/hide.
 # mod: moderacion limitada + consulta de LogBlock (sin rollback).
+# Secreto compartido con el gateway del proxy (cabecera X-Proxy-Gateway-Secret).
+# En produccion debe coincidir con el del proxy; puede sobreescribirse con la
+# variable de entorno EAGLER_GATEWAY_SECRET. Vacio = sin comprobacion (solo dev).
+gateway-secret: ''
 default-role: user
 roles:
   user:

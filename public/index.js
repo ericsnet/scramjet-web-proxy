@@ -1552,9 +1552,11 @@ fetch("/api/config", { cache: "no-store" })
 
 // Enlaces que se escapan del iframe (target=_blank, etc.) vuelven al proxy.
 window.addEventListener("message", (event) => {
-	if (event.data?.type === "scramjet-navigate" && event.data.url) {
-		navigate(event.data.url);
-	}
+	if (event.origin !== location.origin) return;
+	if (frameElement && event.source !== frameElement.contentWindow) return;
+	if (event.data?.type !== "scramjet-navigate") return;
+	if (typeof event.data.url !== "string" || !event.data.url) return;
+	navigate(event.data.url);
 });
 
 const initialParams = new URL(location.href).searchParams;

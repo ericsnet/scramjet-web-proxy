@@ -8,6 +8,8 @@ import org.bukkit.entity.Player;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -80,6 +82,8 @@ public class ProxyRolesPlugin extends JavaPlugin {
     private final Map<String, String> pendingRoles = new HashMap<String, String>();
     private final Map<UUID, String> manualRoles = new HashMap<UUID, String>();
     private final Map<UUID, String> activeRoles = new HashMap<UUID, String>();
+    private final Map<String, String> pendingUsers = new HashMap<String, String>();
+    private final Map<UUID, String> verifiedUsers = new HashMap<UUID, String>();
     private IAttributeKey<String> roleKey;
     private IAttributeKey<String> userKey;
 
@@ -120,6 +124,29 @@ public class ProxyRolesPlugin extends JavaPlugin {
         return userKey;
     }
 
+    public String gatewaySecret() {
+        String env = System.getenv("EAGLER_GATEWAY_SECRET");
+        if (env != null && env.trim().length() > 0) return env.trim();
+        String configured = getConfig().getString("gateway-secret", "");
+        return configured == null ? "" : configured.trim();
+    }
+
+    public boolean gatewayAuthorized(String provided) {
+        String expected = gatewaySecret();
+        if (expected.length() == 0) return true;
+        if (provided == null) return false;
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public static int roleRank(String role) {
+        if ("creator".equals(role)) return 3;
+        if ("admin".equals(role)) return 2;
+        if ("mod".equals(role)) return 1;
+        return 0;
+    }
+
     public String normalizeRole(String role) {
         String value = String.valueOf(role == null ? "" : role).toLowerCase(Locale.ROOT);
         if (value.equals("creator")) return "creator";
@@ -133,13 +160,26 @@ public class ProxyRolesPlugin extends JavaPlugin {
         pendingRoles.put(playerName.toLowerCase(Locale.ROOT), normalizeRole(role));
     }
 
+    public void setPendingUser(String playerName, String user) {
+        if (playerName == null || user == null) return;
+        pendingUsers.put(playerName.toLowerCase(Locale.ROOT), user);
+    }
+
+    public String takeVerifiedUser(Player player) {
+        String user = pendingUsers.remove(player.getName().toLowerCase(Locale.ROOT));
+        if (user != null) verifiedUsers.put(player.getUniqueId(), user);
+        return user;
+    }
+
     public String takeRole(Player player) {
+        String role = pendingRoles.remove(player.getName().toLowerCase(Locale.ROOT));
+        if (role != null && role.length() > 0) {
+            manualRoles.remove(player.getUniqueId());
+            return normalizeRole(role);
+        }
         String manual = manualRoles.get(player.getUniqueId());
         if (manual != null) return manual;
-        String role = pendingRoles.remove(player.getName().toLowerCase(Locale.ROOT));
-        if (role == null || role.length() == 0) {
-            role = getConfig().getString("default-role", "user");
-        }
+        role = getConfig().getString("default-role", "user");
         return normalizeRole(role);
     }
 
@@ -262,5 +302,7 @@ public class ProxyRolesPlugin extends JavaPlugin {
             }
         }
         activeRoles.remove(player.getUniqueId());
+        manualRoles.remove(player.getUniqueId());
+        verifiedUsers.remove(player.getUniqueId());
     }
 }

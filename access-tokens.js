@@ -12,6 +12,45 @@ const byHash = new Map();
 let saveTimer = null;
 let dirty = false;
 
+// Retención acotada: los tokens expirados/revocados viejos se podan y el
+// número total de registros retenidos tiene un tope duro.
+const MAX_RETAINED_TOKENS = 5000;
+const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+function pruneTokens() {
+	const now = Date.now();
+	let changed = false;
+	for (const [id, record] of [...tokens]) {
+		if (record.status === "active" && Number(record.expiresAt) && Number(record.expiresAt) <= now) {
+			record.status = "expired";
+			record.closedAt = record.closedAt || new Date(Number(record.expiresAt)).toISOString();
+			changed = true;
+		}
+		if (record.status === "active") continue;
+		const closedAt = Date.parse(record.revokedAt || record.closedAt || "") || Number(record.expiresAt) || 0;
+		if (closedAt && now - closedAt > RETENTION_MS) {
+			tokens.delete(id);
+			byHash.delete(record.hash);
+			changed = true;
+		}
+	}
+	if (tokens.size > MAX_RETAINED_TOKENS) {
+		const sorted = [...tokens.values()].sort((a, b) => {
+			const aActive = a.status === "active" ? 1 : 0;
+			const bActive = b.status === "active" ? 1 : 0;
+			if (aActive !== bActive) return aActive - bActive;
+			return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
+		});
+		for (const record of sorted) {
+			if (tokens.size <= MAX_RETAINED_TOKENS) break;
+			tokens.delete(record.id);
+			byHash.delete(record.hash);
+			changed = true;
+		}
+	}
+	return changed;
+}
+
 function hashToken(token) {
 	return crypto.createHash("sha256").update(String(token || "")).digest("hex");
 }
@@ -25,6 +64,7 @@ function load() {
 			tokens.set(record.id, record);
 			byHash.set(record.hash, record.id);
 		}
+		if (pruneTokens()) dirty = true;
 	} catch {}
 }
 
@@ -34,6 +74,7 @@ function saveNow() {
 		saveTimer = null;
 	}
 	dirty = false;
+	pruneTokens();
 	try {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
 		const tmp = FILE + ".tmp";
@@ -73,6 +114,7 @@ export function createAccessToken({
 	userAgent = "",
 	expiresAt = 0,
 } = {}) {
+	pruneTokens();
 	const raw = crypto.randomBytes(32).toString("base64url");
 	const id = crypto.randomBytes(8).toString("hex");
 	const now = Date.now();
@@ -193,3 +235,4 @@ export function flushAccessTokens() {
 }
 
 load();
+if (dirty) saveNow();

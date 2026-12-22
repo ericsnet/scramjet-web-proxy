@@ -3,6 +3,7 @@
 import base64
 import collections
 import gzip
+import io
 import json
 import os
 import shutil
@@ -28,12 +29,27 @@ class NbtError(Exception):
     pass
 
 
+MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
+MAX_NBT_DEPTH = 64
+MAX_NBT_ELEMENTS = 1000000
+MAX_NBT_COUNT = 1000000
+MAX_NBT_STRING_BYTES = 1000000
+
+
 class Reader:
     def __init__(self, data):
         self.data = data
         self.pos = 0
+        self.elements = 0
+
+    def count_element(self):
+        self.elements += 1
+        if self.elements > MAX_NBT_ELEMENTS:
+            raise NbtError("demasiados elementos NBT")
 
     def take(self, count):
+        if count < 0:
+            raise NbtError("longitud negativa")
         value = self.data[self.pos:self.pos + count]
         if len(value) < count:
             raise NbtError("EOF")
@@ -60,9 +76,14 @@ class Reader:
 
     def text(self):
         length = self.i16()
+        if length < 0 or length > MAX_NBT_STRING_BYTES:
+            raise NbtError("cadena NBT demasiado larga")
         return self.take(length).decode("utf-8", "replace")
 
-    def payload(self, tag):
+    def payload(self, tag, depth=0):
+        if depth > MAX_NBT_DEPTH:
+            raise NbtError("profundidad NBT excesiva")
+        self.count_element()
         if tag == TAG_BYTE:
             return self.take(1)[0]
         if tag == TAG_SHORT:
@@ -76,24 +97,40 @@ class Reader:
         if tag == TAG_DOUBLE:
             return self.f64()
         if tag == TAG_BYTE_ARRAY:
-            return self.take(self.i32())
+            count = self.i32()
+            if count < 0 or count > MAX_NBT_COUNT * 16:
+                raise NbtError("byte array NBT demasiado grande")
+            self.count_element()
+            return self.take(count)
         if tag == TAG_STRING:
             return self.text()
         if tag == TAG_LIST:
             item = self.u8()
             count = self.i32()
-            return [self.payload(item) for _ in range(count)]
+            if count < 0 or count > MAX_NBT_COUNT:
+                raise NbtError("lista NBT demasiado grande")
+            out = []
+            for _ in range(count):
+                out.append(self.payload(item, depth + 1))
+            return out
         if tag == TAG_COMPOUND:
             out = {}
             while True:
                 item = self.u8()
                 if item == TAG_END:
                     return out
+                self.count_element()
                 name = self.text()
-                out[name] = self.payload(item)
+                out[name] = self.payload(item, depth + 1)
         if tag == TAG_INT_ARRAY:
             count = self.i32()
-            return [self.i32() for _ in range(count)]
+            if count < 0 or count > MAX_NBT_COUNT:
+                raise NbtError("int array NBT demasiado grande")
+            out = []
+            for _ in range(count):
+                self.count_element()
+                out.append(self.i32())
+            return out
         raise NbtError("tag %s" % tag)
 
 
@@ -104,6 +141,19 @@ def parse_nbt(data):
         raise NbtError("root no es compound")
     reader.text()
     return reader.payload(tag)
+
+
+def decompress_capped(data):
+    out = bytearray()
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            out.extend(chunk)
+            if len(out) > MAX_DECOMPRESSED_BYTES:
+                raise NbtError("chunk descomprimido demasiado grande")
+    return bytes(out)
 
 
 def decode_value(value):
@@ -121,7 +171,7 @@ def main():
         print("uso: convert-eaglercraft-world.py <snapshot.json> <mundo-salida>", file=sys.stderr)
         return 2
     snapshot_path = sys.argv[1]
-    output_dir = os.path.abspath(sys.argv[2])
+    output_dir = os.path.realpath(sys.argv[2])
     requested_world = sys.argv[3].strip() if len(sys.argv) > 3 else ""
     with open(snapshot_path, "r", encoding="utf-8") as handle:
         snapshot = json.load(handle)
@@ -155,6 +205,7 @@ def main():
     shutil.rmtree(staging, ignore_errors=True)
     os.makedirs(os.path.join(staging, "region"), exist_ok=True)
     os.makedirs(os.path.join(staging, "data"), exist_ok=True)
+    staging_real = os.path.realpath(staging)
 
     chunks = []
     for record in records:
@@ -172,11 +223,16 @@ def main():
             with open(os.path.join(staging, "level.dat"), "wb") as handle:
                 handle.write(value)
         elif relative.startswith("data/") and relative.endswith(".dat"):
-            with open(os.path.join(staging, relative), "wb") as handle:
+            target = os.path.realpath(os.path.join(staging_real, relative))
+            if os.path.commonpath([target, staging_real]) != staging_real:
+                print("ruta fuera de staging omitida", relative, file=sys.stderr)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as handle:
                 handle.write(value)
         elif relative.startswith("level0/") and relative.endswith(".dat"):
             try:
-                raw = gzip.decompress(value)
+                raw = decompress_capped(value)
                 nbt = parse_nbt(raw)
                 level = nbt.get("Level") if isinstance(nbt, dict) else None
                 x = level.get("xPos") if isinstance(level, dict) else None

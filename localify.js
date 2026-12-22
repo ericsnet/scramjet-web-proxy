@@ -217,7 +217,9 @@ function canAccessTrack(track, user) {
 	if (owner === username) return true;
 	const shared =
 		!!track.global ||
-		(Array.isArray(track.sharedWithUsers) && track.sharedWithUsers.some((n) => String(n).toLowerCase() === username)) ||
+		(Array.isArray(track.sharedWithUsers) &&
+			track.sharedWithUsers.some((n) => String(n).toLowerCase() === username) &&
+			areFriends(track.owner, username)) ||
 		(Array.isArray(track.sharedWithGroups) &&
 			!!getUser(user.username)?.group &&
 			track.sharedWithGroups.includes(getUser(user.username).group));
@@ -311,7 +313,8 @@ export function listTracks(user) {
 		const shared =
 			!!track.global ||
 			(Array.isArray(track.sharedWithUsers) &&
-				track.sharedWithUsers.some((name) => String(name).toLowerCase() === username)) ||
+				track.sharedWithUsers.some((name) => String(name).toLowerCase() === username) &&
+				areFriends(track.owner, username)) ||
 			(Array.isArray(track.sharedWithGroups) && group && track.sharedWithGroups.includes(group));
 		const moderation =
 			(isCreator(user) && !mine && isShared(track)) ||
@@ -334,6 +337,7 @@ export function getPublicTrack(id, token) {
 	if (settings.localifyPublicLinks === false) return null;
 	const track = tracks[String(id || "")];
 	if (!track || !track.public || track.status !== "ready") return null;
+	if (!getUser(track.owner)) return null;
 	const expected = String(track.publicToken || "");
 	const provided = String(token || "");
 	if (!expected || expected.length !== provided.length) return null;
@@ -459,8 +463,8 @@ export function createTrack(user, input = {}, file = {}) {
 			return { duplicate: true, track: { ...existing } };
 		}
 	}
-	let duration = Math.max(0, Number(input.duration) || 0);
-	if (!duration) duration = probeDuration(file.path);
+	// La duración del cliente no se usa para la cuota: se mide en servidor.
+	const duration = probeDuration(file.path);
 	if (!isCreator(user)) {
 		const estimate = estimateSize(duration) || Math.min(2 * 1024 * 1024, Number(file.size) || 0);
 		if (usedBytes(username) + estimate > LIMIT_BYTES) {
@@ -542,6 +546,7 @@ export function updateTrack(id, user, patch = {}) {
 			track.public = false;
 			track.publicToken = "";
 			track.publicSince = "";
+			track.adminBlockedPublic = true;
 			track.updatedAt = new Date().toISOString();
 			dirty = true;
 			scheduleSave();
@@ -552,6 +557,19 @@ export function updateTrack(id, user, patch = {}) {
 	const settings = getSettings();
 	if (patch.public !== undefined && !wantsDisablePublic && settings.localifyPublicLinks === false) {
 		return { error: "public-disabled" };
+	}
+	// Un bloqueo público puesto por un admin no lo levanta el dueño.
+	if (
+		track.adminBlockedPublic &&
+		!isCreator(user) &&
+		((patch.public !== undefined && !wantsDisablePublic) ||
+			patch.regeneratePublic === true ||
+			patch.regeneratePublic === "1")
+	) {
+		return { error: "public-blocked" };
+	}
+	if (track.adminBlockedPublic && isCreator(user) && patch.public !== undefined && !wantsDisablePublic) {
+		track.adminBlockedPublic = false;
 	}
 	const users = listOf(patch.sharedWithUsers, 100).filter(
 		(name) => name.toLowerCase() !== String(user.username).toLowerCase() && areFriends(user.username, name),
@@ -660,6 +678,51 @@ export function deleteTrack(id, user) {
 	dirty = true;
 	scheduleSave();
 	return { ok: true };
+}
+
+export function stripSharesForUser(username) {
+	const wanted = String(username || "").toLowerCase();
+	let changed = false;
+	for (const track of Object.values(tracks)) {
+		if (!Array.isArray(track.sharedWithUsers)) continue;
+		const next = track.sharedWithUsers.filter(
+			(name) => String(name).toLowerCase() !== wanted,
+		);
+		if (next.length !== track.sharedWithUsers.length) {
+			track.sharedWithUsers = next;
+			track.updatedAt = new Date().toISOString();
+			changed = true;
+		}
+	}
+	if (changed) {
+		dirty = true;
+		scheduleSave();
+	}
+	return changed;
+}
+
+export function deleteTracksByOwner(username) {
+	const wanted = String(username || "").toLowerCase();
+	let count = 0;
+	for (const track of [...ownTracks(username)]) {
+		if (track.incomingFile) {
+			try { fs.rmSync(path.join(INCOMING_DIR, track.incomingFile), { force: true }); } catch {}
+		}
+		if (track.audioFile) {
+			try { fs.rmSync(path.join(AUDIO_DIR, track.audioFile), { force: true }); } catch {}
+		}
+		if (track.coverFile) {
+			try { fs.rmSync(path.join(COVERS_DIR, track.coverFile), { force: true }); } catch {}
+		}
+		delete tracks[track.id];
+		count++;
+	}
+	stripSharesForUser(wanted);
+	if (count) {
+		dirty = true;
+		scheduleSave();
+	}
+	return count;
 }
 
 export function retryTrack(id, user) {

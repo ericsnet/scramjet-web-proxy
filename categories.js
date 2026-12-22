@@ -6,6 +6,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
 const CACHE_DIR = path.join(DATA_DIR, "categories");
 const DAY = 24 * 60 * 60 * 1000;
+const MAX_LIST_BYTES = 20 * 1024 * 1024;
+
+async function readTextWithLimit(response, maxBytes) {
+	const declared = Number(response.headers?.get?.("content-length") || 0);
+	if (declared > maxBytes) throw new Error("respuesta demasiado grande");
+	if (!response.body) throw new Error("sin cuerpo");
+	const chunks = [];
+	let total = 0;
+	for await (const chunk of response.body) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > maxBytes) throw new Error("respuesta demasiado grande");
+		chunks.push(buf);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
 
 const SOURCES = {
 	adult: "https://raw.githubusercontent.com/blocklistproject/Lists/master/porn.txt",
@@ -47,7 +63,7 @@ async function download(name) {
 	try {
 		const res = await fetch(url, { signal: controller.signal });
 		if (!res.ok) throw new Error(`HTTP ${res.status}`);
-		const text = await res.text();
+		const text = await readTextWithLimit(res, MAX_LIST_BYTES);
 		const set = parse(text);
 		if (!set.size) throw new Error("lista vacía");
 		ensureCache();

@@ -100,10 +100,34 @@ ensure_local() {
 		log "Aviso: no existe la copia local $LOCAL_DATA"
 		return 0
 	fi
-	if [ ! -e "$LOCAL_DATA/.webproxy-data" ]; then
-		run touch "$LOCAL_DATA/.webproxy-data"
-		run chown "$RUN_USER:$RUN_GROUP" "$LOCAL_DATA/.webproxy-data"
+	# Este script corre como root: nunca seguir enlaces del usuario de la app
+	# al crear el marcador ni al cambiar su propietario.
+	if [ -L "$LOCAL_DATA" ]; then
+		log "Aviso: $LOCAL_DATA es un enlace simbólico; no se crea el marcador"
+		return 0
 	fi
+	local marker="$LOCAL_DATA/.webproxy-data"
+	if [ -L "$marker" ]; then
+		log "Aviso: $marker es un enlace simbólico; se rechaza sin tocarlo"
+		return 0
+	fi
+	if [ ! -e "$marker" ]; then
+		if [ "$DRY_RUN" = "1" ]; then
+			log "[dry-run] crear $marker sin seguir enlaces"
+			return 0
+		fi
+		# noclobber abre con O_EXCL: falla si aparece un enlace o fichero
+		# entre la comprobación y la creación, sin seguir el enlace.
+		if ! ( set -o noclobber; : > "$marker" ) 2>/dev/null; then
+			log "Aviso: no se pudo crear $marker sin seguir enlaces"
+			return 0
+		fi
+	fi
+	if [ -L "$marker" ] || [ ! -f "$marker" ]; then
+		log "Aviso: $marker no es un fichero regular; no se cambia su propietario"
+		return 0
+	fi
+	run chown -h "$RUN_USER:$RUN_GROUP" "$marker"
 }
 
 sync_mirror() {

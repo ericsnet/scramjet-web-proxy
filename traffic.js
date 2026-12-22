@@ -1,6 +1,8 @@
 import { normalizeIp } from "./ip.js";
 
 const MAX_EVENTS = 300;
+const MAX_HOSTS = 1000;
+const HOST_TTL_MS = 10 * 60 * 1000;
 const SKIP_PATH =
 	/^\/(?:scramjet|controller|libcurl|favicon|page-i18n\.js|chat-notify\.js|chat\.js|index\.js|index\.css|sw\.js|healthz|robots\.txt|admin\/error-preview|account-icon\.js|monitor\.js|session-guard\.js|password-manager\.(?:js|css)|error-503\.html|invite|avatar|css|fonts|theme\.js|custom-select\.js|usage\.js|agenda-preview\.js|push\.js|manifest\.webmanifest|icon-\d+\.png)/;
 
@@ -16,20 +18,44 @@ function clientIp(req) {
 	return normalizeIp(String(req.ip || req.socket?.remoteAddress || "").slice(0, 64));
 }
 
+function pruneHosts() {
+	const now = Date.now();
+	for (const [key, entry] of hosts) {
+		if (entry.active > 0) continue;
+		const last = entry.lastAt ? Date.parse(entry.lastAt) : NaN;
+		if (!Number.isFinite(last) || now - last > HOST_TTL_MS) hosts.delete(key);
+	}
+	if (hosts.size <= MAX_HOSTS) return;
+	const inactive = [...hosts.entries()]
+		.filter(([, entry]) => entry.active === 0)
+		.sort((a, b) => String(a[1].lastAt || "").localeCompare(String(b[1].lastAt || "")));
+	for (const [key] of inactive) {
+		if (hosts.size <= MAX_HOSTS) break;
+		hosts.delete(key);
+	}
+}
+
 function hostEntry(host) {
 	const key = String(host || "desconocido").slice(0, 200);
-	if (!hosts.has(key)) {
-		hosts.set(key, {
-			host: key,
-			active: 0,
-			opened: 0,
-			bytesIn: 0,
-			bytesOut: 0,
-			lastAt: null,
-			users: new Set(),
-		});
+	const existing = hosts.get(key);
+	if (existing) {
+		// LRU: el acceso mueve la entrada al final del mapa.
+		hosts.delete(key);
+		hosts.set(key, existing);
+		return existing;
 	}
-	return hosts.get(key);
+	if (hosts.size >= MAX_HOSTS) pruneHosts();
+	const entry = {
+		host: key,
+		active: 0,
+		opened: 0,
+		bytesIn: 0,
+		bytesOut: 0,
+		lastAt: null,
+		users: new Set(),
+	};
+	hosts.set(key, entry);
+	return entry;
 }
 
 function userEntry(username) {
@@ -121,6 +147,7 @@ export function wispBytes(connection, streamId, direction, amount) {
 }
 
 export function trafficSnapshot() {
+	pruneHosts();
 	const now = Date.now();
 	const recent60 = events.filter(
 		(event) => now - new Date(event.at).getTime() <= 60_000,

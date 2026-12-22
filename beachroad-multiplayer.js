@@ -36,25 +36,30 @@ function pruneRoom(room) {
 }
 
 function prune() {
-	const now = Date.now();
 	for (const [id, room] of rooms) {
 		if (pruneRoom(room) === 0) rooms.delete(id);
 	}
-	if (rooms.size > MAX_ROOMS) {
-		const oldest = [...rooms.entries()].sort((a, b) => a[1].touched - b[1].touched);
-		for (const [id] of oldest.slice(0, rooms.size - MAX_ROOMS)) rooms.delete(id);
-	}
+	// Nunca se borran salas ocupadas para cumplir MAX_ROOMS: las salas
+	// nuevas se rechazan en joinRoom cuando el mapa está lleno.
+}
+
+function playerMatchesUsername(player, username) {
+	if (username === undefined || username === null || String(username) === "") return true;
+	return String(player?.username || "").toLowerCase() === String(username).toLowerCase();
 }
 
 function tickRace(room) {
 	const race = room.race;
 	if (!race) return;
 	const now = Date.now();
-	if (race.status === "countdown" && now >= new Date(race.startAt).getTime()) race.status = "running";
+	const startMs = new Date(race.startAt).getTime();
+	if (race.status === "countdown" && now >= startMs) race.status = "running";
 	if (race.status !== "running") return;
+	const elapsedSeconds = Math.max(0, now - startMs) / 1000;
 	for (const player of room.players.values()) {
 		if (player.startZ == null || player.finished) continue;
-		player.progress = Math.max(0, race.startZ - player.z);
+		const maxProgress = ((player.topSpeed || 200) / 3.6) * elapsedSeconds;
+		player.progress = Math.min(Math.max(0, race.startZ - player.z), maxProgress);
 		if (player.progress >= race.distance) {
 			player.finished = true;
 			player.finishTime = now - new Date(race.startAt).getTime();
@@ -133,6 +138,7 @@ export function joinRoom({ room, username, name, car, paint, topSpeed } = {}) {
 	const roomId = cleanRoom(room);
 	let entry = rooms.get(roomId);
 	if (!entry) {
+		if (rooms.size >= MAX_ROOMS) return { error: "full" };
 		entry = { id: roomId, players: new Map(), touched: Date.now() };
 		rooms.set(roomId, entry);
 	}
@@ -160,10 +166,15 @@ export function joinRoom({ room, username, name, car, paint, topSpeed } = {}) {
 	return { room: roomId, playerId: player.id, players: entry.players.size };
 }
 
-export function updateRoomPlayer({ room, playerId, z, off, yaw, v } = {}) {
+export function updateRoomPlayer({ room, playerId, z, off, yaw, v, username } = {}) {
 	const entry = rooms.get(cleanRoom(room));
 	const player = entry?.players.get(String(playerId || ""));
 	if (!player) return { error: "notfound" };
+	if (!playerMatchesUsername(player, username)) return { error: "forbidden" };
+	if (entry.race) {
+		tickRace(entry);
+		if (entry.race.status === "countdown") return { error: "countdown" };
+	}
 	player.z = num(z, player.z, -1e7, 1e7);
 	player.off = num(off, player.off, -8, 8);
 	player.yaw = num(yaw, player.yaw, -10, 10);
@@ -173,10 +184,12 @@ export function updateRoomPlayer({ room, playerId, z, off, yaw, v } = {}) {
 	return { ok: true };
 }
 
-export function leaveRoom({ room, playerId } = {}) {
+export function leaveRoom({ room, playerId, username } = {}) {
 	const id = cleanRoom(room);
 	const entry = rooms.get(id);
 	if (entry) {
+		const player = entry.players.get(String(playerId || ""));
+		if (player && !playerMatchesUsername(player, username)) return { error: "forbidden" };
 		entry.players.delete(String(playerId || ""));
 		entry.touched = Date.now();
 		if (!entry.players.size) rooms.delete(id);
@@ -198,10 +211,13 @@ export function roomSnapshot({ room, playerId } = {}) {
 	};
 }
 
-export function startRace({ room, playerId } = {}) {
+export function startRace({ room, playerId, username } = {}) {
 	prune();
 	const entry = rooms.get(cleanRoom(room));
 	if (!entry?.players.has(String(playerId || ""))) return { error: "notfound" };
+	if (!playerMatchesUsername(entry.players.get(String(playerId || "")), username)) {
+		return { error: "forbidden" };
+	}
 	tickRace(entry);
 	if (entry.race && ["countdown", "running"].includes(entry.race.status)) return { error: "running" };
 	pruneRoom(entry);
@@ -237,10 +253,13 @@ export function startRace({ room, playerId } = {}) {
 	return { race: publicRace(entry, playerId) };
 }
 
-export function stopRace({ room, playerId } = {}) {
+export function stopRace({ room, playerId, username } = {}) {
 	const entry = rooms.get(cleanRoom(room));
 	if (!entry) return { error: "notfound" };
 	if (!entry.players.has(String(playerId || ""))) return { error: "notfound" };
+	if (!playerMatchesUsername(entry.players.get(String(playerId || "")), username)) {
+		return { error: "forbidden" };
+	}
 	entry.race = null;
 	for (const player of entry.players.values()) {
 		player.startZ = null;

@@ -12,7 +12,26 @@ let devices = new Map();
 let dirty = false;
 let timer = null;
 
+const MAX_DEVICES = 1000;
+const DEVICE_RE = /^[a-f0-9]{16,64}$/i;
+
+function validDevice(device) {
+	return DEVICE_RE.test(String(device || ""));
+}
+
+function pruneExpired() {
+	const now = Date.now();
+	for (const [device, until] of devices) {
+		if (!validDevice(device) || until <= now) devices.delete(device);
+	}
+	if (devices.size > MAX_DEVICES) {
+		const oldest = [...devices.entries()].sort((a, b) => a[1] - b[1]);
+		for (const [device] of oldest.slice(0, devices.size - MAX_DEVICES)) devices.delete(device);
+	}
+}
+
 function saveNow() {
+	pruneExpired();
 	if (!dirty) return;
 	try {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -55,6 +74,7 @@ function load() {
 				)
 				.map(([device, until]) => [String(device), Number(until)]),
 		);
+		pruneExpired();
 	} catch (error) {
 		console.error("No se pudo cargar panic.json:", error.message);
 		devices = new Map();
@@ -65,7 +85,7 @@ load();
 
 export function panicUntil(device) {
 	const key = String(device || "");
-	if (!key) return 0;
+	if (!key || !validDevice(key)) return 0;
 	const until = devices.get(key) || 0;
 	if (until <= Date.now()) {
 		if (devices.delete(key)) scheduleSave();
@@ -76,7 +96,8 @@ export function panicUntil(device) {
 
 export function activatePanic(device, durationMs = DURATION_MS) {
 	const key = String(device || "");
-	if (!key) return 0;
+	if (!key || !validDevice(key)) return 0;
+	pruneExpired();
 	const until = Date.now() + Math.max(1000, Number(durationMs) || DURATION_MS);
 	devices.set(key, until);
 	dirty = true;
@@ -86,7 +107,7 @@ export function activatePanic(device, durationMs = DURATION_MS) {
 
 export function clearPanic(device) {
 	const key = String(device || "");
-	if (!devices.delete(key)) return false;
+	if (!validDevice(key) || !devices.delete(key)) return false;
 	dirty = true;
 	saveNow();
 	return true;

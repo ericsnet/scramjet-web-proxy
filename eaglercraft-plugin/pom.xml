@@ -29,6 +29,13 @@
       <version>1.8.8-R0.1-SNAPSHOT</version>
       <scope>provided</scope>
     </dependency>
+    <dependency>
+      <groupId>net.lax1dude</groupId>
+      <artifactId>eaglerxserver</artifactId>
+      <version>1.1.1</version>
+      <scope>system</scope>
+      <systemPath>${project.basedir}/../eaglercraft-roles-plugin/libs/EaglerXServer.jar</systemPath>
+    </dependency>
   </dependencies>
 
   <build>

@@ -2,8 +2,10 @@ package net.eric.proxyconcurso;
 
 import net.lax1dude.eaglercraft.backend.server.api.bukkit.event.EaglercraftLoginEvent;
 import net.lax1dude.eaglercraft.backend.server.api.bukkit.event.EaglercraftWebSocketOpenEvent;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
+import org.bukkit.command.Command;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -29,11 +31,8 @@ import java.util.Locale;
 import java.util.Set;
 
 public class ConcursoListener implements Listener {
-    private static final Set<String> BLOCKED_COMMANDS = new HashSet<String>(Arrays.asList(
-            "/gamemode", "/tp", "/teleport", "/give", "/effect", "/enchant", "/xp",
-            "/setblock", "/fill", "/clone", "/summon", "/kill", "/clear", "/worldborder",
-            "/gamerule", "/op", "/deop", "/stop", "/reload", "/proxyrole", "/heal",
-            "/feed", "/god", "/fly", "/vanish", "/time", "/weather", "/difficulty"
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<String>(Arrays.asList(
+            "help", "?", "tell", "msg", "message", "w", "whisper", "r", "reply", "me", "list", "ping"
     ));
 
     private final ProxyConcursoPlugin plugin;
@@ -44,6 +43,12 @@ public class ConcursoListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onWebSocketOpen(EaglercraftWebSocketOpenEvent event) {
+        if (!plugin.gatewayAuthorized(event.getRawHeader("X-Proxy-Gateway-Secret"))) {
+            plugin.getLogger().warning("WebSocket Concurso rechazado: secreto de gateway invalido o ausente.");
+            event.setCancelled(true);
+            event.getConnection().disconnect();
+            return;
+        }
         String kind = event.getRawHeader("X-Proxy-Concurso");
         String user = event.getRawHeader("X-Proxy-User");
         if (kind != null && kind.length() > 0) {
@@ -56,7 +61,16 @@ public class ConcursoListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onLogin(EaglercraftLoginEvent event) {
+        String user = event.getLoginConnection().get(plugin.userKey());
+        String profile = event.getProfileUsername();
+        if (user == null || user.length() == 0 || profile == null || !user.equalsIgnoreCase(profile)) {
+            plugin.getLogger().warning("Login Concurso rechazado: identidad no verificada para " + profile);
+            event.setMessage("La identidad del proxy no coincide con el perfil. Entra desde el Proxy Web.");
+            event.setCancelled(true);
+            return;
+        }
         String kind = event.getLoginConnection().get(plugin.kindKey());
+        plugin.setPendingUser(profile, user);
         plugin.setPendingKind(event.getProfileUsername(), kind);
     }
 
@@ -166,13 +180,32 @@ public class ConcursoListener implements Listener {
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
         if (!plugin.isInActiveMatch(player)) return;
-        String message = event.getMessage().toLowerCase(Locale.ROOT).trim();
-        for (String command : BLOCKED_COMMANDS) {
-            if (message.equals(command) || message.startsWith(command + " ")) {
-                event.setCancelled(true);
-                player.sendMessage("\u00a7cDurante tu combate no puedes usar comandos de staff.");
-                return;
-            }
+        String message = event.getMessage() == null ? "" : event.getMessage().trim();
+        if (message.startsWith("/")) message = message.substring(1).trim();
+        String name = message.split("\\s+", 2)[0].toLowerCase(Locale.ROOT);
+        int colon = name.indexOf(':');
+        if (colon >= 0) name = name.substring(colon + 1);
+        if (!isAllowedCommand(name)) {
+            event.setCancelled(true);
+            player.sendMessage("\u00a7cDurante tu combate solo puedes usar comandos seguros (/help, mensajes).");
         }
+    }
+
+    private boolean isAllowedCommand(String name) {
+        if (name == null || name.length() == 0) return false;
+        if (ALLOWED_COMMANDS.contains(name)) return true;
+        Command command = null;
+        try {
+            command = Bukkit.getPluginCommand(name);
+        } catch (Exception ignored) {
+        }
+        if (command == null) return false;
+        if (command.getName() != null && ALLOWED_COMMANDS.contains(command.getName().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        for (String alias : command.getAliases()) {
+            if (alias != null && ALLOWED_COMMANDS.contains(alias.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
     }
 }

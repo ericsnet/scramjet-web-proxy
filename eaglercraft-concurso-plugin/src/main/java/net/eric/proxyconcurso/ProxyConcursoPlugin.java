@@ -26,6 +26,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -50,6 +51,8 @@ public class ProxyConcursoPlugin extends JavaPlugin implements CommandExecutor {
 
     private final Map<String, String> pendingKinds = new HashMap<String, String>();
     private final Map<UUID, String> activeKinds = new HashMap<UUID, String>();
+    private final Map<String, String> pendingUsers = new HashMap<String, String>();
+    private final Map<UUID, String> activeUsers = new HashMap<UUID, String>();
     private final Map<UUID, GameMode> preReviewModes = new HashMap<UUID, GameMode>();
     private final Map<UUID, Long> lastDeathAt = new HashMap<UUID, Long>();
     private final Map<UUID, Boolean> pendingSpectator = new HashMap<UUID, Boolean>();
@@ -92,6 +95,33 @@ public class ProxyConcursoPlugin extends JavaPlugin implements CommandExecutor {
         return userKey;
     }
 
+    public String gatewaySecret() {
+        String env = System.getenv("EAGLER_GATEWAY_SECRET");
+        if (env != null && env.trim().length() > 0) return env.trim();
+        String configured = getConfig().getString("gateway-secret", "");
+        return configured == null ? "" : configured.trim();
+    }
+
+    public boolean gatewayAuthorized(String provided) {
+        String expected = gatewaySecret();
+        if (expected.length() == 0) return true;
+        if (provided == null) return false;
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public void setPendingUser(String playerName, String user) {
+        if (playerName == null || user == null) return;
+        pendingUsers.put(playerName.toLowerCase(Locale.ROOT), user);
+    }
+
+    public String takeProxyUser(Player player) {
+        String user = pendingUsers.remove(player.getName().toLowerCase(Locale.ROOT));
+        if (user != null) activeUsers.put(player.getUniqueId(), user);
+        return user;
+    }
+
     public void setPendingKind(String playerName, String kind) {
         if (playerName == null) return;
         pendingKinds.put(playerName.toLowerCase(Locale.ROOT), normalizeKind(kind));
@@ -113,9 +143,14 @@ public class ProxyConcursoPlugin extends JavaPlugin implements CommandExecutor {
 
     public void forget(Player player) {
         activeKinds.remove(player.getUniqueId());
+        activeUsers.remove(player.getUniqueId());
         preReviewModes.remove(player.getUniqueId());
-        pendingSpectator.remove(player.getUniqueId());
-        lastDeathAt.remove(player.getUniqueId());
+        if (deathsThisRound.contains(player.getName().toLowerCase(Locale.ROOT))) {
+            pendingSpectator.put(player.getUniqueId(), Boolean.TRUE);
+        } else {
+            pendingSpectator.remove(player.getUniqueId());
+            lastDeathAt.remove(player.getUniqueId());
+        }
     }
 
     private String normalizeKind(String value) {
@@ -706,7 +741,8 @@ public class ProxyConcursoPlugin extends JavaPlugin implements CommandExecutor {
 
     public void onJoin(Player player) {
         String kind = takeKind(player);
-        if (kind == null) {
+        String proxyUser = takeProxyUser(player);
+        if (kind == null || proxyUser == null || !same(player.getName(), proxyUser)) {
             player.kickPlayer("Entra desde el Proxy Web.");
             return;
         }
@@ -725,15 +761,23 @@ public class ProxyConcursoPlugin extends JavaPlugin implements CommandExecutor {
             player.teleport(lobby());
             JsonObject match = currentMatchForPlayer(player);
             if (match != null && isRoundActive(match)) {
-                int slot = same(player.getName(), string(match, "playerA", "")) ? 1 : 2;
-                JsonObject handicap = object(match, "handicap");
-                applyRoundPlayer(
-                        player.getName(),
-                        slot,
-                        string(match, "currentModifier", ""),
-                        handicap == null ? "" : string(handicap, "player", ""),
-                        handicap == null ? "" : string(handicap, "modifier", "")
-                );
+                if (deathsThisRound.contains(player.getName().toLowerCase(Locale.ROOT))) {
+                    pendingSpectator.put(player.getUniqueId(), Boolean.TRUE);
+                    player.setGameMode(GameMode.SPECTATOR);
+                    player.teleport(lobby());
+                    player.sendMessage(ChatColor.RED + "[Torneo Pvp] " + ChatColor.YELLOW
+                            + "Ya moriste en este asalto. Esperas como espectador hasta el proximo asalto.");
+                } else {
+                    int slot = same(player.getName(), string(match, "playerA", "")) ? 1 : 2;
+                    JsonObject handicap = object(match, "handicap");
+                    applyRoundPlayer(
+                            player.getName(),
+                            slot,
+                            string(match, "currentModifier", ""),
+                            handicap == null ? "" : string(handicap, "player", ""),
+                            handicap == null ? "" : string(handicap, "modifier", "")
+                    );
+                }
             }
         }
         recordJoin(player);

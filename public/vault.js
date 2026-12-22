@@ -147,12 +147,31 @@
 			lock("Bóveda bloqueada por inactividad.");
 		}, 5 * 60 * 1000);
 	}
+	function clearEntryForm() {
+		if (els.entryId) els.entryId.value = "";
+		if (els.title) els.title.value = "";
+		if (els.category) els.category.value = "general";
+		if (els.username) els.username.value = "";
+		if (els.url) els.url.value = "";
+		if (els.password) {
+			els.password.value = "";
+			els.password.type = "password";
+		}
+		if (els.notes) els.notes.value = "";
+		if (els.togglePassword) els.togglePassword.textContent = "Ver";
+		if (els.dialogError) {
+			els.dialogError.textContent = "";
+			els.dialogError.hidden = true;
+		}
+	}
 	function lock(message = "Bóveda bloqueada.") {
 		key = null;
 		decrypted = [];
 		entries = [];
 		if (autoLockTimer) clearTimeout(autoLockTimer);
 		autoLockTimer = null;
+		if (els.dialog?.open && typeof els.dialog.close === "function") els.dialog.close();
+		clearEntryForm();
 		els.list.textContent = "";
 		els.empty.hidden = true;
 		els.unlockPassword.value = "";
@@ -337,6 +356,7 @@
 		els.url.value = entry?.url || "";
 		els.password.value = entry?.password || "";
 		els.password.type = "password";
+		if (els.togglePassword) els.togglePassword.textContent = "Ver";
 		els.notes.value = entry?.notes || "";
 		els.dialog.showModal();
 		setTimeout(() => els.title.focus(), 30);
@@ -486,6 +506,7 @@
 	document.querySelectorAll("[data-vault-close]").forEach((button) => {
 		button.addEventListener("click", () => els.dialog.close());
 	});
+	els.dialog?.addEventListener("close", clearEntryForm);
 	document.addEventListener("pointerdown", resetAutoLock);
 	document.addEventListener("keydown", resetAutoLock);
 	loadVault();

@@ -215,17 +215,29 @@ const PAGES = new Set([
 
 const DURATIONS = new Set(["0-5", "5-30", "30-120", "120+"]);
 
+function nullProto(value) {
+	const out = Object.create(null);
+	if (value && typeof value === "object") Object.assign(out, value);
+	return out;
+}
+
+function freshAggregates() {
+	return {
+		features: Object.create(null),
+		daily: Object.create(null),
+		roles: Object.create(null),
+		pages: Object.create(null),
+		zones: Object.create(null),
+		controls: Object.create(null),
+		durations: Object.create(null),
+		users: Object.create(null),
+	};
+}
+
 let db = {
 	version: 1,
 	since: new Date().toISOString(),
-	features: {},
-	daily: {},
-	roles: {},
-	pages: {},
-	zones: {},
-	controls: {},
-	durations: {},
-	users: {},
+	...freshAggregates(),
 };
 
 let dirty = false;
@@ -244,18 +256,23 @@ function load() {
 		db = {
 			version: 1,
 			since: data.since || new Date().toISOString(),
-			features: data.features && typeof data.features === "object" ? data.features : {},
-			daily: data.daily && typeof data.daily === "object" ? data.daily : {},
-			roles: data.roles && typeof data.roles === "object" ? data.roles : {},
-			pages: data.pages && typeof data.pages === "object" ? data.pages : {},
-			zones: data.zones && typeof data.zones === "object" ? data.zones : {},
-			controls: data.controls && typeof data.controls === "object" ? data.controls : {},
-			durations: data.durations && typeof data.durations === "object" ? data.durations : {},
-			users: data.users && typeof data.users === "object" ? data.users : {},
+			features: nullProto(data.features),
+			daily: nullProto(data.daily),
+			roles: nullProto(data.roles),
+			pages: nullProto(data.pages),
+			zones: nullProto(data.zones),
+			controls: nullProto(data.controls),
+			durations: nullProto(data.durations),
+			users: nullProto(data.users),
 		};
+		for (const day of Object.keys(db.daily)) db.daily[day] = nullProto(db.daily[day]);
+		for (const role of Object.keys(db.roles)) db.roles[role] = nullProto(db.roles[role]);
+		for (const entry of Object.values(db.users)) {
+			if (entry && typeof entry === "object") entry.features = nullProto(entry.features);
+		}
 		prune();
 	} catch {
-		db = { ...db, features: {}, daily: {}, roles: {}, pages: {}, zones: {}, controls: {}, durations: {}, users: {} };
+		db = { ...db, ...freshAggregates() };
 	}
 }
 
@@ -370,14 +387,14 @@ function recordFeature(user, role, key, now) {
 	total.lastAt = at;
 
 	const day = dayKey(now);
-	bump((db.daily[day] ||= {}), key);
+	bump((db.daily[day] ||= Object.create(null)), key);
 
-	if (!db.roles[role]) db.roles[role] = {};
+	if (!db.roles[role]) db.roles[role] = Object.create(null);
 	bump(db.roles[role], key);
 
 	const name = user?.username;
 	if (!name) return;
-	const entry = (db.users[name] ||= { firstAt: at, lastAt: at, events: 0, features: {} });
+	const entry = (db.users[name] ||= { firstAt: at, lastAt: at, events: 0, features: Object.create(null) });
 	entry.lastAt = at;
 	entry.events = (entry.events || 0) + 1;
 	const list = entry.features;
@@ -418,13 +435,13 @@ export function recordUsage({ user, role = "user", page, view = false, events = 
 		if (event.t === "time") {
 			const bucket = DURATIONS.has(event.d) ? event.d : "0-5";
 			const key = pageKey(page);
-			if (!db.durations[key]) db.durations[key] = {};
+			if (!db.durations[key]) db.durations[key] = Object.create(null);
 			bump(db.durations[key], bucket);
 			accepted += 1;
 			continue;
 		}
 
-		if (typeof event.f === "string" && FEATURES[event.f]) {
+		if (typeof event.f === "string" && Object.hasOwn(FEATURES, event.f)) {
 			recordFeature(user, role, event.f, now);
 			accepted += 1;
 			continue;
@@ -449,7 +466,7 @@ export function affinityFor(username, limit = 8) {
 	const list = Object.entries(entry.features || {})
 		.map(([key, value]) => ({
 			key,
-			label: FEATURES[key] || key,
+			label: Object.hasOwn(FEATURES, key) ? FEATURES[key] : key,
 			score: Math.round((value.score || 0) * 100) / 100,
 			count: value.count || 0,
 			lastAt: value.lastAt || null,
@@ -469,7 +486,7 @@ export function userUsageEvents(username) {
 
 export function usageSnapshot({ days = 30 } = {}) {
 	const from = dayKey(Date.now() - (days - 1) * DAY);
-	const window = {};
+	const window = Object.create(null);
 	let actions = 0;
 	for (const [day, counts] of Object.entries(db.daily)) {
 		if (day < from) continue;
@@ -526,14 +543,7 @@ export function clearUsage(username = "") {
 	if (name) {
 		delete db.users[name];
 	} else {
-		db.users = {};
-		db.features = {};
-		db.daily = {};
-		db.roles = {};
-		db.pages = {};
-		db.zones = {};
-		db.controls = {};
-		db.durations = {};
+		Object.assign(db, freshAggregates());
 		db.since = new Date().toISOString();
 	}
 	save();

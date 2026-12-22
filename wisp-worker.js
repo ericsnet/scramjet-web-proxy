@@ -1,18 +1,27 @@
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
+import crypto from "node:crypto";
 import {
 	server as wisp,
 	logging as wispLogging,
 	packet as wispPacket,
 } from "@mercuryworkshop/wisp-js/server";
 import { getSettings } from "./settings.js";
-import { getUser } from "./auth.js";
+import { getUser, activeSessionExists } from "./auth.js";
 import { isAdminRole, isStaffRole } from "./roles.js";
-import { checkHostPolicy, isUserScheduleOpen } from "./host-policy.js";
+import { checkHostPolicy, groupRulesForUser, isUserScheduleOpen } from "./host-policy.js";
 import { verifyWispToken } from "./wisp-token.js";
+import { isMfaEnabled } from "./mfa.js";
+import { isBanned, isUserBanned, isDeviceBanned } from "./security.js";
+import { panicUntil } from "./panic.js";
+import { normalizeIp } from "./ip.js";
 
 const PORT = Math.max(1, Number(process.env.WISP_PORT) || 3031);
+const HOST = String(process.env.WISP_HOST || "127.0.0.1");
+const STATUS_TOKEN = String(process.env.WISP_STATUS_TOKEN || "");
+const CREATOR_MAX_STREAMS = 1_000_000;
+const CREATOR_MAX_CONNECTIONS = 1_000_000;
 const LOG_LEVELS = { debug: 0, info: 1, warn: 2, error: 3, none: 4 };
 wispLogging.set_level(
 	LOG_LEVELS[String(process.env.WISP_LOG_LEVEL || "error").toLowerCase()] ?? 3,
@@ -54,6 +63,7 @@ wisp.options.port_blacklist = [
 ];
 
 const connections = new Map();
+const activeSockets = new Map(); // username lower -> Set<{ socket, username, device, ip }>
 const streams = new Map();
 const limits = new Map();
 const buckets = new Map();
@@ -62,12 +72,109 @@ function keyFor(name) {
 	return String(name || "").toLowerCase();
 }
 
-function readLimits(username, payload) {
-	return {
-		streams: Math.max(1, Number(payload?.s) || 64),
-		connections: Math.max(1, Number(payload?.c) || 6),
-		bandwidthKbps: Math.max(0, Number(payload?.b) || 0),
+function cookieFromRequest(req, name) {
+	for (const part of String(req.headers.cookie || "").split(";")) {
+		const index = part.indexOf("=");
+		if (index < 0) continue;
+		if (part.slice(0, index).trim() !== name) continue;
+		const raw = part.slice(index + 1).trim();
+		try {
+			return decodeURIComponent(raw);
+		} catch {
+			return raw;
+		}
+	}
+	return "";
+}
+
+function deviceIdFromRequest(req) {
+	const raw = cookieFromRequest(req, "__Host-pw_device") || cookieFromRequest(req, "pw_device");
+	const [id] = String(raw || "").split(".");
+	return /^[a-f0-9]{32}$/i.test(id || "") ? id : "";
+}
+
+// Los límites se calculan siempre con los ajustes y grupo actuales, nunca
+// con los que quedaron congelados en el token hace horas.
+function effectiveLimits(username) {
+	const user = getUser(username);
+	if (!user) return { streams: 1, connections: 1, bandwidthKbps: 0 };
+	if (user.role === "creator") {
+		return {
+			streams: CREATOR_MAX_STREAMS,
+			connections: CREATOR_MAX_CONNECTIONS,
+			bandwidthKbps: 0,
+		};
+	}
+	const group = groupRulesForUser(user);
+	const rules = group?.rules || {};
+	const settings = getSettings();
+	const choose = (override, fallback, min, max) => {
+		const value = Number(override) || 0;
+		if (!value) return fallback;
+		return Math.min(max, Math.max(min, value));
 	};
+	return {
+		bandwidthKbps: choose(
+			rules.bandwidthKbps,
+			Math.max(0, Number(settings.proxyBandwidthPerUserKbps) || 0),
+			256,
+			100000,
+		),
+		streams: choose(
+			rules.maxStreams,
+			Math.max(8, Number(settings.proxyMaxStreamsPerUser) || 64),
+			8,
+			128,
+		),
+		connections: choose(
+			rules.maxConnections,
+			Math.max(1, Number(settings.proxyMaxConnectionsPerUser) || 6),
+			1,
+			10,
+		),
+	};
+}
+
+function policyDenied(user, { ip = "", device = "" } = {}) {
+	if (!user || user.testUser || user.effectivelyBlocked) return true;
+	if (isUserBanned(user.username)) return true;
+	const address = normalizeIp(ip || "");
+	if (address && isBanned(address)) return true;
+	if (device && (isDeviceBanned(device) || panicUntil(device))) return true;
+	const settings = getSettings();
+	if (isStaffRole(user.role) && !settings.proxyAllowStaffBrowsing) return true;
+	if (settings.maintenanceMode && !isAdminRole(user.role)) return true;
+	if (settings.quarantineMode && !isAdminRole(user.role)) return true;
+	if (user.mustChangePassword) return true;
+	if (
+		settings.requireMfaForStaff &&
+		isStaffRole(user.role) &&
+		!isMfaEnabled(user.username)
+	) {
+		return true;
+	}
+	if (!isAdminRole(user.role) && !isUserScheduleOpen(user, settings.timezone)) return true;
+	return false;
+}
+
+function connectionStillAllowed(username, device) {
+	const user = getUser(username);
+	return !policyDenied(user, { device });
+}
+
+function trackSocket(username, socket, device, ip, sessionId = "") {
+	const key = keyFor(username);
+	let set = activeSockets.get(key);
+	if (!set) {
+		set = new Set();
+		activeSockets.set(key, set);
+	}
+	const entry = { socket, username, device, ip, sessionId };
+	set.add(entry);
+	socket.once("close", () => {
+		set.delete(entry);
+		if (!set.size) activeSockets.delete(key);
+	});
 }
 
 async function throttle(username, bytes, bandwidthKbps) {
@@ -143,7 +250,16 @@ function instrumentWisp() {
 	connection.create_stream = function (streamId, type, hostname, port) {
 		const username = this.username;
 		const key = keyFor(username);
-		const limit = limits.get(key) || { streams: 64, bandwidthKbps: 0 };
+		const current = getUser(username);
+		if (!current || policyDenied(current, { device: this.__device || "" })) {
+			try {
+				this.send_close_packet(streamId, wispPacket.close_reasons.ConnThrottled);
+			} catch {}
+			return;
+		}
+		const fresh = effectiveLimits(username);
+		limits.set(key, fresh);
+		const limit = fresh;
 		if ((streams.get(key) || 0) >= limit.streams) {
 			try {
 				this.send_close_packet(streamId, wispPacket.close_reasons.ConnThrottled);
@@ -216,8 +332,23 @@ function statusPayload() {
 	};
 }
 
+function statusAuthorized(req) {
+	const remote = normalizeIp(req.socket?.remoteAddress || "");
+	if (remote === "127.0.0.1" || remote === "::1") return true;
+	if (!STATUS_TOKEN) return false;
+	const provided = String(req.headers["x-wisp-status-token"] || "");
+	const a = Buffer.from(provided);
+	const b = Buffer.from(STATUS_TOKEN);
+	return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 const server = http.createServer((req, res) => {
 	if (req.url === "/status") {
+		if (!statusAuthorized(req)) {
+			res.writeHead(403, { "content-type": "text/plain", "cache-control": "no-store" });
+			res.end("Forbidden");
+			return;
+		}
 		res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
 		res.end(JSON.stringify(statusPayload()));
 		return;
@@ -244,7 +375,13 @@ server.on("upgrade", (req, socket, head) => {
 	let token = "";
 	const cookie = String(req.headers.cookie || "");
 	const match = cookie.match(/(?:^|;\s*)wisp_token=([^;]+)/);
-	if (match) token = decodeURIComponent(match[1]);
+	if (match) {
+		try {
+			token = decodeURIComponent(match[1]);
+		} catch {
+			return deny(socket, "401 Unauthorized");
+		}
+	}
 	if (!token) {
 		try {
 			token = new URL(req.url, "http://localhost").searchParams.get("token") || "";
@@ -253,21 +390,20 @@ server.on("upgrade", (req, socket, head) => {
 	const payload = verifyWispToken(token);
 	if (!payload) return deny(socket, "401 Unauthorized");
 	const user = getUser(payload.u);
-	if (!user || user.effectivelyBlocked) return deny(socket, "401 Unauthorized");
-
-	const settings = getSettings();
-	if (
-		(isStaffRole(user.role) && !settings.proxyAllowStaffBrowsing) ||
-		(settings.maintenanceMode && !isAdminRole(user.role)) ||
-		(settings.quarantineMode && !isAdminRole(user.role)) ||
-		user.mustChangePassword ||
-		(!isAdminRole(user.role) && !isUserScheduleOpen(user, settings.timezone))
-	) {
+	if (!user) return deny(socket, "401 Unauthorized");
+	// Token ligado a la sesión: si se cerró sesión o cambió la contraseña,
+	// el token deja de valer aunque no haya caducado.
+	if (!payload.sid || !activeSessionExists(user.username, payload.sid)) {
+		return deny(socket, "401 Unauthorized");
+	}
+	const ip = normalizeIp(req.socket?.remoteAddress || "");
+	const device = deviceIdFromRequest(req);
+	if (policyDenied(user, { ip, device })) {
 		return deny(socket, "401 Unauthorized");
 	}
 
 	const key = keyFor(user.username);
-	const limit = readLimits(user.username, payload);
+	const limit = effectiveLimits(user.username);
 	limits.set(key, limit);
 	if ((connections.get(key) || 0) >= limit.connections) {
 		return deny(socket, "503 Service Unavailable");
@@ -276,6 +412,7 @@ server.on("upgrade", (req, socket, head) => {
 	socket.once("close", () => {
 		connections.set(key, Math.max(0, (connections.get(key) || 1) - 1));
 	});
+	trackSocket(user.username, socket, device, ip, payload.sid);
 
 	wisp.routeRequest(req, socket, head, {
 		username: user.username,
@@ -288,8 +425,27 @@ server.on("upgrade", (req, socket, head) => {
 	});
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-	console.log(`Wisp worker escuchando en :${PORT}`);
+// Barrido: cierra conexiones abiertas cuya sesión, cuenta, grupo o política
+// ya no permite navegar (antes seguían vivas hasta que el usuario cerrase).
+setInterval(() => {
+	for (const [key, set] of [...activeSockets]) {
+		for (const entry of [...set]) {
+			const user = getUser(entry.username);
+			const sessionOk =
+				!entry.sessionId || activeSessionExists(entry.username, entry.sessionId);
+			if (!sessionOk || policyDenied(user, { ip: entry.ip, device: entry.device })) {
+				try {
+					entry.socket.destroy();
+				} catch {}
+				set.delete(entry);
+			}
+		}
+		if (!set.size) activeSockets.delete(key);
+	}
+}, 5000).unref();
+
+server.listen(PORT, HOST, () => {
+	console.log(`Wisp worker escuchando en ${HOST}:${PORT}`);
 });
 
 function shutdown() {

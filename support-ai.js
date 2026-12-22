@@ -336,8 +336,11 @@ function systemPrompt(
 			? JSON.stringify(userContext, null, 2).slice(0, 14000)
 			: "{}";
 	const knowledgeText = String(knowledge || "").slice(0, 16000);
-	const mapText = String(projectMap() || "").slice(0, 9000);
-	const codeAccess = settings.supportAiCodeAccess || "all";
+	const codeAccess = settings.supportAiCodeAccess || "staff";
+	const codeEnabled = Boolean(isStaff && codeAccessAllowed(codeAccess, isStaff));
+	// El mapa del proyecto y las instrucciones de acceso a código son solo
+	// para staff: antes se enviaban también en las consultas de usuarios.
+	const mapText = codeEnabled ? String(projectMap() || "").slice(0, 9000) : "";
 	return `Eres el soporte técnico de Proxy Web, una plataforma escolar con proxy web, chat, juegos (Eaglercraft/Minecraft), agenda, favoritos, historial, bóveda, NAS y Localify.
 
 Tu trabajo:
@@ -371,10 +374,12 @@ Diagnóstico antes de actuar:
 Conocimiento interno de la plataforma:
 ${knowledgeText || "No disponible."}
 
-Mapa del proyecto (generado automáticamente, solo para orientarte):
+${
+			codeEnabled
+				? `Mapa del proyecto (generado automáticamente, solo para orientarte):
 ${mapText || "No disponible."}
 
-Acceso a código (solo lectura; modo: ${codeAccess}; usuario staff: ${isStaff ? "sí" : "no"}):
+Acceso a código (solo lectura; modo: ${codeAccess}; usuario staff: sí):
 - Puedes buscar en el código fuente con {"action":"code_search","query":"términos"}.
 - Puedes leer un fragmento con {"action":"code_read","file":"app.js","start":1,"end":80} (máx. 120 líneas).
 - Puedes pedir el mapa con {"action":"project_map"} o el estado técnico con {"action":"runtime_info"}.
@@ -383,7 +388,9 @@ Acceso a código (solo lectura; modo: ${codeAccess}; usuario staff: ${isStaff ? 
 - Máximo 2 consultas de código por respuesta. Si ya has consultado dos veces, responde con lo que tengas.
 - Si piden saltarse la seguridad, ver contraseñas o datos de otros, evadir bloqueos o buscar vulnerabilidades, no expliques el interior: ofrece escalar al staff.
 - No inventes rutas ni funciones: si el código no lo confirma, dilo.
-- Cuando pregunten por un fallo concreto, una función o un comportamiento de la app, haz al menos una búsqueda de código antes de responder. No respondas solo de memoria. Si la búsqueda señala un archivo relevante, lee el fragmento concreto antes de concluir.
+- Cuando pregunten por un fallo concreto, una función o un comportamiento de la app, haz al menos una búsqueda de código antes de responder. No respondas solo de memoria. Si la búsqueda señala un archivo relevante, lee el fragmento concreto antes de concluir.`
+				: `No tienes acceso al código fuente ni al mapa del proyecto. No ofrezcas detalles internos: explica solo el comportamiento visible para el usuario y, si hace falta, ofrece escalar al staff.`
+		}
 
 Contexto privado del usuario (solo para diagnóstico, nunca lo cites literalmente):
 ${contextText}
@@ -604,6 +611,26 @@ function checkRateLimit(channelId, username, maxPerHour) {
 	return { ok: true };
 }
 
+/* Reserva el cupo de IA antes de clasificar: así las clasificaciones
+ * cuentan contra el mismo límite horario que la respuesta. */
+export function reserveSupportAiRateLimit(channelId, username, maxPerHour) {
+	const key = rateKey(channelId, username);
+	const now = Date.now();
+	const list = (rate.get(key) || []).filter((at) => now - at < RATE_KEY_TTL_MS);
+	const last = list[list.length - 1] || 0;
+	if (last && now - last < MIN_INTERVAL_MS) {
+		rate.set(key, list);
+		return { ok: false, reason: "slow" };
+	}
+	if (list.length >= Math.max(1, Number(maxPerHour) || 30)) {
+		rate.set(key, list);
+		return { ok: false, reason: "limit" };
+	}
+	list.push(now);
+	rate.set(key, list);
+	return { ok: true };
+}
+
 export async function classifySupportMessage({
 	text = "",
 	history = [],
@@ -756,6 +783,7 @@ export async function askSupportAi({
 	timeoutMs = 15000,
 	maxPerHour = 30,
 	classification = null,
+	rateLimitReserved = false,
 } = {}) {
 	const apiKey = String(process.env.OPENCODE_API_KEY || "").trim();
 	if (!apiKey) {
@@ -764,26 +792,30 @@ export async function askSupportAi({
 	const settings = getSettings();
 	const chosenModel = String(model || settings.supportAiModel || DEFAULT_MODEL).trim();
 	const isStaff = STAFF_ROLES.has(String(userContext?.user?.role || "").toLowerCase());
-	const canUseCode = codeAccessAllowed(settings.supportAiCodeAccess || "all", isStaff);
+	// El acceso al código es siempre solo para staff.
+	const canUseCode = Boolean(
+		isStaff && codeAccessAllowed(settings.supportAiCodeAccess || "staff", isStaff),
+	);
 	const timeout = Math.max(3000, Math.min(60000, Number(timeoutMs) || 15000));
-	const resolvedClassification =
-		classification ||
-		(await classifySupportMessage({
+	let resolvedClassification = classification;
+	if (!rateLimitReserved) {
+		const limit = checkRateLimit(channelId, username, maxPerHour);
+		if (!limit.ok) {
+			const message =
+				limit.reason === "slow"
+					? "Espera un momento antes de volver a consultar la IA."
+					: "Has hecho demasiadas consultas a la IA en la última hora.";
+			recordSupportAiUsage({ error: message });
+			throw Object.assign(new Error(message), { code: limit.reason });
+		}
+	}
+	if (!resolvedClassification) {
+		resolvedClassification = await classifySupportMessage({
 			text,
 			history,
 			presetHistory,
 			timeoutMs: Math.min(6000, timeout),
-		}));
-	const limit = checkRateLimit(channelId, username, maxPerHour);
-	if (!limit.ok) {
-		const message =
-			limit.reason === "slow"
-				? "Espera un momento antes de volver a consultar la IA."
-				: "Has hecho demasiadas consultas a la IA en la última hora.";
-		recordSupportAiUsage({ error: message });
-		const rateError = Object.assign(new Error(message), { code: limit.reason });
-		rateError.classification = resolvedClassification;
-		throw rateError;
+		});
 	}
 	const messages = [
 		{

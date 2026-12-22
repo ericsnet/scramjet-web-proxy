@@ -1,13 +1,18 @@
 package net.eric.proxyworlds;
 
+import net.lax1dude.eaglercraft.backend.server.api.attribute.IAttributeKey;
+import net.lax1dude.eaglercraft.backend.server.api.attribute.IAttributeManager;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -18,12 +23,17 @@ public class ProxyPlayerWorlds extends JavaPlugin {
     private WorldStore store;
     private WorldManager worlds;
     private BukkitTask authTask;
+    private BukkitTask unloadTask;
+    private IAttributeKey<String> userKey;
     private final Set<UUID> pending = new HashSet<UUID>();
     private final Map<UUID, UUID> pendingTarget = new HashMap<UUID, UUID>();
+    private final Map<String, String> pendingUsers = new HashMap<String, String>();
+    private final Map<UUID, String> verifiedUsers = new HashMap<UUID, String>();
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        userKey = IAttributeManager.instance().initPrivateAttribute("proxyworlds-user", String.class);
         this.store = new WorldStore(this);
         this.worlds = new WorldManager(this, store);
 
@@ -42,12 +52,20 @@ public class ProxyPlayerWorlds extends JavaPlugin {
             }
         }, 20L, 20L);
 
+        unloadTask = getServer().getScheduler().runTaskTimer(this, new Runnable() {
+            @Override
+            public void run() {
+                worlds.unloadEmptyPrivateWorlds();
+            }
+        }, 600L, 600L);
+
         getLogger().info("ProxyPlayerWorlds activo. Mundos en " + Bukkit.getWorldContainer().getAbsolutePath());
     }
 
     @Override
     public void onDisable() {
         if (authTask != null) authTask.cancel();
+        if (unloadTask != null) unloadTask.cancel();
         if (worlds != null) worlds.onDisable();
         if (store != null) store.save();
     }
@@ -58,6 +76,46 @@ public class ProxyPlayerWorlds extends JavaPlugin {
 
     public WorldManager getWorlds() {
         return worlds;
+    }
+
+    public IAttributeKey<String> userKey() {
+        return userKey;
+    }
+
+    public String gatewaySecret() {
+        String env = System.getenv("EAGLER_GATEWAY_SECRET");
+        if (env != null && env.trim().length() > 0) return env.trim();
+        String configured = getConfig().getString("gateway-secret", "");
+        return configured == null ? "" : configured.trim();
+    }
+
+    public boolean gatewayAuthorized(String provided) {
+        String expected = gatewaySecret();
+        if (expected.length() == 0) return true;
+        if (provided == null) return false;
+        return MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public void setPendingUser(String playerName, String user) {
+        if (playerName == null || user == null) return;
+        pendingUsers.put(playerName.toLowerCase(Locale.ROOT), user);
+    }
+
+    public String takeVerifiedUser(Player player) {
+        String user = pendingUsers.remove(player.getName().toLowerCase(Locale.ROOT));
+        if (user != null) verifiedUsers.put(player.getUniqueId(), user);
+        return user;
+    }
+
+    public boolean isVerified(Player player) {
+        String user = verifiedUsers.get(player.getUniqueId());
+        return user != null && user.equalsIgnoreCase(player.getName());
+    }
+
+    public void clearVerified(UUID player) {
+        verifiedUsers.remove(player);
     }
 
     public void requestTeleport(Player player) {
@@ -79,6 +137,7 @@ public class ProxyPlayerWorlds extends JavaPlugin {
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID id = player.getUniqueId();
             if (!pending.contains(id)) continue;
+            if (!isVerified(player)) continue;
             if (!isAuthenticated(player)) continue;
             pending.remove(id);
             UUID owner = pendingTarget.remove(id);

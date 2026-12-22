@@ -7,6 +7,22 @@ const DATA_DIR = path.join(__dirname, "data");
 const HOSTS_FILE = path.join(DATA_DIR, "adblock-hosts.txt");
 const META_FILE = path.join(DATA_DIR, "adblock-meta.json");
 const REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_LIST_BYTES = 20 * 1024 * 1024;
+
+async function readTextWithLimit(response, maxBytes) {
+	const declared = Number(response.headers?.get?.("content-length") || 0);
+	if (declared > maxBytes) throw new Error("respuesta demasiado grande");
+	if (!response.body) throw new Error("sin cuerpo");
+	const chunks = [];
+	let total = 0;
+	for await (const chunk of response.body) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > maxBytes) throw new Error("respuesta demasiado grande");
+		chunks.push(buf);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
 
 // Listas reales de hosts. Se descargan y se combinan en data/adblock-hosts.txt.
 // StevenBlack: MIT · BlocklistProject: dominio público · AdAway: CC BY 3.0.
@@ -291,7 +307,7 @@ async function updateBlocklistInternal({ force = false } = {}) {
 					signal: AbortSignal.timeout(30_000),
 				});
 				if (!response.ok) throw new Error(`HTTP ${response.status}`);
-				const parsed = parseHostsText(await response.text());
+				const parsed = parseHostsText(await readTextWithLimit(response, MAX_LIST_BYTES));
 				if (!parsed.size) throw new Error("lista vacía");
 				for (const domain of parsed) domains.add(domain);
 				used.push(`${source.name} (${parsed.size})`);

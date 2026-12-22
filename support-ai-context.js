@@ -24,6 +24,69 @@ function auditMatches(event, username) {
 	);
 }
 
+/* Contexto reducido para la ruta de IA: solo datos estructurales y de
+ * diagnóstico. Sin notas de staff, URLs/búsquedas, IPs ni rutas de alertas;
+ * el contexto completo se reserva para la vista de administración. */
+export function buildDiagnosticUserContext(username, { tickets = [], support = {} } = {}) {
+	const full = buildUserContext(username, { tickets, support });
+	if (!full) return null;
+	const hostOf = (value) => {
+		try {
+			return new URL(String(value || "")).hostname.slice(0, 120);
+		} catch {
+			return "";
+		}
+	};
+	return {
+		user: {
+			username: full.user.username,
+			role: full.user.role,
+			roles: full.user.roles,
+			group: full.user.group,
+			createdAt: full.user.createdAt,
+			lastSeenAt: full.user.lastSeenAt,
+			online: full.user.online,
+			blocked: full.user.blocked,
+			mustChangePassword: full.user.mustChangePassword,
+		},
+		activity: (full.activity || []).slice(0, 10).map((entry) => ({
+			at: entry.at,
+			host: hostOf(entry.url),
+		})),
+		audit: (full.audit || []).slice(0, 10).map((event) => ({
+			at: event.at,
+			action: event.action,
+			target: event.target,
+		})),
+		sessions: (full.sessions || []).slice(0, 5).map((session) => ({
+			createdAt: session.createdAt,
+			lastSeenAt: session.lastSeenAt,
+		})),
+		tickets: full.tickets,
+		reports: (full.reports || []).map((report) => ({
+			title: report.title,
+			type: report.type,
+			severity: report.severity,
+			status: report.status,
+			area: report.area,
+			createdAt: report.createdAt,
+		})),
+		securityAlerts: (full.securityAlerts || []).slice(0, 3).map((alert) => ({
+			kind: alert.kind,
+			reasons: alert.reasons,
+			lastSeen: alert.lastSeen,
+			statusCode: alert.statusCode,
+			count: alert.count,
+		})),
+		localify: full.localify,
+		support: {
+			path: full.support.path,
+			detail: text(support.detail, 300),
+			aiCount: Array.isArray(support.ai) ? support.ai.length : 0,
+		},
+	};
+}
+
 export function buildUserContext(username, { tickets = [], support = {} } = {}) {
 	const user = getUser(username);
 	if (!user) return null;

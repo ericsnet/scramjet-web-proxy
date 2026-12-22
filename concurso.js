@@ -2058,6 +2058,7 @@ function setVarReview(action, matchId, reason = "", by = "sistema") {
 
 function createPrizeRequest(text, by) {
 	if (!db.champion) return { error: "champion" };
+	if (db.prize) return { error: "exists" };
 	db.prize = {
 		status: "open",
 		requestedBy: db.champion,
@@ -2076,13 +2077,18 @@ function createPrizeRequest(text, by) {
 
 function addPrizeMessage(text, by) {
 	if (!db.prize) return { error: "notfound" };
+	if (["accepted", "delivered", "rejected"].includes(db.prize.status)) return { error: "status" };
 	const clean = String(text || "").trim().slice(0, 1000);
 	if (!clean) return { error: "empty" };
+	if (!Array.isArray(db.prize.messages)) db.prize.messages = [];
 	db.prize.messages.push({
 		at: new Date().toISOString(),
 		by,
 		text: clean,
 	});
+	if (db.prize.messages.length > 200) {
+		db.prize.messages = db.prize.messages.slice(-200);
+	}
 	db.prize.status = "negotiating";
 	save();
 	return { ok: true, prize: clone(db.prize) };

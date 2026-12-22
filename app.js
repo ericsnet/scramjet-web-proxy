@@ -60,6 +60,7 @@ import {
 	setUserGroupRules,
 	markGroupOnboarded,
 	clearGroupAssignments,
+	reloadUsersFromDisk,
 	setNotes,
 	setMustChangePassword,
 	clearMfa,
@@ -87,6 +88,10 @@ import {
 	clearAccountIpFailures,
 	recordIpFailure,
 	recordAccountIpFailure,
+	isMfaRateLimited,
+	recordMfaFailure,
+	clearMfaFailures,
+	clampSessionsToHours,
 	flushSessions,
 	flushUsers,
 	flushAttempts,
@@ -195,6 +200,8 @@ import {
 	updateTrack as updateLocalifyTrack,
 	updateTrackMetadata as updateLocalifyMetadata,
 	deleteTrack as deleteLocalifyTrack,
+	deleteTracksByOwner as deleteLocalifyTracksByOwner,
+	stripSharesForUser as stripLocalifySharesForUser,
 	retryTrack as retryLocalifyTrack,
 	quota as localifyQuota,
 	shareOptions as localifyShareOptions,
@@ -427,6 +434,7 @@ import {
 	banTarget,
 	unbanTarget,
 	isUserBanned,
+	isBanned,
 	isDeviceBannedFor,
 	dismissAlert,
 	loginSeenBefore,
@@ -574,10 +582,14 @@ const localifyUpload = multer({
 	limits: {
 		fileSize: LOCALIFY_MAX_FILE,
 		files: 1,
-		fields: 20,
+		fields: 12,
 		fieldSize: 4 * 1024 * 1024,
 	},
 });
+// Presupuesto agregado de campos de texto y concurrencia por usuario:
+// antes una petición podía retener hasta 80 MiB en memoria.
+const LOCALIFY_FIELDS_MAX_BYTES = 8 * 1024 * 1024;
+const localifyUploadActive = new Map();
 
 let creatorCache = { at: 0, set: new Set() };
 
@@ -693,8 +705,26 @@ wispLogging.set_level(
 const execFileAsync = promisify(execFile);
 
 const app = express();
-app.set("trust proxy", "loopback");
+// Confía en el proxy local y en redes privadas (p. ej. Caddy en Docker),
+// no en cualquier cabecera X-Forwarded-For de Internet.
+function isTrustedProxyAddress(address) {
+	const ip = normalizeIp(address || "");
+	if (!ip) return false;
+	if (ip === "::1" || ip === "127.0.0.1") return true;
+	if (/^10\./.test(ip) || /^192\.168\./.test(ip)) return true;
+	if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) return true;
+	if (/^f[cd][0-9a-f]{2}:/i.test(ip) || ip === "::ffff:127.0.0.1") return true;
+	return false;
+}
+app.set("trust proxy", (address) => isTrustedProxyAddress(address));
 app.disable("x-powered-by");
+// Durante una restauración no se aceptan peticiones que puedan guardar el
+// estado viejo en memoria encima de los datos restaurados.
+let restoringData = false;
+app.use((req, res, next) => {
+	if (!restoringData) return next();
+	res.status(503).set("Cache-Control", "no-store").type("text/plain").send("Restaurando copia de seguridad…");
+});
 
 // Si el almacenamiento desaparece con la app ya arrancada, se bloquea toda
 // petición (incluidas escrituras) y se muestra la pantalla de mantenimiento.
@@ -888,6 +918,17 @@ app.use("/api/admin/announcements", express.urlencoded({ extended: false, limit:
 // La reparación de metadatos puede incluir una portada en base64.
 app.use("/api/localify/tracks/metadata", express.json({ limit: "2mb" }));
 // Las vistas en directo envían instantáneas HTML de la página o de la web proxificada.
+// La sesión se exige antes de parsear el cuerpo: sin esto, peticiones
+// anónimas de 4 MB se parseaban antes de poder rechazarse.
+app.use("/api/screen/frame", (req, res, next) => {
+	if (req.method === "POST") {
+		const session = getSession(req);
+		if (!session || session.testUser) {
+			return res.status(401).json({ error: "unauthorized" });
+		}
+	}
+	next();
+});
 app.use("/api/screen/frame", express.json({ limit: "4mb" }));
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
@@ -1486,6 +1527,19 @@ function requireFeature(name) {
 		);
 	};
 }
+
+// Las funciones desactivadas en ajustes tampoco responden por su API JSON
+// (no solo por la página): sin esto, vault/agenda/chat/etc. seguían
+// accesibles llamando a la ruta directamente.
+app.use("/api/vault", requireFeature("vault"));
+app.use("/api/invite", requireFeature("invites"));
+app.use("/api/invites", requireFeature("invites"));
+app.use("/api/invite-requests", requireFeature("invites"));
+app.use("/api/agenda", requireFeature("agenda"));
+app.use("/api/bookmarks", requireFeature("bookmarks"));
+app.use("/api/history", requireFeature("history"));
+app.use("/api/chat", requireFeature("chat"));
+app.use("/api/reports", requireFeature("reports"));
 
 function accessTokenFailure(req, res, session, reason = "invalid") {
 	if (session) {
@@ -2117,13 +2171,13 @@ function allowChatUpload(username, ip) {
 	return true;
 }
 
-function trackWisp(sessionId, username, socket) {
+function trackWisp(sessionId, username, socket, device = "") {
 	let set = wispConnections.get(sessionId);
 	if (!set) {
 		set = new Set();
 		wispConnections.set(sessionId, set);
 	}
-	const entry = { username, socket };
+	const entry = { username, socket, device };
 	set.add(entry);
 	const key = wispUserKey(username);
 	wispUserConnections.set(key, (wispUserConnections.get(key) || 0) + 1);
@@ -2136,13 +2190,13 @@ function trackWisp(sessionId, username, socket) {
 	});
 }
 
-function trackEagler(sessionId, username, socket) {
+function trackEagler(sessionId, username, socket, kind = "", device = "") {
 	let set = eaglerConnections.get(sessionId);
 	if (!set) {
 		set = new Set();
 		eaglerConnections.set(sessionId, set);
 	}
-	const entry = { username, socket };
+	const entry = { username, socket, kind, device };
 	set.add(entry);
 	socket.on("close", () => {
 		set.delete(entry);
@@ -2168,6 +2222,21 @@ function closeSessionConnections(sessionId) {
 			} catch {}
 		}
 		eaglerConnections.delete(sessionId);
+	}
+	// La sesión revocada tampoco conserva sus streams SSE de presencia ni
+	// las vigilancias de pantalla de su usuario objetivo.
+	for (const [key, entries] of [...sessionStreams]) {
+		for (const entry of [...entries]) {
+			if (entry.sessionId !== sessionId) continue;
+			try {
+				sendSessionEnd(entry.res, "revoked");
+			} catch {}
+			try {
+				entry.res.end();
+			} catch {}
+			entries.delete(entry);
+		}
+		if (!entries.size) sessionStreams.delete(key);
 	}
 }
 
@@ -2237,13 +2306,31 @@ function screenRank(user) {
 
 function canViewScreenTarget(viewer, target) {
 	if (!viewer || !target || !canModerateScreens(viewer)) return false;
+	if (viewer.effectivelyBlocked || target.effectivelyBlocked) return false;
 	return screenRank(viewer) > screenRank(target);
+}
+
+function stopScreenWatchesForUser(username, reason = "revoked") {
+	const key = String(username || "").toLowerCase();
+	if (!key) return 0;
+	let count = 0;
+	for (const watch of [...screenWatches.values()]) {
+		if (
+			String(watch.from || "").toLowerCase() === key ||
+			String(watch.to || "").toLowerCase() === key
+		) {
+			if (stopScreenWatch(watch.watchId, { notifyTarget: true, notifyCreator: true, reason })) count++;
+		}
+	}
+	return count;
 }
 
 function canModerateScreenRequest(req) {
 	const user = req.user ? getUser(req.user.username) : null;
 	return canModerateScreens(user || req.user);
 }
+
+const SCREEN_PRESENCE_MAX_TABS = 16;
 
 function touchScreenPresence(username, clientId = "tab", now = Date.now()) {
 	const key = String(username || "").toLowerCase();
@@ -2255,10 +2342,12 @@ function touchScreenPresence(username, clientId = "tab", now = Date.now()) {
 		tabs = new Map();
 		screenPresence.set(key, tabs);
 	}
-	tabs.set(id, now);
 	for (const [tabId, at] of tabs) {
 		if (now - Number(at || 0) > SCREEN_PRESENCE_TTL_MS) tabs.delete(tabId);
 	}
+	// Tope de pestañas por usuario: sin él, IDs inventados agotan memoria.
+	if (isNew && tabs.size >= SCREEN_PRESENCE_MAX_TABS) return;
+	tabs.set(id, now);
 	if (!tabs.size) screenPresence.delete(key);
 	if (isNew) schedulePresenceBroadcast();
 }
@@ -2336,6 +2425,10 @@ function pruneScreenWatches(now = Date.now()) {
 				notifyCreator: true,
 				reason: "forbidden",
 			});
+			continue;
+		}
+		if (sessionsForUser(watch.to).length === 0) {
+			stopScreenWatch(watch.watchId, { notifyTarget: false, notifyCreator: true, reason: "revoked" });
 			continue;
 		}
 		const online = isScreenTargetOnline(watch.to, now);
@@ -2494,20 +2587,23 @@ function notifySessionLogout(sessionId, reason = "revoked") {
 
 function closeUserConnections(username, exceptSessionId = "") {
 	const wanted = String(username).toLowerCase();
-	for (const [id, set] of wispConnections) {
-		if (exceptSessionId && id === exceptSessionId) continue;
-		let hasUser = false;
-		for (const entry of set) {
-			if (entry.username.toLowerCase() === wanted) hasUser = true;
+	for (const map of [wispConnections, eaglerConnections]) {
+		for (const [id, set] of map) {
+			if (exceptSessionId && id === exceptSessionId) continue;
+			let hasUser = false;
+			for (const entry of set) {
+				if (String(entry.username || "").toLowerCase() === wanted) hasUser = true;
+			}
+			if (!hasUser) continue;
+			for (const { socket } of set) {
+				try {
+					socket.destroy();
+				} catch {}
+			}
+			map.delete(id);
 		}
-		if (!hasUser) continue;
-		for (const { socket } of set) {
-			try {
-				socket.destroy();
-			} catch {}
-		}
-		wispConnections.delete(id);
 	}
+	stopScreenWatchesForUser(username);
 }
 
 const scheduledActive = { maintenance: null, quarantine: null };
@@ -2558,20 +2654,75 @@ function applySchedules() {
 	}
 }
 
+function closeConnectionsForDevice(device) {
+	if (!device) return;
+	for (const map of [wispConnections, eaglerConnections]) {
+		for (const [id, set] of [...map]) {
+			for (const entry of [...set]) {
+				if (entry.device !== device) continue;
+				try {
+					entry.socket.destroy();
+				} catch {}
+			}
+		}
+	}
+}
+
+function closeConnectionsForIp(ip) {
+	const wanted = normalizeIp(ip || "");
+	if (!wanted) return;
+	for (const session of listSessions()) {
+		if (normalizeIp(session.ip || "") === wanted) closeSessionConnections(session.id);
+	}
+}
+
+function closeStaffConnections({ onlyWithoutMfa = false } = {}) {
+	for (const map of [wispConnections, eaglerConnections]) {
+		for (const [id, set] of [...map]) {
+			let close = false;
+			for (const entry of set) {
+				const user = getUser(entry.username);
+				if (!user || !isStaffRole(user.role)) continue;
+				if (onlyWithoutMfa && isMfaEnabled(entry.username)) continue;
+				close = true;
+			}
+			if (!close) continue;
+			for (const { socket } of set) {
+				try {
+					socket.destroy();
+				} catch {}
+			}
+			map.delete(id);
+		}
+	}
+}
+
 function closeNonAdminConnections() {
-	for (const [id, set] of wispConnections) {
-		let keep = true;
-		for (const entry of set) {
-			const user = getUser(entry.username);
-			if (!user || !isAdminRole(user.role) || user.effectivelyBlocked) keep = false;
+	const settings = getSettings();
+	for (const map of [wispConnections, eaglerConnections]) {
+		for (const [id, set] of map) {
+			let keep = true;
+			for (const entry of set) {
+				const user = getUser(entry.username);
+				if (!user || !isAdminRole(user.role) || user.effectivelyBlocked) keep = false;
+			}
+			if (keep) continue;
+			for (const { socket } of set) {
+				try {
+					socket.destroy();
+				} catch {}
+			}
+			map.delete(id);
 		}
-		if (keep) continue;
-		for (const { socket } of set) {
-			try {
-				socket.destroy();
-			} catch {}
+	}
+	// El personal afectado por cuarentena/mantenimiento no conserva vigilancias.
+	for (const watch of [...screenWatches.values()]) {
+		const viewer = getUser(watch.from);
+		if (!viewer || viewer.effectivelyBlocked || !isAdminRole(viewer.role)) {
+			if (settings.quarantineMode || settings.maintenanceMode) {
+				stopScreenWatch(watch.watchId, { notifyTarget: true, notifyCreator: true, reason: "blocked" });
+			}
 		}
-		wispConnections.delete(id);
 	}
 }
 const LOGIN_ERRORS = {
@@ -3003,6 +3154,17 @@ app.get("/denied", (req, res) => {
 	);
 });
 
+/* Grupos a los que un usuario puede autoinscribirse: solo grupos de clase
+ * (curso+letra, como ofrece la pantalla), nunca grupos de personal ni
+ * nombres arbitrarios elegidos por API. */
+function isSelfEnrollableGroup(group) {
+	if (!group) return false;
+	const name = String(group.name || "").trim();
+	if (!/^.+[A-F]$/i.test(name)) return false;
+	if (/^(staff|profesor|profesores|admin|administradores|equipo)/i.test(name)) return false;
+	return true;
+}
+
 function needsGroupOnboarding(user) {
 	return (
 		!!user &&
@@ -3050,12 +3212,11 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 	const settings = getSettings();
 	const ip = clientIp(req);
 
-	const accountLocked = isRateLimited(username);
-	if (isIpRateLimited(ip) || isAccountIpRateLimited(ip, username) || accountLocked) {
+	if (isIpRateLimited(ip) || isAccountIpRateLimited(ip, username)) {
 		metric("logins_failed_total");
 		addAudit({
 			actor: username || "desconocido",
-			action: accountLocked ? "login.lockout" : "login.rate",
+			action: "login.rate",
 			ip,
 			userAgent: clientUa(req),
 		});
@@ -3075,11 +3236,17 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 	}
 
 	const testLoginAccount = !!getUser(username)?.testUser;
+	// Reserva síncrona de los contadores ANTES de verificar: los logins
+	// concurrentes ya cuentan contra los límites por IP y por cuenta+IP.
+	// El contador global por cuenta no bloquea al titular (un tercero no
+	// puede dejar la cuenta bloqueada desde otra IP); solo los límites
+	// por IP bloquean antes de comprobar la contraseña. Si la contraseña
+	// es correcta, la reserva se libera abajo.
+	recordFailedLogin(username);
+	recordIpFailure(ip);
+	recordAccountIpFailure(ip, username);
 	const user = await verifyLogin(username, password);
 	if (!user) {
-		recordFailedLogin(username);
-		recordIpFailure(ip);
-		recordAccountIpFailure(ip, username);
 		metric("logins_failed_total");
 		if (!testLoginAccount) {
 			addAudit({
@@ -3091,6 +3258,10 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 		}
 		return res.redirect(303, `/login?error=1&next=${encodeURIComponent(next)}`);
 	}
+	// Contraseña correcta: la reserva se libera.
+	clearFailedLogins(username);
+	clearIpFailures(ip);
+	clearAccountIpFailures(ip, username);
 	if (user.testUser) {
 		if (isUserBanned(user.username) || user.blocked) {
 			return res.redirect(303, `/login?error=blocked&next=${encodeURIComponent(next)}`);
@@ -3268,7 +3439,8 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 	const pending = readMfaPending(req);
 	if (!pending) return res.redirect(303, "/login?error=mfa");
 	const { entry } = pending;
-	if (entry.attempts >= 5) {
+	const mfaIp = clientIp(req);
+	if (entry.attempts >= 5 || isMfaRateLimited(entry.username, mfaIp)) {
 		destroyMfaPending(req);
 		res.setHeader("Set-Cookie", clearMfaCookie(req));
 		return res.redirect(303, "/login?error=mfa");
@@ -3276,6 +3448,7 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 	const result = verifySecondFactor(entry.username, req.body.code);
 	if (result.error) {
 		entry.attempts += 1;
+		recordMfaFailure(entry.username, mfaIp);
 		addAudit({
 			actor: entry.username,
 			action: "login.mfa.fail",
@@ -3313,6 +3486,7 @@ app.post("/api/login/mfa", sameOrigin, async (req, res) => {
 	}
 
 	destroyMfaPending(req);
+	clearMfaFailures(user.username, mfaIp);
 	const ip = clientIp(req);
 	if (!loginSeenBefore(user.username, req._deviceId || "", ip)) {
 		addAudit({
@@ -3405,7 +3579,7 @@ function activeInvite(token) {
 	const invite = findInviteByToken(token);
 	if (!invite) return { status: 404, title: "Invitación no válida", message: "Este enlace no existe." };
 	const creator = getUser(invite.createdBy);
-	if (!creator || creator.effectivelyBlocked) {
+	if (!creator || creator.effectivelyBlocked || !canCreateInvites(creator)) {
 		return {
 			status: 410,
 			title: "Invitación no disponible",
@@ -3470,7 +3644,7 @@ app.get("/invite/:token", (req, res) => {
 		invitePage({
 			token,
 			csrf,
-			groups: listGroups(),
+			groups: listGroups().filter(isSelfEnrollableGroup),
 		}),
 	);
 });
@@ -3492,6 +3666,10 @@ app.post(
 				error: "invite",
 				message: checked.message,
 			});
+		}
+		const modeSettings = getSettings();
+		if (modeSettings.quarantineMode || modeSettings.maintenanceMode) {
+			return res.status(503).json({ error: "unavailable", message: "El servicio está en mantenimiento." });
 		}
 		if (!allowInviteAvatar(clientIp(req))) {
 			return res.status(429).json({ error: "rate", message: "Espera un minuto antes de subir otra foto." });
@@ -3585,7 +3763,9 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 		return fail("La contraseña debe tener entre 8 y 128 caracteres.");
 	}
 	if (password !== confirm) return fail("Las contraseñas no coinciden.");
-	if (!group) return fail("Elige un curso y una letra de grupo válidos.");
+	if (!group || !isSelfEnrollableGroup(group)) {
+		return fail("Elige un curso y una letra de grupo válidos.");
+	}
 
 	const created = createUser(username, password, "user");
 	if (created.error) {
@@ -3814,17 +3994,27 @@ app.post("/api/beachroad/state", sameOrigin, (req, res) => {
 	const result = updateBeachRoomPlayer({
 		room: req.body?.room,
 		playerId: req.body?.playerId,
+		username: req.user.username,
 		z: req.body?.z,
 		off: req.body?.off,
 		yaw: req.body?.yaw,
 		v: req.body?.v,
 	});
-	if (result.error) return res.status(404).json({ error: "notfound" });
+	if (result.error) {
+		return res.status(result.error === "forbidden" ? 403 : 404).json({ error: result.error });
+	}
 	res.status(204).end();
 });
 
 app.post("/api/beachroad/leave", sameOrigin, (req, res) => {
-	leaveBeachRoom({ room: req.body?.room, playerId: req.body?.playerId });
+	const result = leaveBeachRoom({
+		room: req.body?.room,
+		playerId: req.body?.playerId,
+		username: req.user.username,
+	});
+	if (result.error) {
+		return res.status(result.error === "forbidden" ? 403 : 404).json({ error: result.error });
+	}
 	res.status(204).end();
 });
 
@@ -3832,6 +4022,7 @@ app.post("/api/beachroad/race/start", sameOrigin, (req, res) => {
 	const result = startBeachRace({
 		room: req.body?.room,
 		playerId: req.body?.playerId,
+		username: req.user.username,
 	});
 	if (result.error) {
 		return res.status(result.error === "notfound" ? 404 : 409).json({
@@ -3849,8 +4040,11 @@ app.post("/api/beachroad/race/stop", sameOrigin, (req, res) => {
 	const result = stopBeachRace({
 		room: req.body?.room,
 		playerId: req.body?.playerId,
+		username: req.user.username,
 	});
-	if (result.error) return res.status(404).json({ error: "notfound" });
+	if (result.error) {
+		return res.status(result.error === "forbidden" ? 403 : 404).json({ error: result.error });
+	}
 	res.status(204).end();
 });
 
@@ -4193,6 +4387,20 @@ app.post("/api/invites", requireDirectInviter, sameOrigin, (req, res) => {
 	);
 });
 
+app.post("/api/invites/:id/revoke", sameOrigin, (req, res) => {
+	const result = revokeInvite(req.params.id, req.user.username, {
+		admin: req.user.role === "creator",
+	});
+	if (result.error) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("No se pudo revocar esa invitación.")}`,
+		);
+	}
+	audit(req, "invite.revoke", req.params.id, "");
+	res.redirect(303, "/invites?ok=revoked");
+});
+
 app.post("/api/invite-requests", requireInviteRequester, sameOrigin, (req, res) => {
 	const result = createInviteRequest(req.user.username, req.body?.reason);
 	if (result.error) {
@@ -4270,6 +4478,21 @@ app.post("/api/invite-requests/:id/claim", sameOrigin, (req, res) => {
 	if (String(request.username).toLowerCase() !== String(req.user.username).toLowerCase()) {
 		return sendHttpError(req, res, 403, "Acceso restringido", "Esta solicitud no es tuya.");
 	}
+	if (!canRequestInvites(req.user)) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("Ya no tienes permiso para generar invitaciones.")}`,
+		);
+	}
+	if (
+		request.resolvedAt &&
+		Date.now() - new Date(request.resolvedAt).getTime() > 7 * 24 * 60 * 60 * 1000
+	) {
+		return res.redirect(
+			303,
+			`/invites?error=${encodeURIComponent("La aprobación caducó. Pide una nueva solicitud.")}`,
+		);
+	}
 	if (request.status === "fulfilled") {
 		return res.redirect(
 			303,
@@ -4325,7 +4548,7 @@ app.get("/welcome", (req, res) => {
 	res.type("html").send(
 		groupOnboardingPage({
 			user,
-			groups: listGroups(),
+			groups: listGroups().filter(isSelfEnrollableGroup),
 			next: safeNext(req.query.next),
 			error: req.query.error === "invalid" ? "Ese grupo ya no existe. Elige otro." : "",
 		}),
@@ -4337,6 +4560,10 @@ app.post("/api/account/group", sameOrigin, (req, res) => {
 	if (!user) return res.redirect(303, "/login");
 	const target = safeNext(req.body.next);
 	const next = target === "/welcome" || target.startsWith("/welcome?") ? "/" : target;
+	if (isStaffRole(user.role) || user.group) {
+		if (!user.groupOnboarded) markGroupOnboarded(user.username);
+		return res.redirect(303, next);
+	}
 	if (user.groupOnboarded) return res.redirect(303, next);
 	if (String(req.body.action || "") === "skip") {
 		markGroupOnboarded(user.username);
@@ -4354,7 +4581,7 @@ app.post("/api/account/group", sameOrigin, (req, res) => {
 				listGroups().find((entry) => String(entry.name).toLowerCase() === wanted) || null;
 		}
 	}
-	if (!group) {
+	if (!group || !isSelfEnrollableGroup(group)) {
 		return res.redirect(
 			303,
 			`/welcome?error=invalid&next=${encodeURIComponent(next)}`,
@@ -4452,6 +4679,7 @@ app.all(
 
 app.post("/api/panic", requireAuth, sameOrigin, (req, res) => {
 	const until = activatePanic(req._deviceId);
+	closeConnectionsForDevice(req._deviceId);
 	audit(req, "panic.activate", "", `hasta ${new Date(until).toISOString()}`);
 	res.redirect(303, CLASSROOM_URL);
 });
@@ -4997,6 +5225,7 @@ app.post("/api/friends/cancel", sameOrigin, (req, res) => {
 app.post("/api/friends/remove", sameOrigin, (req, res) => {
 	const result = removeFriend(req.user.username, req.body.username || "");
 	if (result.error) return friendRedirect(req, res, "error", result.error);
+	stripLocalifySharesForUser(req.body.username || "");
 	audit(req, "friend.remove", req.body.username || "");
 	return friendRedirect(req, res, "ok", "friend-removed");
 });
@@ -6661,6 +6890,31 @@ app.post(
 	requireAuth,
 	sameOrigin,
 	(req, res, next) => {
+		const key = String(req.user.username || "").toLowerCase();
+		const active = (localifyUploadActive.get(key) || 0) + 1;
+		if (active > 2) {
+			return res.status(429).json({ error: "busy", message: "Ya hay subidas en curso. Espera a que terminen." });
+		}
+		localifyUploadActive.set(key, active);
+		let released = false;
+		const release = () => {
+			if (released) return;
+			released = true;
+			const left = (localifyUploadActive.get(key) || 1) - 1;
+			if (left > 0) localifyUploadActive.set(key, left);
+			else localifyUploadActive.delete(key);
+		};
+		const declared = Number(req.headers["content-length"]);
+		if (!Number.isFinite(declared) || declared <= 0) {
+			release();
+			return res.status(411).json({ error: "length", message: "Falta la longitud de la subida." });
+		}
+		if (declared > LOCALIFY_MAX_FILE + LOCALIFY_FIELDS_MAX_BYTES + 256 * 1024) {
+			release();
+			return res.status(413).json({ error: "upload", message: "La subida supera el tamaño permitido." });
+		}
+		res.once("close", release);
+		res.once("finish", release);
 		localifyUpload.single("audio")(req, res, (error) => {
 			if (!error) return next();
 			const message =
@@ -7641,6 +7895,19 @@ app.get("/api/eaglercraft/snapshot", async (req, res) => {
 			return res.status(500).json({ error: "snapshot-corrupt" });
 		}
 		const { version, updatedAt, savedBy } = entry.meta;
+		// Un snapshot heredado sin filtrar puede contener mundos de otros:
+		// nunca se sirve tal cual; se sirve solo lo propio.
+		if (entry.snapshot) {
+			const filtered = filterSnapshotWorldsForUser(entry.snapshot, req.user.username, false);
+			if (eaglerWorldNames(filtered).length !== eaglerWorldNames(entry.snapshot).length) {
+				const normalized = normalizeSnapshot(filtered);
+				const filteredVersion = snapshotVersion(normalized);
+				res.set("ETag", `"${filteredVersion}"`);
+				res.set("X-Eaglercraft-Version", filteredVersion);
+				res.set("X-Eaglercraft-Updated-At", updatedAt);
+				return res.json(normalized);
+			}
+		}
 		res.set("ETag", `"${version}"`);
 		res.set("X-Eaglercraft-Version", version);
 		res.set("X-Eaglercraft-Updated-At", updatedAt);
@@ -7792,6 +8059,11 @@ async function writeEaglerSnapshot(file, snapshot, savedBy, username = "") {
 	const size = Buffer.byteLength(payload);
 	if (size > 60 * 1024 * 1024) {
 		const err = new Error("snapshot-too-large");
+		err.status = 413;
+		throw err;
+	}
+	if (eaglerWorldNames(normalized).length > 100) {
+		const err = new Error("too-many-worlds");
 		err.status = 413;
 		throw err;
 	}
@@ -8094,9 +8366,17 @@ app.post("/api/eaglercraft/snapshot", sameOrigin, async (req, res) => {
 	}
 });
 
+function isEaglerPrivateManager(session) {
+	if (!session) return false;
+	return (
+		session.role === "creator" ||
+		String(session.username || "").toLowerCase() === EAGLER_PRIVATE_OWNER
+	);
+}
+
 app.get("/api/eaglercraft/private/worlds", (req, res) => {
 	const session = getSession(req);
-	if (!session || !isAdminRole(session.role)) {
+	if (!isEaglerPrivateManager(session)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	res.set("Cache-Control", "no-store");
@@ -8105,7 +8385,7 @@ app.get("/api/eaglercraft/private/worlds", (req, res) => {
 
 app.get("/api/eaglercraft/private", (req, res) => {
 	const session = getSession(req);
-	if (!session || !isAdminRole(session.role)) {
+	if (!isEaglerPrivateManager(session)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	res.set("Cache-Control", "no-store");
@@ -8114,7 +8394,7 @@ app.get("/api/eaglercraft/private", (req, res) => {
 
 app.post("/api/eaglercraft/private/share", sameOrigin, (req, res) => {
 	const session = getSession(req);
-	if (!session || !isAdminRole(session.role)) {
+	if (!isEaglerPrivateManager(session)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const username = String(req.body?.username || "").trim().toLowerCase();
@@ -8138,12 +8418,25 @@ app.post("/api/eaglercraft/private/share", sameOrigin, (req, res) => {
 
 app.post("/api/eaglercraft/private/unshare", sameOrigin, (req, res) => {
 	const session = getSession(req);
-	if (!session || !isAdminRole(session.role)) {
+	if (!isEaglerPrivateManager(session)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const username = String(req.body?.username || "").trim().toLowerCase();
 	if (!username) return res.status(400).json({ error: "username" });
 	const users = writePrivateUsers([...privateUsers()].filter((name) => name !== username));
+	// Sin acceso al mundo privado, su conexión abierta se cierra ya.
+	for (const [id, set] of [...eaglerConnections]) {
+		for (const entry of [...set]) {
+			if (
+				entry.kind === "private" &&
+				String(entry.username || "").toLowerCase() === username
+			) {
+				try {
+					entry.socket.destroy();
+				} catch {}
+			}
+		}
+	}
 	res.json({ ok: true, owner: EAGLER_PRIVATE_OWNER, users });
 });
 
@@ -8522,6 +8815,8 @@ app.get("/api/wisp-token", (req, res) => {
 	const user = getUser(req.user.username);
 	const staff = isStaffRole(req.user.role);
 	if (
+		req.user.testUser ||
+		user?.testUser ||
 		(staff && !settings.proxyAllowStaffBrowsing) ||
 		(settings.maintenanceMode && !isAdminRole(req.user.role)) ||
 		(settings.quarantineMode && !isAdminRole(req.user.role)) ||
@@ -8532,6 +8827,7 @@ app.get("/api/wisp-token", (req, res) => {
 	const limits = effectiveWispLimits(req.user.username);
 	const token = createWispToken({
 		username: req.user.username,
+		sessionId: req.user.id,
 		maxStreams: limits.maxStreams,
 		maxConnections: limits.maxConnections,
 		bandwidthKbps: limits.bandwidthKbps,
@@ -8700,9 +8996,14 @@ app.post("/api/account/password", sameOrigin, async (req, res) => {
 	const password = String(req.body.password || "");
 	const confirm = String(req.body.confirm || "");
 
-	if (!(await verifyUserPassword(req.user.username, current))) {
+	if (isMfaRateLimited(req.user.username, clientIp(req))) {
 		return res.redirect(303, "/account?error=current");
 	}
+	if (!(await verifyUserPassword(req.user.username, current))) {
+		recordMfaFailure(req.user.username, clientIp(req));
+		return res.redirect(303, "/account?error=current");
+	}
+	clearMfaFailures(req.user.username, clientIp(req));
 	if (password !== confirm) return res.redirect(303, "/account?error=match");
 	if (!validatePassword(password)) return res.redirect(303, "/account?error=short");
 	if (password === current) return res.redirect(303, "/account?error=same");
@@ -8710,12 +9011,24 @@ app.post("/api/account/password", sameOrigin, async (req, res) => {
 	setPassword(req.user.username, password, req.user.role);
 	setMustChangePassword(req.user.username, false);
 	audit(req, "user.password_self");
+	unsubscribeAllPush(req.user.username);
 	const revoked = destroyOtherSessions(req.user.username, req.user.token);
 	for (const id of revoked) closeSessionConnections(id);
 	res.redirect(303, "/account?ok=password");
 });
 
-app.post("/api/account/mfa/start", sameOrigin, (req, res) => {
+const mfaEnrollVerified = new Map(); // username lower -> timestamp
+
+app.post("/api/account/mfa/start", sameOrigin, async (req, res) => {
+	if (isMfaRateLimited(req.user.username, clientIp(req))) {
+		return res.redirect(303, "/account?error=current");
+	}
+	if (!(await verifyUserPassword(req.user.username, String(req.body.current || "")))) {
+		recordMfaFailure(req.user.username, clientIp(req));
+		return res.redirect(303, "/account?error=current");
+	}
+	clearMfaFailures(req.user.username, clientIp(req));
+	mfaEnrollVerified.set(String(req.user.username).toLowerCase(), Date.now());
 	const result = startEnrollment(req.user.username);
 	if (result.error) {
 		return res.redirect(303, `/account?error=${result.error === "enabled" ? "mfa-enabled" : "mfa"}`);
@@ -8742,7 +9055,16 @@ app.get("/account/mfa", (req, res) => {
 });
 
 app.post("/api/account/mfa/enable", sameOrigin, (req, res) => {
+	// Solo se puede confirmar un enrolamiento iniciado con contraseña
+	// reciente: una sesión robada no basta para atar un factor propio.
+	const key = String(req.user.username).toLowerCase();
+	const verifiedAt = mfaEnrollVerified.get(key) || 0;
+	if (!verifiedAt || Date.now() - verifiedAt > 15 * 60 * 1000) {
+		mfaEnrollVerified.delete(key);
+		return res.redirect(303, "/account?error=mfa");
+	}
 	const result = confirmEnrollment(req.user.username, req.body.code);
+	if (!result.error) mfaEnrollVerified.delete(key);
 	if (result.error) {
 		return res.redirect(303, `/account/mfa?error=${result.error}`);
 	}
@@ -8759,22 +9081,38 @@ app.post("/api/account/mfa/enable", sameOrigin, (req, res) => {
 });
 
 app.post("/api/account/mfa/disable", sameOrigin, async (req, res) => {
+	if (isMfaRateLimited(req.user.username, clientIp(req))) {
+		return res.redirect(303, "/account?error=mfa-code");
+	}
 	if (!(await verifyUserPassword(req.user.username, String(req.body.current || "")))) {
+		recordMfaFailure(req.user.username, clientIp(req));
 		return res.redirect(303, "/account?error=current");
 	}
 	const result = verifySecondFactor(req.user.username, req.body.code);
-	if (result.error) return res.redirect(303, "/account?error=mfa-code");
+	if (result.error) {
+		recordMfaFailure(req.user.username, clientIp(req));
+		return res.redirect(303, "/account?error=mfa-code");
+	}
+	clearMfaFailures(req.user.username, clientIp(req));
 	disableMfa(req.user.username);
 	audit(req, "mfa.disable");
 	res.redirect(303, "/account?ok=mfa-off");
 });
 
 app.post("/api/account/mfa/recovery", sameOrigin, async (req, res) => {
+	if (isMfaRateLimited(req.user.username, clientIp(req))) {
+		return res.redirect(303, "/account?error=mfa-code");
+	}
 	if (!(await verifyUserPassword(req.user.username, String(req.body.current || "")))) {
+		recordMfaFailure(req.user.username, clientIp(req));
 		return res.redirect(303, "/account?error=current");
 	}
 	const result = verifySecondFactor(req.user.username, req.body.code);
-	if (result.error) return res.redirect(303, "/account?error=mfa-code");
+	if (result.error) {
+		recordMfaFailure(req.user.username, clientIp(req));
+		return res.redirect(303, "/account?error=mfa-code");
+	}
+	clearMfaFailures(req.user.username, clientIp(req));
 	const regenerated = regenerateRecoveryCodes(req.user.username);
 	audit(req, "mfa.recovery.regenerate");
 	res.set("Cache-Control", "no-store");
@@ -9040,10 +9378,21 @@ app.get("/admin/tokens", requireAdmin, (req, res) => {
 	const notices = { revoked: "Token revocado y sesión cerrada." };
 	const errors = { notfound: "Ese token ya no existe." };
 	res.set("Cache-Control", "no-store");
+	const allTokens = listAccessTokens({ limit: 300 });
+	const visibleTokens =
+		req.user.role === "creator"
+			? allTokens
+			: allTokens.filter((record) => {
+					if (creatorNameSet().has(String(record.username || "").toLowerCase())) return false;
+					if (String(record.username || "").toLowerCase() === req.user.username.toLowerCase()) return true;
+					return canManageRole(req.user.role, getUser(record.username)?.role);
+				});
 	res.type("html").send(
 		tokensPage({
 			user: req.user,
-			tokens: listAccessTokens({ limit: 300 }),
+			tokens: visibleTokens,
+			users: listUsers(),
+			creatorUsernames: [...creatorNameSet()],
 			currentSessionId: req.user.id,
 			notice: notices[req.query.ok] || "",
 			error: errors[req.query.error] || "",
@@ -9052,12 +9401,24 @@ app.get("/admin/tokens", requireAdmin, (req, res) => {
 });
 
 app.post("/api/admin/tokens/:id/revoke", requireAdmin, sameOrigin, (req, res) => {
+	const existing = listAccessTokens({ limit: 500 }).find((item) => item.id === req.params.id);
+	if (existing) {
+		const owner = getUser(existing.username);
+		const own =
+			String(existing.username || "").toLowerCase() === req.user.username.toLowerCase();
+		if (!own && !(owner && canManageRole(req.user.role, owner.role))) {
+			return res.redirect(303, "/admin/tokens?error=notfound");
+		}
+	}
 	const record = revokeAccessToken(req.params.id, "admin");
 	if (!record) return res.redirect(303, "/admin/tokens?error=notfound");
 	let session = null;
 	if (record.sessionId) {
 		session = revokeSessionById(record.sessionId, "token-revoked");
-		if (session) closeSessionConnections(session.id);
+		if (session) {
+			closeSessionConnections(session.id);
+			notifySessionLogout(session.id, "revoked");
+		}
 	}
 	addAudit({
 		actor: req.user.username,
@@ -9081,6 +9442,7 @@ app.get("/admin/security", requireAdmin, async (req, res) => {
 	const errors = {
 		"invalid-ip": "La IP no es válida.",
 		notfound: "Esa IP o alerta ya no existe.",
+		forbidden: "No puedes bloquear esa cuenta.",
 		"self-ban": "No puedes banear tu propio dispositivo, usuario o IP actual.",
 		jev: "No se pudo actualizar la evaluación de Jev.",
 	};
@@ -9089,15 +9451,36 @@ app.get("/admin/security", requireAdmin, async (req, res) => {
 	const evaluated = await evaluateSecurityAlerts(rawAlerts);
 	const hiddenReviewUsers =
 		req.user.role === "creator" ? [] : [...creatorNameSet()];
+	const creatorHidden = req.user.role === "creator" ? null : creatorNameSet();
+	const visibleAlerts = creatorHidden
+		? evaluated.alerts
+				.filter((alert) => !creatorHidden.has(String(alert.username || "").toLowerCase()))
+				.map((alert) => ({
+					...alert,
+					events: Array.isArray(alert.events)
+						? alert.events.filter(
+								(event) => !creatorHidden.has(String(event.username || "").toLowerCase()),
+							)
+						: alert.events,
+				}))
+		: evaluated.alerts;
+	const visibleBans = creatorHidden
+		? listBans().filter(
+				(ban) =>
+					!(ban.type === "user" && creatorHidden.has(String(ban.value || "").toLowerCase())) &&
+					!creatorHidden.has(String(ban.by || "").toLowerCase()) &&
+					!creatorHidden.has(String(ban.username || "").toLowerCase()),
+			)
+		: listBans();
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		securityPage({
 			user: req.user,
-			alerts: evaluated.alerts,
+			alerts: visibleAlerts,
 			jevStatus: evaluated.status,
 			jevFailures: evaluated.failures,
 			userReview: getUserReviewSummary({ hideUsernames: hiddenReviewUsers }),
-			bans: listBans(),
+			bans: visibleBans,
 			summary: securitySummary(),
 			currentIp: clientIp(req),
 			currentDevice: req._deviceId || "",
@@ -9107,6 +9490,7 @@ app.get("/admin/security", requireAdmin, async (req, res) => {
 				(e) => e.actor,
 			),
 			includeDismissed,
+			creatorUsernames: hiddenReviewUsers,
 			notice: notices[req.query.ok] || "",
 			error: errors[req.query.error] || "",
 		}),
@@ -9161,7 +9545,7 @@ app.post("/api/admin/security/review/run", requireAdmin, sameOrigin, async (req,
 	const username = String(req.body.username || "").trim();
 	if (!username) return res.redirect(303, "/admin/security/review?error=notfound");
 	try {
-		const result = await runUserReview(username);
+		const result = await runUserReview(username, { requesterRole: req.user.role });
 		if (result.ok) {
 			audit(
 				req,
@@ -9175,7 +9559,8 @@ app.post("/api/admin/security/review/run", requireAdmin, sameOrigin, async (req,
 			result.error === "missing-key" ||
 			result.error === "notfound" ||
 			result.error === "test-user" ||
-			result.error === "busy"
+			result.error === "busy" ||
+			result.error === "forbidden"
 				? result.error
 				: "run";
 		if (result.error !== "missing-key") {
@@ -9198,6 +9583,12 @@ app.get("/admin/security/alerts/:id", requireAdmin, async (req, res) => {
 		(item) => item.id === req.params.id,
 	);
 	if (!alert) return res.redirect(303, "/admin/security?error=notfound");
+	if (
+		req.user.role !== "creator" &&
+		creatorNameSet().has(String(alert.username || "").toLowerCase())
+	) {
+		return res.redirect(303, "/admin/security?error=notfound");
+	}
 	const evaluated = await evaluateSecurityAlerts([alert], {
 		evaluateDismissed: true,
 	});
@@ -9232,6 +9623,13 @@ app.post("/api/admin/security/ban", requireAdmin, sameOrigin, (req, res) => {
 	if (type === "user" && !getUser(target)) {
 		return res.redirect(303, "/admin/security?error=notfound");
 	}
+	if (type === "user") {
+		const targetUser = getUser(target);
+		// Un admin no-creator no puede banear al creator ni a otro admin.
+		if (!canManageRole(req.user.role, targetUser.role)) {
+			return res.redirect(303, "/admin/security?error=forbidden");
+		}
+	}
 	const alert =
 		type === "device" && req.body.alert
 			? listSecurityAlerts({ includeDismissed: true, limit: 1000 }).find(
@@ -9248,9 +9646,20 @@ app.post("/api/admin/security/ban", requireAdmin, sameOrigin, (req, res) => {
 	});
 	if (result.error) return res.redirect(303, `/admin/security?error=${result.error}`);
 	if (type === "user") {
+		unsubscribeAllPush(target);
 		destroySessionsOf(target);
 		closeUserConnections(target);
 		notifyUserLogout(target, "banned");
+	}
+	if (type === "device") {
+		closeConnectionsForDevice(target.toLowerCase());
+		stopScreenWatchesForUser(alert?.username || "", "banned");
+		if (alert?.username) {
+			unsubscribeDevicePush({ deviceId: target.toLowerCase(), username: alert.username });
+		}
+	}
+	if (type === "ip") {
+		closeConnectionsForIp(target);
 	}
 	audit(req, "security.ban", `${type}:${target}`, String(req.body.reason || "").slice(0, 200));
 	res.redirect(303, "/admin/security?ok=banned");
@@ -9421,7 +9830,11 @@ function monitorSnapshot(req) {
 app.get("/admin/monitor", requireAdmin, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
-		monitorPage({ user: req.user, snapshot: monitorSnapshot(req) }),
+		monitorPage({
+			user: req.user,
+			snapshot: monitorSnapshot(req),
+			creatorUsernames: [...creatorNameSet()],
+		}),
 	);
 });
 
@@ -9474,8 +9887,36 @@ setInterval(() => {
 	}
 }, 1000).unref();
 
-app.get("/admin/traffic", requireAdmin, (req, res) => {
+function visibleTrafficSnapshot(req) {
 	const snapshot = trafficSnapshot();
+	if (req.user.role === "creator") return snapshot;
+	const creators = creatorNameSet();
+	const hidden = (name) => creators.has(String(name || "").toLowerCase());
+	const out = { ...snapshot };
+	if (snapshot.http && Array.isArray(snapshot.http.recent)) {
+		out.http = {
+			...snapshot.http,
+			recent: snapshot.http.recent.filter(
+				(event) => !hidden(event.user || event.username),
+			),
+		};
+	}
+	if (snapshot.wisp) {
+		out.wisp = {
+			...snapshot.wisp,
+			streams: (snapshot.wisp.streams || []).filter((stream) => !hidden(stream.username)),
+			hosts: (snapshot.wisp.hosts || []).map((host) => ({
+				...host,
+				users: (host.users || []).filter((name) => !hidden(name)),
+			})),
+			users: (snapshot.wisp.users || []).filter((entry) => !hidden(entry.username)),
+		};
+	}
+	return out;
+}
+
+app.get("/admin/traffic", requireAdmin, (req, res) => {
+	const snapshot = visibleTrafficSnapshot(req);
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
 		trafficPage({
@@ -9483,6 +9924,7 @@ app.get("/admin/traffic", requireAdmin, (req, res) => {
 			snapshot,
 			sessions: sessionCount(),
 			security: securitySummary(),
+			creatorUsernames: [...creatorNameSet()],
 		}),
 	);
 });
@@ -9490,7 +9932,7 @@ app.get("/admin/traffic", requireAdmin, (req, res) => {
 app.get("/api/admin/traffic", requireAdmin, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.json({
-		...trafficSnapshot(),
+		...visibleTrafficSnapshot(req),
 		sessions: sessionCount(),
 		security: securitySummary(),
 	});
@@ -9578,6 +10020,10 @@ app.post("/api/admin/sessions/:id/revoke", requireStaff, sameOrigin, (req, res) 
 	if (!session) return res.redirect(303, "/admin/sessions?error=notfound");
 	audit(req, "session.revoke", session.username, `sesión ${session.id}`);
 	closeSessionConnections(session.id);
+	notifySessionLogout(session.id, "revoked");
+	if (sessionsForUser(session.username).length === 0) {
+		stopScreenWatchesForUser(session.username, "revoked");
+	}
 	if (req.params.id === req.user.id) {
 		res.setHeader("Set-Cookie", clearSessionCookie(req));
 		return res.redirect(303, "/login");
@@ -10013,6 +10459,9 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 
 	const wasMaintenance = getSettings().maintenanceMode;
 	const wasQuarantine = getSettings().quarantineMode;
+	const wasSessionHours = Number(getSettings().sessionHours) || 0;
+	const wasProxyAllowStaffBrowsing = !!getSettings().proxyAllowStaffBrowsing;
+	const wasRequireMfaForStaff = !!getSettings().requireMfaForStaff;
 	const oldCategories = JSON.stringify(getSettings().categories || []);
 	const oldBlocked = JSON.stringify({
 		mode: getSettings().accessMode,
@@ -10044,7 +10493,7 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		chatUploadMaxPerMinute: req.body.chatUploadMaxPerMinute,
 		chatUploadMaxTotalMB: req.body.chatUploadMaxTotalMB,
 		chatUploadMaxPerUserMB: req.body.chatUploadMaxPerUserMB,
-		supportAiEnabled: has("supportAiEnabled") ? flag("supportAiEnabled") : undefined,
+		supportAiEnabled: flag("supportAiEnabled"),
 		supportAiModel: has("supportAiModel") ? req.body.supportAiModel : undefined,
 		supportAiCodeAccess: has("supportAiCodeAccess")
 			? req.body.supportAiCodeAccess
@@ -10077,9 +10526,7 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		language: req.body.language,
 		timezone: req.body.timezone,
 		backupEnabled: flag("backupEnabled"),
-		localifyPublicLinks: has("localifyPublicLinks")
-			? flag("localifyPublicLinks")
-			: undefined,
+		localifyPublicLinks: flag("localifyPublicLinks"),
 		backupRetentionDays: req.body.backupRetentionDays,
 		metricsToken: req.body.metricsToken,
 		allowUserHistoryClear: flag("allowUserHistoryClear"),
@@ -10110,6 +10557,18 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 	}
 	if (result.settings?.quarantineMode && !wasQuarantine) {
 		closeNonAdminConnections();
+	}
+	if (
+		Number(result.settings?.sessionHours) > 0 &&
+		Number(result.settings.sessionHours) < wasSessionHours
+	) {
+		clampSessionsToHours(result.settings.sessionHours);
+	}
+	if (wasProxyAllowStaffBrowsing && !result.settings?.proxyAllowStaffBrowsing) {
+		closeStaffConnections();
+	}
+	if (!wasRequireMfaForStaff && result.settings?.requireMfaForStaff) {
+		closeStaffConnections({ onlyWithoutMfa: true });
 	}
 	applyWispBlocklist();
 	const newBlocked = JSON.stringify({
@@ -10181,6 +10640,7 @@ app.post("/api/admin/settings/reset", requireAdmin, sameOrigin, (req, res) => {
 		allowed: getSettings().allowedSites || [],
 	});
 	resetSettings();
+	clampSessionsToHours(getSettings().sessionHours);
 	applyWispBlocklist();
 	const newBlocked = JSON.stringify({
 		mode: getSettings().accessMode,
@@ -10341,7 +10801,11 @@ function firstAddress() {
 async function workerStatus() {
 	const url = process.env.WISP_WORKER_STATUS_URL || "http://192.168.1.250:3031/status";
 	try {
-		const response = await fetch(url, { signal: AbortSignal.timeout(1200) });
+		const headers = {};
+		if (process.env.WISP_STATUS_TOKEN) {
+			headers["x-wisp-status-token"] = process.env.WISP_STATUS_TOKEN;
+		}
+		const response = await fetch(url, { headers, signal: AbortSignal.timeout(1200) });
 		if (!response.ok) return null;
 		const data = await response.json();
 		return { ...data, address: new URL(url).hostname };
@@ -10680,14 +11144,27 @@ app.post("/api/admin/backup/restore", requireAdmin, sameOrigin, async (req, res)
 	if (!(await verifyUserPassword(req.user.username, password))) {
 		return res.redirect(303, "/admin/system?error=restore-password");
 	}
-	const result = restoreBackup(name);
-	if (result.error) return res.redirect(303, "/admin/system?error=restore-invalid");
+	restoringData = true;
+	const result = restoreBackup(name, {
+		actorRole: req.user.role,
+		actorUsername: req.user.username,
+	});
+	if (result.error) {
+		restoringData = false;
+		return res.redirect(303, "/admin/system?error=restore-invalid");
+	}
 	audit(req, "backup.restore", name);
+	// El estado en memoria se sustituye por el restaurado y se vuelcan las
+	// revocaciones de sesiones/tokens antes de salir: así ninguna escritura
+	// posterior pisa la copia ni se pierden revocaciones pendientes.
+	reloadUsersFromDisk();
+	flushSessions();
+	flushAccessTokens();
 	res
 		.status(200)
 		.type("html")
 		.send("Copia restaurada. Reiniciando el servicio para aplicar los datos…");
-	setTimeout(() => process.exit(0), 800);
+	setTimeout(() => process.exit(0), 300);
 });
 
 app.post("/api/admin/users", requireAdmin, sameOrigin, (req, res) => {
@@ -10761,10 +11238,15 @@ function canManageUser(req, target, { allowSelf = false } = {}) {
 app.post("/api/admin/users/:username/mfa-reset", requireAdmin, sameOrigin, (req, res) => {
 	const target = getUser(req.params.username);
 	if (!target) return res.redirect(303, "/admin?error=notfound");
+	// Sobre sí mismo no se salta la reautenticación: el flujo legítimo es
+	// /api/account/mfa/disable, que exige contraseña y segundo factor.
+	if (target.username.toLowerCase() === req.user.username.toLowerCase()) {
+		return res.redirect(303, "/account?error=mfa");
+	}
 	if (target.role === "creator" && req.user.role !== "creator") {
 		return res.redirect(303, "/admin?error=creator-protected");
 	}
-	if (!canManageRole(req.user.role, target.role) && target.username !== req.user.username) {
+	if (!canManageRole(req.user.role, target.role)) {
 		return res.redirect(303, "/admin?error=forbidden");
 	}
 	clearMfa(target.username);
@@ -10776,7 +11258,12 @@ app.post("/api/admin/users/:username/password", requireAdmin, sameOrigin, (req, 
 	const target = req.params.username;
 	const targetUser = getUser(target);
 	if (!targetUser) return res.redirect(303, "/admin?error=notfound");
-	if (!canManageUser(req, targetUser, { allowSelf: true })) {
+	// Cambiar la propia contraseña desde el panel saltaría la contraseña
+	// actual: se deriva a /api/account/password, que sí la exige.
+	if (targetUser.username.toLowerCase() === req.user.username.toLowerCase()) {
+		return res.redirect(303, "/account?error=current");
+	}
+	if (!canManageUser(req, targetUser)) {
 		return res.redirect(303, "/admin?error=forbidden");
 	}
 	const result = setPassword(target, String(req.body.password || ""), req.user.role);
@@ -11032,6 +11519,22 @@ app.post("/api/admin/users/:username/role", requireAdmin, sameOrigin, (req, res)
 	}
 	const result = setRoles(target, roles);
 	if (result.error) return res.redirect(303, `/admin?error=${result.error}`);
+	// Sin esto, el rol antiguo (cabeceras X-Proxy-Role) seguiría vivo en
+	// los sockets de Minecraft/Wisp ya abiertos.
+	if (targetUser.username.toLowerCase() !== req.user.username.toLowerCase()) {
+		closeUserConnections(targetUser.username);
+	} else {
+		closeUserConnections(targetUser.username, req.user.id);
+	}
+	// Quien pierde el permiso de invitar conserva enlaces viejos solo si
+	// nadie los revoca: se anulan los suyos activos.
+	if (!canCreateInvites(getUser(targetUser.username))) {
+		for (const invite of listInvites(targetUser.username)) {
+			if (invite.status === "active") {
+				revokeInvite(invite.id, req.user.username, { admin: true });
+			}
+		}
+	}
 	audit(req, "user.role", target, `roles: ${roles.join(", ")}`);
 	res.redirect(303, "/admin?ok=role");
 });
@@ -11184,6 +11687,49 @@ app.post("/api/admin/users/:username/logout", requireStaff, sameOrigin, (req, re
 	res.redirect(303, "/admin?ok=logout");
 });
 
+function deleteEaglerUserData(username) {
+	const user = String(username || "").toLowerCase();
+	if (!user) return;
+	try {
+		const file = eaglerUserSnapshotFile(user);
+		for (const target of [
+			file,
+			snapshotMetaFile(file),
+			file + ".bak",
+			eaglerDeletedFile(user),
+		]) {
+			try {
+				fs.rmSync(target, { force: true });
+			} catch {}
+		}
+		const hash = crypto.createHash("sha256").update(user).digest("hex");
+		try {
+			fs.rmSync(path.join(EAGLER_SNAPSHOT_DIR, "backups", hash), {
+				recursive: true,
+				force: true,
+			});
+		} catch {}
+		try {
+			const owners = getEaglerOwnersMap();
+			let changed = false;
+			for (const [world, owner] of Object.entries(owners)) {
+				if (String(owner).toLowerCase() === user) {
+					delete owners[world];
+					changed = true;
+				}
+			}
+			if (changed) saveEaglerOwnersMap(owners);
+		} catch {}
+		try {
+			const seeded = eaglerSeededUsers();
+			if (seeded.delete(user)) saveEaglerSeededUsers(seeded);
+		} catch {}
+		writePrivateUsers([...privateUsers()].filter((name) => name !== user));
+	} catch (err) {
+		console.error("[eaglercraft] no se pudo limpiar el usuario borrado:", err.message);
+	}
+}
+
 app.post("/api/admin/users/:username/delete", requireAdmin, sameOrigin, (req, res) => {
 	const target = req.params.username;
 	const targetUser = getUser(target);
@@ -11199,6 +11745,13 @@ app.post("/api/admin/users/:username/delete", requireAdmin, sameOrigin, (req, re
 	deleteUserBookmarks(target);
 	deleteChatMessagesByUser(target);
 	deleteVault(target);
+	// Nada ligado solo al nombre debe sobrevivir a la cuenta: quien
+	// recreate el nombre empezaría limpio, sin mundos, pistas ni accesos.
+	deleteLocalifyTracksByOwner(target);
+	deleteEaglerUserData(targetUser.username);
+	for (const invite of listInvites(targetUser.username)) {
+		if (invite.status === "active") revokeInvite(invite.id, req.user.username, { admin: true });
+	}
 	unsubscribeAllPush(target);
 	closeUserConnections(target);
 	notifyUserLogout(target, "deleted");
@@ -11344,34 +11897,38 @@ setInterval(scheduledBackup, 60 * 60 * 1000).unref();
 
 setInterval(() => {
 	const active = new Set(listSessions().map((s) => s.id));
-	const tz = getSettings().timezone;
-	for (const [id, set] of wispConnections) {
-		if (!active.has(id)) {
-			closeSessionConnections(id);
-			continue;
+	const settings = getSettings();
+	const tz = settings.timezone;
+	const sweepEntryDenied = (entry) => {
+		const user = getUser(entry.username);
+		if (!user || user.effectivelyBlocked || isUserBanned(entry.username)) return true;
+		if (
+			entry.device &&
+			(isDeviceBannedFor(entry.device, entry.username, "") || panicUntil(entry.device))
+		) {
+			return true;
 		}
-		let close = false;
-		for (const entry of set) {
-			const user = getUser(entry.username);
-			if (user && !isAdminRole(user.role) && !isUserScheduleOpen(user, tz)) {
-				close = true;
+		if (isStaffRole(user.role)) {
+			if (!settings.proxyAllowStaffBrowsing) return true;
+			if (settings.requireMfaForStaff && !isMfaEnabled(entry.username)) return true;
+		}
+		if (entry.kind === "private" && !privateUserAllowed(entry.username)) return true;
+		if ((settings.quarantineMode || settings.maintenanceMode) && !isAdminRole(user.role)) return true;
+		if (!isAdminRole(user.role) && !isUserScheduleOpen(user, tz)) return true;
+		return false;
+	};
+	for (const map of [wispConnections, eaglerConnections]) {
+		for (const [id, set] of [...map]) {
+			if (!active.has(id)) {
+				closeSessionConnections(id);
+				continue;
 			}
-		}
-		if (close) closeSessionConnections(id);
-	}
-	for (const [id, set] of eaglerConnections) {
-		if (!active.has(id)) {
-			closeSessionConnections(id);
-			continue;
-		}
-		let close = false;
-		for (const entry of set) {
-			const user = getUser(entry.username);
-			if (user && !isAdminRole(user.role) && !isUserScheduleOpen(user, tz)) {
-				close = true;
+			let close = false;
+			for (const entry of set) {
+				if (sweepEntryDenied(entry)) close = true;
 			}
+			if (close) closeSessionConnections(id);
 		}
-		if (close) closeSessionConnections(id);
 	}
 }, 60_000).unref();
 
@@ -11609,6 +12166,89 @@ function eaglerRole(user) {
 	return "user";
 }
 
+let deviceKeyCache = null;
+function deviceIdFromUpgrade(req) {
+	const raw =
+		cookieValue(req, "__Host-pw_device") || cookieValue(req, "pw_device");
+	const [id, signature] = String(raw || "").split(".");
+	if (!/^[a-f0-9]{32}$/i.test(id || "") || !/^[a-f0-9]{16}$/i.test(signature || "")) return "";
+	try {
+		if (!deviceKeyCache) {
+			deviceKeyCache = fs.readFileSync(path.join(__dirname, "data", "device.key"), "utf8").trim();
+		}
+		const expected = crypto
+			.createHmac("sha256", deviceKeyCache)
+			.update(id)
+			.digest("hex")
+			.slice(0, 16);
+		return crypto.timingSafeEqual(
+			Buffer.from(signature.toLowerCase()),
+			Buffer.from(expected),
+		)
+			? id
+			: "";
+	} catch {
+		return "";
+	}
+}
+
+// Usuario actual del socket (sin emitir cookie nueva en el upgrade).
+function upgradeDevice(req) {
+	if (req._deviceId) return req._deviceId;
+	const id = deviceIdFromUpgrade(req);
+	if (id) req._deviceId = id;
+	return id;
+}
+
+/* Controles que el middleware HTTP aplica pero que el upgrade WebSocket
+ * saltaba: bans de IP/usuario/dispositivo, bloqueo efectivo, pánico y
+ * MFA obligatoria de personal. Devuelve true si el upgrade debe denegarse. */
+function upgradeAccessDenied(req, session, currentUser, settings, { checkSchedule = true } = {}) {
+	if (!session) return true;
+	if (currentUser?.effectivelyBlocked) return true;
+	if (isUserBanned(session.username)) return true;
+	const ip = clientIp(req);
+	if (isBanned(ip)) return true;
+	const device = upgradeDevice(req);
+	if (device && (isDeviceBannedFor(device, session.username, ip) || panicUntil(device))) {
+		return true;
+	}
+	if (
+		settings.requireMfaForStaff &&
+		isStaffRole(currentUser?.role || session.role) &&
+		!isMfaEnabled(session.username)
+	) {
+		return true;
+	}
+	if (checkSchedule && !isAdminRole(session.role) && !isUserScheduleOpen(currentUser, settings.timezone)) {
+		// Lo gestiona el llamante para registrar cuarentena; aquí solo señalamos.
+		return true;
+	}
+	return (
+		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||
+		(settings.quarantineMode && !isAdminRole(session.role)) ||
+		(settings.maintenanceMode && !isAdminRole(session.role)) ||
+		!!session.mustChangePassword
+	);
+}
+
+function loadEaglerGatewaySecret() {
+	const fromEnv = String(process.env.EAGLER_GATEWAY_SECRET || "").trim();
+	if (fromEnv) return fromEnv;
+	const file = path.join(__dirname, "data", "eagler-gateway-secret");
+	try {
+		const value = fs.readFileSync(file, "utf8").trim();
+		if (value.length >= 32) return value;
+	} catch {}
+	const secret = crypto.randomBytes(32).toString("base64url");
+	try {
+		fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+		fs.writeFileSync(file, secret, { mode: 0o600 });
+	} catch {}
+	return secret;
+}
+const EAGLER_GATEWAY_SECRET = loadEaglerGatewaySecret();
+
 function rejectUpgrade(socket, status, message) {
 	try {
 		const body = message || "";
@@ -11672,15 +12312,7 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 		);
 		return;
 	}
-	if (
-		!session ||
-		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||
-		(settings.quarantineMode && !isAdminRole(session.role)) ||
-		(settings.maintenanceMode && !isAdminRole(session.role)) ||
-		session.mustChangePassword ||
-		(!isAdminRole(session.role) &&
-			!isUserScheduleOpen(currentUser, settings.timezone))
-	) {
+	if (upgradeAccessDenied(req, session, currentUser, settings)) {
 		if (settings.quarantineMode) {
 			if (session) {
 				recordQuarantineAttempt(
@@ -11740,7 +12372,8 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 				lower === "proxy-connection" ||
 				lower === "x-proxy-user" ||
 				lower === "x-proxy-role" ||
-				lower === "x-proxy-concurso"
+				lower === "x-proxy-concurso" ||
+				lower === "x-proxy-gateway-secret"
 			) {
 				continue;
 			}
@@ -11753,6 +12386,7 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 			.slice(0, 64);
 		headers.push(`X-Proxy-User: ${proxyUser}`);
 		headers.push(`X-Proxy-Role: ${eaglerRole(currentUser)}`);
+		headers.push(`X-Proxy-Gateway-Secret: ${EAGLER_GATEWAY_SECRET}`);
 		if (concursoKind) headers.push(`X-Proxy-Concurso: ${concursoKind}`);
 		upstream.write(`GET / HTTP/1.1\r\n${headers.join("\r\n")}\r\n\r\n`);
 		if (head && head.length) upstream.write(head);
@@ -11760,7 +12394,13 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 		socket.pipe(upstream);
 	});
 
-	trackEagler(session.id, session.username, socket);
+	trackEagler(
+		session.id,
+		session.username,
+		socket,
+		options.private ? "private" : options.concurso ? "concurso" : "public",
+		upgradeDevice(req),
+	);
 	upstream.on("error", () => {
 		try {
 			socket.destroy();
@@ -11826,15 +12466,7 @@ server.on("upgrade", (req, socket, head) => {
 		socket.destroy();
 		return;
 	}
-	if (
-		!session ||
-		(isStaffRole(session.role) && !settings.proxyAllowStaffBrowsing) ||
-		(settings.quarantineMode && !isAdminRole(session.role)) ||
-		(settings.maintenanceMode && !isAdminRole(session.role)) ||
-		session.mustChangePassword ||
-		(!isAdminRole(session.role) &&
-			!isUserScheduleOpen(currentUser, settings.timezone))
-	) {
+	if (upgradeAccessDenied(req, session, currentUser, settings)) {
 		if (settings.quarantineMode) {
 			if (session) {
 				recordQuarantineAttempt(
@@ -11862,7 +12494,7 @@ server.on("upgrade", (req, socket, head) => {
 		socket.destroy();
 		return;
 	}
-	trackWisp(session.id, session.username, socket);
+	trackWisp(session.id, session.username, socket, upgradeDevice(req));
 	metric("wisp_connections_total");
 	wisp.routeRequest(req, socket, head, {
 		username: session.username,

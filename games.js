@@ -226,14 +226,24 @@ function load() {
 	}
 }
 
+const MAX_META_ENTRIES = 50;
+const MAX_META_BYTES = 8 * 1024;
+
 function cleanMeta(meta) {
 	if (!meta || typeof meta !== "object") return {};
 	const out = {};
+	let size = 0;
 	for (const [key, value] of Object.entries(meta)) {
+		if (Object.keys(out).length >= MAX_META_ENTRIES) break;
 		if (!/^[a-z0-9_]{1,20}$/i.test(key)) continue;
-		if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value);
-		else if (typeof value === "boolean") out[key] = value;
-		else if (typeof value === "string") out[key] = value.slice(0, 80);
+		let clean;
+		if (typeof value === "number" && Number.isFinite(value)) clean = Math.round(value);
+		else if (typeof value === "boolean") clean = value;
+		else if (typeof value === "string") clean = value.slice(0, 80);
+		else continue;
+		size += key.length + String(clean).length;
+		if (size > MAX_META_BYTES) break;
+		out[key] = clean;
 	}
 	return out;
 }

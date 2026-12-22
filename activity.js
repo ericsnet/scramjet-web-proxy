@@ -13,6 +13,20 @@ let entries = [];
 let saveTimer = null;
 let dirty = false;
 
+// Topes duros: aunque los ajustes sean 0 (sin límite configurado), el
+// historial en memoria y en disco debe estar siempre acotado.
+const HARD_PER_USER_LIMIT = 2000;
+const HARD_TOTAL_LIMIT = 10000;
+
+function effectiveLimits(settings) {
+	const perUser = Number(settings?.activityPerUser) || 0;
+	const total = Number(settings?.activityTotal) || 0;
+	return {
+		perUserLimit: perUser > 0 ? Math.min(perUser, HARD_PER_USER_LIMIT) : HARD_PER_USER_LIMIT,
+		totalLimit: total > 0 ? Math.min(total, HARD_TOTAL_LIMIT) : HARD_TOTAL_LIMIT,
+	};
+}
+
 function load() {
 	try {
 		fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -98,19 +112,15 @@ export function recordActivity(username, { url, query, game, gameId } = {}) {
 	}
 	entries.push(entry);
 
-	// 0 = sin límite: el historial no se recorta nunca.
-	const perUserLimit = Number(settings.activityPerUser) || 0;
-	const totalLimit = Number(settings.activityTotal) || 0;
-	if (perUserLimit > 0) {
-		let count = 0;
-		for (let i = entries.length - 1; i >= 0; i--) {
-			if (entries[i].username === username) {
-				count++;
-				if (count > perUserLimit) entries.splice(i, 1);
-			}
+	const { perUserLimit, totalLimit } = effectiveLimits(settings);
+	let count = 0;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		if (entries[i].username === username) {
+			count++;
+			if (count > perUserLimit) entries.splice(i, 1);
 		}
 	}
-	if (totalLimit > 0 && entries.length > totalLimit) {
+	if (entries.length > totalLimit) {
 		entries.splice(0, entries.length - totalLimit);
 	}
 
@@ -118,23 +128,20 @@ export function recordActivity(username, { url, query, game, gameId } = {}) {
 }
 
 export function trimActivity() {
-	const settings = getSettings();
-	const perUserLimit = Number(settings.activityPerUser) || 0;
-	const totalLimit = Number(settings.activityTotal) || 0;
-	if (perUserLimit <= 0 && totalLimit <= 0) return;
+	const { perUserLimit, totalLimit } = effectiveLimits(getSettings());
+	const before = entries.length;
 	const perUser = new Map();
 	const kept = [];
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
-		if (perUserLimit > 0) {
-			const count = (perUser.get(entry.username) || 0) + 1;
-			if (count > perUserLimit) continue;
-			perUser.set(entry.username, count);
-		}
+		const count = (perUser.get(entry.username) || 0) + 1;
+		if (count > perUserLimit) continue;
+		perUser.set(entry.username, count);
 		kept.push(entry);
 	}
 	entries = kept.reverse();
-	if (totalLimit > 0) entries = entries.slice(-totalLimit);
+	entries = entries.slice(-totalLimit);
+	if (entries.length === before) return;
 	dirty = true;
 	saveNow();
 }
@@ -310,3 +317,4 @@ function ensureActivityIds() {
 }
 
 ensureActivityIds();
+trimActivity();

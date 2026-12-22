@@ -175,13 +175,31 @@ export function parseSyncedLyrics(value) {
 	return parseLrc(text);
 }
 
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
+async function readBodyWithLimit(response, maxBytes = MAX_BODY_BYTES) {
+	const declared = Number(response.headers?.get?.("content-length") || 0);
+	if (declared > maxBytes) throw new Error("respuesta demasiado grande");
+	if (!response.body) throw new Error("sin cuerpo");
+	const chunks = [];
+	let total = 0;
+	for await (const chunk of response.body) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > maxBytes) throw new Error("respuesta demasiado grande");
+		chunks.push(buf);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+
 async function fetchJson(url, timeout = 4000) {
 	const response = await fetch(url, {
 		headers: { Accept: "application/json", "User-Agent": USER_AGENT },
 		signal: AbortSignal.timeout(timeout),
 	});
 	if (!response.ok) return null;
-	return response.json();
+	const text = await readBodyWithLimit(response);
+	return text ? JSON.parse(text) : null;
 }
 
 async function fetchText(url, accept, timeout = 4000) {
@@ -190,7 +208,7 @@ async function fetchText(url, accept, timeout = 4000) {
 		signal: AbortSignal.timeout(timeout),
 	});
 	if (!response.ok) return null;
-	return response.text();
+	return readBodyWithLimit(response);
 }
 
 function fromLrclibRecord(record) {

@@ -180,7 +180,8 @@ if [ "$KEEP_USERS" = "0" ]; then
 		fi
 	fi
 	[ "${#PASS}" -ge 8 ] || die "La contraseña debe tener al menos 8 caracteres."
-	ADMIN_JSON="$(node -e 'const [u,p]=process.argv.slice(1);console.log(JSON.stringify({[u]:{role:"admin",password:p}}))' "$ADMIN_USER" "$PASS")"
+	# La contraseña viaja por stdin, nunca como argumento del proceso.
+	ADMIN_JSON="$(printf '%s\n%s\n' "$ADMIN_USER" "$PASS" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const [u,p]=d.replace(/\n$/,"").split("\n");console.log(JSON.stringify({[u]:{role:"admin",password:p}}))})')"
 	if [ "$EUID" -eq 0 ] && [ "$RUN_USER" != "root" ]; then
 		sudo -u "$RUN_USER" env PROXY_INITIAL_USERS="$ADMIN_JSON" node --input-type=module -e 'await import("./auth.js")'
 	else
@@ -484,6 +485,17 @@ ExecStart=$(command -v node) $DIR/server.js
 Restart=always
 RestartSec=5
 UMask=0077
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

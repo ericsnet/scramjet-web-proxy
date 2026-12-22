@@ -1,8 +1,11 @@
 package net.eric.proxyworlds;
 
+import net.lax1dude.eaglercraft.backend.server.api.bukkit.event.EaglercraftLoginEvent;
+import net.lax1dude.eaglercraft.backend.server.api.bukkit.event.EaglercraftWebSocketOpenEvent;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -22,6 +25,7 @@ import org.bukkit.event.player.PlayerPortalEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerShearEntityEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.projectiles.ProjectileSource;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -38,13 +42,46 @@ public class WorldListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onWebSocketOpen(EaglercraftWebSocketOpenEvent event) {
+        if (!plugin.gatewayAuthorized(event.getRawHeader("X-Proxy-Gateway-Secret"))) {
+            plugin.getLogger().warning("WebSocket Mundos rechazado: secreto de gateway invalido o ausente.");
+            event.setCancelled(true);
+            event.getConnection().disconnect();
+            return;
+        }
+        String user = event.getRawHeader("X-Proxy-User");
+        if (user != null && user.length() > 0) {
+            event.getConnection().set(plugin.userKey(), user);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onEaglerLogin(EaglercraftLoginEvent event) {
+        String user = event.getLoginConnection().get(plugin.userKey());
+        String profile = event.getProfileUsername();
+        if (user == null || user.length() == 0 || profile == null || !user.equalsIgnoreCase(profile)) {
+            plugin.getLogger().warning("Login Mundos rechazado: identidad no verificada para " + profile);
+            event.setMessage("La identidad del proxy no coincide con el perfil. Entra desde el Proxy Web.");
+            event.setCancelled(true);
+            return;
+        }
+        plugin.setPendingUser(profile, user);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
+        String verified = plugin.takeVerifiedUser(event.getPlayer());
+        if (verified == null || !verified.equalsIgnoreCase(event.getPlayer().getName())) {
+            event.getPlayer().kickPlayer("La identidad del proxy no coincide con el perfil. Entra desde el Proxy Web.");
+            return;
+        }
         plugin.requestTeleport(event.getPlayer());
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        plugin.clearVerified(player.getUniqueId());
         plugin.clearPending(player.getUniqueId());
         World world = player.getWorld();
         if (worlds.isPrivate(world)) worlds.scheduleUnload(world);
@@ -142,8 +179,14 @@ public class WorldListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent event) {
         Entity damager = event.getDamager();
-        if (!(damager instanceof Player)) return;
-        Player player = (Player) damager;
+        Player player = null;
+        if (damager instanceof Player) {
+            player = (Player) damager;
+        } else if (damager instanceof Projectile) {
+            ProjectileSource shooter = ((Projectile) damager).getShooter();
+            if (shooter instanceof Player) player = (Player) shooter;
+        }
+        if (player == null) return;
         World world = event.getEntity().getWorld();
         if (!worlds.canBuild(player, world)) {
             event.setCancelled(true);
@@ -159,7 +202,11 @@ public class WorldListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
         if (event.getTo() == null || event.getFrom() == null) return;
+        World from = event.getFrom().getWorld();
         World to = event.getTo().getWorld();
+        if (to != null && from != null && from != to && worlds.isPrivate(from)) {
+            worlds.scheduleUnload(from);
+        }
         if (to == null || !worlds.isPrivate(to)) return;
         if (event.getFrom().getWorld() == to) return;
         UUID owner = worlds.ownerOf(to);

@@ -36,6 +36,26 @@ export function esc(value) {
 		.replaceAll("'", "&#39;");
 }
 
+function creatorNamesFromList(explicit) {
+	const names = new Set();
+	const items =
+		explicit instanceof Set || Array.isArray(explicit)
+			? [...explicit]
+			: explicit
+				? [explicit]
+				: [];
+	for (const item of items) {
+		const name = typeof item === "string" ? item : item?.username;
+		if (name) names.add(String(name).toLowerCase());
+	}
+	return names;
+}
+
+function hiddenCreatorNames(user, explicit) {
+	if (user?.role === "creator") return new Set();
+	return creatorNamesFromList(explicit);
+}
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ASSET_DIR = path.join(__dirname, "public");
@@ -1618,6 +1638,8 @@ ${
   </div>`
 			: `<p class="muted">Añade un segundo factor con una app de autenticación (Google Authenticator, Aegis, 1Password, etc.). No depende de ningún servicio externo.</p>
   <form method="post" action="/api/account/mfa/start">
+    <label for="mfa-start-current">Contraseña actual</label>
+    <input id="mfa-start-current" name="current" type="password" autocomplete="current-password" required>
     <button class="primary" type="submit">Activar MFA</button>
   </form>`
 	}
@@ -4569,9 +4591,11 @@ export function adminPage({
 	notice = "",
 	error = "",
 } = {}) {
+	const visibleUsers =
+		user.role === "creator" ? users : users.filter((entry) => entry.role !== "creator");
 	const groupMap = new Map(groups.map((group) => [group.id, group]));
 	const groupCounts = new Map();
-	for (const entry of users) {
+	for (const entry of visibleUsers) {
 		if (entry.group && groupMap.has(entry.group)) {
 			groupCounts.set(entry.group, (groupCounts.get(entry.group) || 0) + 1);
 		}
@@ -4621,7 +4645,7 @@ export function adminPage({
         ${canManage ? `<a class="small" href="/admin/groups/${encodeURIComponent(group.id)}#rules">Reglas</a>` : ""}
         ${
 				canManage
-					? `<form method="post" action="/api/admin/groups/${encodeURIComponent(group.id)}/delete" onsubmit="return confirm('¿Eliminar el grupo ${esc(group.name)}? Sus usuarios quedarán sin grupo.')">
+					? `<form method="post" action="/api/admin/groups/${encodeURIComponent(group.id)}/delete" onsubmit="return confirm('¿Eliminar este grupo? Sus usuarios quedarán sin grupo.')">
         <button class="small danger" type="submit">Eliminar</button>
       </form>`
 					: ""
@@ -4653,7 +4677,7 @@ export function adminPage({
 		[5, "V"],
 		[6, "S"],
 	];
-	const cards = users
+	const cards = visibleUsers
 		.map((u) => {
 			const self = u.username.toLowerCase() === user.username.toLowerCase();
 			const visits = counts[u.username] || 0;
@@ -4750,7 +4774,7 @@ export function adminPage({
 					: ""
 			}`;
 			const deleteForm = `<form method="post" action="/api/admin/users/${encodeURIComponent(u.username)}/delete"
-        onsubmit="return confirm('¿Eliminar el usuario ${esc(u.username)}?')">
+        onsubmit="return confirm('¿Eliminar este usuario?')">
         <button class="small danger" type="submit"${
 					self ? " disabled title='No puedes eliminarte a ti mismo'" : ""
 				}>Eliminar</button>
@@ -4849,7 +4873,7 @@ export function adminPage({
   <div class="actions">
     <a class="small" href="/admin/activity?user=${encodeURIComponent(u.username)}">Ver actividad</a>
     <a class="small" href="/admin/sessions?user=${encodeURIComponent(u.username)}">Ver sesiones</a>
-    <form method="post" action="/api/admin/users/${encodeURIComponent(u.username)}/logout" onsubmit="return confirm('¿Echar a ${esc(u.username)} ahora? Se cerrarán todas sus sesiones y pestañas inmediatamente.')">
+    <form method="post" action="/api/admin/users/${encodeURIComponent(u.username)}/logout" onsubmit="return confirm('¿Echar a este usuario ahora? Se cerrarán todas sus sesiones y pestañas inmediatamente.')">
       <button class="small danger" type="submit"${
 				self
 					? " disabled title='Usa Salir para cerrar tu propia sesión'"
@@ -4866,8 +4890,6 @@ export function adminPage({
 		})
 		.join("\n");
 
-	const visibleUsers =
-		user.role === "creator" ? users : users.filter((entry) => entry.role !== "creator");
 	const visibleGroupIds = new Set(groups.map((group) => group.id));
 	const rolesOf = (member) =>
 		Array.isArray(member.roles) && member.roles.length ? member.roles : [member.role];
@@ -4961,7 +4983,7 @@ ${adminTabs("users", user.role)}
 </div>
 
 <div class="card">
-  <h2>Usuarios (${users.length})</h2>
+  <h2>Usuarios (${visibleUsers.length})</h2>
   <p class="muted">Tarjetas de usuario. Pulsa una para desplegar toda su información y sus acciones.</p>
   <div class="users-grid">${cards}</div>
 </div>
@@ -5101,7 +5123,7 @@ ${adminTabs("activity", user.role)}
 			? `<form method="post" action="/api/admin/activity/clear" class="filter"
     onsubmit="return confirm('${
 			filter
-				? `¿Vaciar el historial de ${esc(filter)}?`
+				? `¿Vaciar el historial de este usuario?`
 				: viewerIsAdminOnly
 					? "¿Vaciar el historial de todos los usuarios? Se conservarán los historiales de administradores, del creador y el tuyo propio."
 					: "¿Vaciar todo el historial?"
@@ -5190,10 +5212,35 @@ ${adminTabs("sessions", user.role)}
 export function tokensPage({
 	user,
 	tokens = [],
+	users = [],
+	creatorUsernames = [],
 	currentSessionId = "",
 	notice = "",
 	error = "",
 } = {}) {
+	const viewerIsCreator = user?.role === "creator";
+	const roleByUsername = new Map();
+	for (const entry of Array.isArray(users) ? users : []) {
+		const name = String(entry?.username || "").toLowerCase();
+		if (!name) continue;
+		const listed = Array.isArray(entry.roles) ? entry.roles.map(String) : [];
+		const role =
+			entry.role || (listed.includes("creator") ? "creator" : listed[0] || "");
+		if (role) roleByUsername.set(name, role);
+	}
+	const hiddenCreators = hiddenCreatorNames(user, creatorUsernames);
+	for (const entry of Array.isArray(users) ? users : []) {
+		if (!viewerIsCreator && roleByUsername.get(String(entry?.username || "").toLowerCase()) === "creator") {
+			hiddenCreators.add(String(entry.username).toLowerCase());
+		}
+	}
+	const visibleTokens = (Array.isArray(tokens) ? tokens : []).filter((token) => {
+		if (viewerIsCreator) return true;
+		const username = String(token?.username || "").toLowerCase();
+		const role =
+			token?.role || token?.ownerRole || roleByUsername.get(username) || "";
+		return role !== "creator" && !hiddenCreators.has(username);
+	});
 	const STATUS_LABEL = {
 		active: "activo",
 		expired: "caducado",
@@ -5217,15 +5264,27 @@ export function tokensPage({
 		"token-revoked": "token revocado",
 		"token-expired": "token caducado",
 	};
-	const rows = tokens
+	const rows = visibleTokens
 		.map((token) => {
 			const status = String(token.status || "active");
 			const badge = status === "active" ? "current" : "blocked";
+			const ownerRole =
+				token.role ||
+				token.ownerRole ||
+				roleByUsername.get(String(token.username || "").toLowerCase()) ||
+				"";
+			const manageable =
+				viewerIsCreator ||
+				(ownerRole !== "" &&
+					ownerRole !== "creator" &&
+					canManageRole(user.role, ownerRole));
 			const action =
 				status === "active"
-					? `<form method="post" action="/api/admin/tokens/${encodeURIComponent(token.id)}/revoke" onsubmit="return confirm('¿Revocar este token y cerrar su sesión?')">
+					? manageable
+						? `<form method="post" action="/api/admin/tokens/${encodeURIComponent(token.id)}/revoke" onsubmit="return confirm('¿Revocar este token y cerrar su sesión?')">
       <button class="small danger" type="submit">Revocar</button>
     </form>`
+						: `<span class="muted">Sin permisos para revocar este token</span>`
 					: `<span class="muted">${esc(REASON_LABEL[token.reason] || token.reason || "")}</span>`;
 			return `<tr>
   <td><strong>${esc(token.username || "—")}</strong><br><span class="mono" title="${esc(token.id)}">${esc(String(token.id || "").slice(0, 10))}…</span></td>
@@ -5325,9 +5384,28 @@ export function securityPage({
 	quarantineAttempts = [],
 	includeDismissed = false,
 	userReview = null,
+	creatorUsernames = [],
 	notice = "",
 	error = "",
 } = {}) {
+	const hiddenCreators = hiddenCreatorNames(user, creatorUsernames);
+	const visibleAlerts = (Array.isArray(alerts) ? alerts : []).filter(
+		(alert) => !hiddenCreators.has(String(alert?.username || "").toLowerCase()),
+	);
+	const visibleBans = (Array.isArray(bans) ? bans : []).filter(
+		(ban) =>
+			!(
+				ban?.type === "user" &&
+				hiddenCreators.has(String(ban.value || ban.key || "").toLowerCase())
+			),
+	);
+	const visibleQuarantineAttempts = (
+		Array.isArray(quarantineAttempts) ? quarantineAttempts : []
+	).filter(
+		(entry) =>
+			!hiddenCreators.has(String(entry?.actor || "").toLowerCase()) &&
+			!hiddenCreators.has(String(entry?.target || "").toLowerCase()),
+	);
 	const renderAlertRows = (list) =>
 		list
 			.map((a) => {
@@ -5412,7 +5490,7 @@ export function securityPage({
 </tr>`;
 			})
 			.join("");
-	const banRows = bans
+	const banRows = visibleBans
 		.map(
 			(b) => `<tr>
   <td class="mono">${esc(b.value || b.key)}</td>
@@ -5428,18 +5506,18 @@ export function securityPage({
 </tr>`,
 		)
 		.join("");
-	const quarantineRows = quarantineAttempts
+	const quarantineRows = visibleQuarantineAttempts
 		.map(
 			(e) => `<tr><td class="mono">${esc(fmtDate(e.at))}</td><td><strong>${esc(e.actor)}</strong></td><td class="mono">${esc(e.target || "—")}</td><td>${esc(e.detail || "")}</td><td class="mono">${esc(e.ip || "—")}</td><td>${esc((e.userAgent || "").slice(0, 50))}</td></tr>`,
 		)
 		.join("");
 
-	const openAlerts = alerts.filter((a) => a.status === "open");
+	const openAlerts = visibleAlerts.filter((a) => a.status === "open");
 	const normalOpen = openAlerts.filter(isJevNormal);
 	const possibleOpen = openAlerts.filter((a) => !isJevNormal(a));
-	const allRows = renderAlertRows(alerts);
+	const allRows = renderAlertRows(visibleAlerts);
 	const possibleRows = renderAlertRows(
-		includeDismissed ? alerts : possibleOpen,
+		includeDismissed ? visibleAlerts : possibleOpen,
 	);
 	const normalRows = renderAlertRows(normalOpen);
 	const failureMessages = [
@@ -5509,7 +5587,7 @@ ${adminTabs("security", user.role)}
   ${failuresWarning}
   ${
 		includeDismissed
-			? `<h2>Todas las alertas (${alerts.length})</h2>
+			? `<h2>Todas las alertas (${visibleAlerts.length})</h2>
   <p class="muted">Incluye alertas abiertas y descartadas. Las abiertas se evalúan con Jev 1.14; las descartadas muestran su última evaluación guardada.</p>
   ${jevAlertTable(allRows, "No hay alertas de seguridad.")}`
 			: `<h2>Posibles ataques (${possibleOpen.length})</h2>
@@ -5528,7 +5606,7 @@ ${
 		: ""
 }
 <div class="card">
-  <h2>Bloqueos activos (${bans.length})</h2>
+  <h2>Bloqueos activos (${visibleBans.length})</h2>
   ${banRows ? `<div class="scroll"><table><thead><tr><th>Objetivo</th><th>Tipo</th><th>Categoría</th><th>Por</th><th>Motivo</th><th>Fecha</th><th></th></tr></thead><tbody>${banRows}</tbody></table></div>` : '<p class="empty">No hay bloqueos activos.</p>'}
 </div>
 <div class="card">
@@ -5543,9 +5621,22 @@ export function securityAlertPage({
 	user,
 	alert,
 	jevStatus = {},
+	creatorUsernames = [],
 	notice = "",
 	error = "",
 } = {}) {
+	if (
+		alert &&
+		hiddenCreatorNames(user, creatorUsernames).has(
+			String(alert.username || "").toLowerCase(),
+		)
+	) {
+		return shell(
+			"Seguridad · Administración",
+			`${adminTabs("security", user.role)}<div class="card"><h1>Alerta no encontrada</h1><p class="muted">Esa alerta no está disponible.</p><p><a class="small" href="/admin/security">Volver al escáner</a></p></div>`,
+			{ user, topbar: topbar(user) },
+		);
+	}
 	const events = Array.isArray(alert?.events) ? [...alert.events].reverse() : [];
 	const reasons = Array.isArray(alert?.reasons) ? alert.reasons : [];
 	const kind = alert?.kind === "bot" || alert?.bot
@@ -5819,13 +5910,17 @@ export function trafficPage({
 	snapshot = {},
 	sessions = 0,
 	security = {},
+	creatorUsernames = [],
 } = {}) {
+	const hiddenCreators = hiddenCreatorNames(user, creatorUsernames);
+	const isHiddenCreator = (name) =>
+		hiddenCreators.has(String(name || "").toLowerCase());
 	const http = snapshot.http || {};
 	const wisp = snapshot.wisp || {};
-	const recent = http.recent || [];
+	const recent = (http.recent || []).filter((entry) => !isHiddenCreator(entry?.user));
 	const hostRows = (wisp.hosts || []).slice(0, 15).map((h) => `<tr>
   <td class="mono">${esc(h.host)}</td><td>${esc(h.active)}</td><td>${esc(h.opened)}</td>
-  <td>${esc(fmtBytes(h.bytesOut || 0))}</td><td>${esc((h.users || []).slice(0, 3).join(", ") || "—")}</td>
+  <td>${esc(fmtBytes(h.bytesOut || 0))}</td><td>${esc((h.users || []).filter((name) => !isHiddenCreator(name)).slice(0, 3).join(", ") || "—")}</td>
 </tr>`).join("");
 	const requestRows = recent.slice(0, 20).map((r) => `<tr>
   <td class="mono">${esc((r.at || "").slice(11, 19))}</td>
@@ -5834,7 +5929,7 @@ export function trafficPage({
   <td>${esc(r.ms)} ms</td>
   <td>${esc(r.user || r.ip || "—")}</td>
 </tr>`).join("");
-	const streamRows = (wisp.streams || []).slice(0, 20).map((stream) => `<tr>
+	const streamRows = (wisp.streams || []).filter((stream) => !isHiddenCreator(stream?.username)).slice(0, 20).map((stream) => `<tr>
   <td class="mono">${esc(stream.host)}:${esc(stream.port)}</td>
   <td>${esc(stream.type)}</td><td>${esc(stream.username || "—")}</td>
   <td>${esc(fmtBytes((stream.bytesIn || 0) + (stream.bytesOut || 0)))}</td>
@@ -5969,9 +6064,17 @@ ${adminTabs("overview", user.role)}
 	return shell("Resumen · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
-export function monitorPage({ user, snapshot = {} } = {}) {
-	const users = Array.isArray(snapshot.users) ? snapshot.users : [];
-	const recent = Array.isArray(snapshot.recent) ? snapshot.recent : [];
+export function monitorPage({ user, snapshot = {}, creatorUsernames = [] } = {}) {
+	const hiddenCreators = hiddenCreatorNames(user, creatorUsernames);
+	const isHiddenCreator = (entry) =>
+		String(entry?.role || "").toLowerCase() === "creator" ||
+		hiddenCreators.has(String(entry?.username || "").toLowerCase());
+	const users = (Array.isArray(snapshot.users) ? snapshot.users : []).filter(
+		(entry) => user?.role === "creator" || !isHiddenCreator(entry),
+	);
+	const recent = (Array.isArray(snapshot.recent) ? snapshot.recent : []).filter(
+		(entry) => user?.role === "creator" || !isHiddenCreator(entry),
+	);
 	const stats = snapshot.stats || {};
 	const userCard = (entry) => {
 		const current = entry.current;

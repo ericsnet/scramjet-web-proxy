@@ -331,18 +331,23 @@ public class MyWorldCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (!(sender instanceof Player)) return Collections.emptyList();
         Player player = (Player) sender;
+        if (!player.hasPermission("proxyworlds.use")) return Collections.emptyList();
+        if (!plugin.isAuthenticated(player)) return Collections.emptyList();
         if (args.length == 1) {
             return filter(SUBCOMMANDS, args[0]);
         }
         String sub = args[0].toLowerCase();
         if (args.length == 2) {
-            if (sub.equals("join") || sub.equals("admin")) {
+            if (sub.equals("admin")) {
+                if (!player.hasPermission("proxyworlds.admin")) return Collections.emptyList();
+                return filter(Arrays.asList("list", "tp", "delete"), args[1]);
+            }
+            if (sub.equals("join")) {
                 List<String> names = new ArrayList<String>();
-                for (UUID owner : store.allOwners()) {
+                for (UUID owner : store.ownedWorlds(player.getUniqueId())) {
                     String name = store.ownerName(owner);
                     if (name != null) names.add(name);
                 }
-                for (Player online : Bukkit.getOnlinePlayers()) names.add(online.getName());
                 return filter(names, args[1]);
             }
             if (sub.equals("invite") || sub.equals("uninvite") || sub.equals("build")
@@ -355,6 +360,16 @@ public class MyWorldCommand implements CommandExecutor, TabCompleter {
         }
         if (args.length == 3 && (sub.equals("build") || sub.equals("offline"))) {
             return filter(Arrays.asList("on", "off"), args[2]);
+        }
+        if (args.length == 3 && sub.equals("admin")
+                && (args[1].equalsIgnoreCase("tp") || args[1].equalsIgnoreCase("delete"))) {
+            if (!player.hasPermission("proxyworlds.admin")) return Collections.emptyList();
+            List<String> names = new ArrayList<String>();
+            for (UUID owner : store.allOwners()) {
+                String name = store.ownerName(owner);
+                if (name != null) names.add(name);
+            }
+            return filter(names, args[2]);
         }
         return Collections.emptyList();
     }

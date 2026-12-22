@@ -232,8 +232,18 @@ public class WorldManager {
     }
 
     public void teleportToLobby(Player player) {
+        World from = player.getWorld();
         player.setGameMode(GameMode.ADVENTURE);
         player.teleport(lobby().getSpawnLocation());
+        if (isPrivate(from)) scheduleUnload(from);
+    }
+
+    public void unloadEmptyPrivateWorlds() {
+        for (World world : Bukkit.getWorlds()) {
+            if (isPrivate(world) && world.getPlayers().isEmpty()) {
+                scheduleUnload(world);
+            }
+        }
     }
 
     public boolean isOwnerOnline(UUID owner) {

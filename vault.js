@@ -135,4 +135,20 @@ export function deleteVault(username) {
 	return resetVault(username);
 }
 
+// Elimina bóvedas de cuentas que ya no existen (p. ej. tras restaurar una
+// copia): si no, un nombre recreado podría reclamar la bóveda antigua.
+export function pruneVaults(allowedUsernames) {
+	const allowed = new Set(
+		[...(allowedUsernames || [])].map((name) => String(name).toLowerCase()),
+	);
+	let removed = 0;
+	for (const name of Object.keys(db.vaults)) {
+		if (allowed.has(String(name).toLowerCase())) continue;
+		delete db.vaults[name];
+		removed++;
+	}
+	if (removed) save();
+	return removed;
+}
+
 load();

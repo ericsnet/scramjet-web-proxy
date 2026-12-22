@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { normalizeIp, preferredIp } from "./ip.js";
+import { isSecureRequest } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -19,6 +20,8 @@ const DISMISS_COOLDOWN_MS = 15 * 60 * 1000;
 const dismissCooldowns = new Map();
 const MAX_ALERT_EVENTS = 200;
 const MAX_TRACKER_EVENTS = 500;
+const MAX_TRACKERS = 5000;
+const MAX_API_PATHS = 16;
 
 let state = { alerts: [], banned: {}, logins: [] };
 let saveTimer = null;
@@ -215,8 +218,23 @@ function validDeviceCookie(raw) {
 	}
 }
 
+function pruneStaleTrackers(now = Date.now()) {
+	const cutoff = now - 30 * 60 * 1000;
+	for (const [ip, tracker] of trackers) {
+		if (tracker.lastSeen < cutoff) trackers.delete(ip);
+	}
+}
+
+function enforceTrackerCap() {
+	if (trackers.size <= MAX_TRACKERS) return;
+	pruneStaleTrackers();
+	if (trackers.size <= MAX_TRACKERS) return;
+	const oldest = [...trackers.entries()].sort((a, b) => a[1].lastSeen - b[1].lastSeen);
+	for (const [ip] of oldest.slice(0, trackers.size - MAX_TRACKERS)) trackers.delete(ip);
+}
+
 function deviceId(req, res) {
-	const secure = !!req.secure;
+	const secure = isSecureRequest(req);
 	const name = secure ? HOST_DEVICE_COOKIE : DEVICE_COOKIE;
 	const existing = validDeviceCookie(cookieValue(req, name));
 	if (existing) return existing;
@@ -288,11 +306,13 @@ function safePath(req) {
 	try {
 		const url = new URL(String(req.originalUrl || req.url || ""), "https://local.invalid");
 		for (const key of [...url.searchParams.keys()]) {
-			if (SENSITIVE_KEY.test(key) || key === "t") {
+			if (SENSITIVE_KEY.test(key) || key === "t" || key === "k") {
 				url.searchParams.set(key, "[redactado]");
 			}
 		}
-		return `${url.pathname}${url.search}`.slice(0, 300);
+		// Las rutas guardadas en alertas no conservan la query: puede llevar
+		// tokens (p. ej. `k` de Localify), invitaciones o términos de búsqueda.
+		return url.pathname.slice(0, 300);
 	} catch {
 		return String(req.path || "").slice(0, 300);
 	}
@@ -506,6 +526,7 @@ function observe(req, res) {
 	const now = Date.now();
 	let tracker = trackers.get(ip);
 	if (!tracker) {
+		enforceTrackerCap();
 		tracker = {
 			firstSeen: now,
 			lastSeen: now,
@@ -537,7 +558,9 @@ function observe(req, res) {
 	tracker.events = tracker.events
 		.filter((entry) => now - entry.at <= WINDOW_MS)
 		.slice(-MAX_TRACKER_EVENTS);
-	if ((req.path || "").startsWith("/api/")) tracker.apiPaths.add(req.path);
+	if ((req.path || "").startsWith("/api/") && tracker.apiPaths.size < MAX_API_PATHS) {
+		tracker.apiPaths.add(req.path);
+	}
 	const agent = String(req.headers["user-agent"] || "").slice(0, 200);
 	tracker.userAgents.set(agent, (tracker.userAgents.get(agent) || 0) + 1);
 	while (tracker.userAgents.size > 12) {
@@ -783,8 +806,6 @@ export function flushSecurity() {
 
 load();
 setInterval(() => {
-	const cutoff = Date.now() - 30 * 60 * 1000;
-	for (const [ip, tracker] of trackers) {
-		if (tracker.lastSeen < cutoff) trackers.delete(ip);
-	}
+	pruneStaleTrackers();
+	enforceTrackerCap();
 }, 5 * 60 * 1000).unref();

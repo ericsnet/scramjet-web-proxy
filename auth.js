@@ -145,6 +145,24 @@ export function flushUsers() {
 	save();
 }
 
+// Recarga inmediata desde disco (tras restaurar una copia) y cancela
+// cualquier guardado pendiente con el estado viejo.
+export function reloadUsersFromDisk() {
+	if (usersSaveTimer) {
+		clearTimeout(usersSaveTimer);
+		usersSaveTimer = null;
+	}
+	lastUsersCheck = 0;
+	usersMtime = 0;
+	try {
+		seedIfNeeded();
+		rebuildUserIndex();
+		usersMtime = fs.statSync(USERS_FILE).mtimeMs;
+	} catch (error) {
+		console.error("No se pudieron recargar los usuarios:", error.message);
+	}
+}
+
 function migrateUsers() {
 	let changed = false;
 	for (const user of Object.values(db.users)) {
@@ -390,8 +408,12 @@ export function countActiveAdmins() {
 	).length;
 }
 
+const RESERVED_USERNAMES = new Set(["__proto__", "constructor", "prototype"]);
+
 export function validateUsername(username) {
-	return /^[A-Za-z0-9._-]{3,32}$/.test(String(username || ""));
+	const name = String(username || "");
+	if (RESERVED_USERNAMES.has(name.toLowerCase())) return false;
+	return /^[A-Za-z0-9._-]{3,32}$/.test(name);
 }
 
 export function validatePassword(password) {
@@ -980,6 +1002,35 @@ export function destroyOtherSessions(username, keepToken) {
 	return removed;
 }
 
+// Consulta fresca de sesiones en disco para procesos separados (worker Wisp)
+// o tras restauraciones: una sesión revocada deja de existir en sessions.json.
+let sessionDiskCache = { mtimeMs: 0, entries: [] };
+export function activeSessionExists(username, sessionId) {
+	const wantedUser = String(username || "").toLowerCase();
+	const wantedId = String(sessionId || "");
+	if (!wantedUser || !wantedId) return false;
+	try {
+		const stat = fs.statSync(SESSIONS_FILE);
+		if (stat.mtimeMs !== sessionDiskCache.mtimeMs) {
+			const data = JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8"));
+			sessionDiskCache = {
+				mtimeMs: stat.mtimeMs,
+				entries: Array.isArray(data.sessions) ? data.sessions : [],
+			};
+		}
+	} catch {
+		return false;
+	}
+	const now = Date.now();
+	return sessionDiskCache.entries.some(
+		(entry) =>
+			entry &&
+			String(entry.id || "") === wantedId &&
+			String(entry.username || "").toLowerCase() === wantedUser &&
+			Number(entry.expires || 0) > now,
+	);
+}
+
 export function sessionsForUser(username) {
 	const now = Date.now();
 	return [...sessionKeysFor(username)]
@@ -1256,7 +1307,7 @@ loadAttempts();
 
 export function isRateLimited(username) {
 	const settings = getSettings();
-	const key = String(username || "").toLowerCase();
+	const key = String(username || "").toLowerCase().slice(0, 64);
 	const entry = loginAttempts.get(key);
 	if (!entry) return false;
 	if (entry.resetAt < Date.now()) {
@@ -1269,7 +1320,7 @@ export function isRateLimited(username) {
 
 export function recordFailedLogin(username) {
 	const settings = getSettings();
-	const key = String(username || "").toLowerCase();
+	const key = String(username || "").toLowerCase().slice(0, 64);
 	const entry = loginAttempts.get(key);
 	const windowMs = settings.lockoutMinutes * 60_000;
 	if (!entry || entry.resetAt < Date.now()) {
@@ -1347,8 +1398,71 @@ export function clearAccountIpFailures(ip, username) {
 }
 
 export function clearFailedLogins(username) {
-	loginAttempts.delete(String(username || "").toLowerCase());
+	loginAttempts.delete(String(username || "").toLowerCase().slice(0, 64));
 	scheduleAttemptsSave();
+}
+
+/* Intentos MFA: contador persistente por cuenta+IP, independiente de cada
+ * login pendiente. Un atacante con la contraseña no puede reiniciar el
+ * contador creando sesiones MFA nuevas. */
+const MFA_LIMIT = 5;
+const MFA_WINDOW_MS = 15 * 60 * 1000;
+
+function mfaAttemptKey(username, ip) {
+	return `${String(ip || "").slice(0, 64)}:${String(username || "").toLowerCase().slice(0, 64)}`;
+}
+
+export function isMfaRateLimited(username, ip) {
+	const entry = accountIpAttempts.get(`mfa:${mfaAttemptKey(username, ip)}`);
+	if (!entry) return false;
+	if (entry.resetAt < Date.now()) {
+		accountIpAttempts.delete(`mfa:${mfaAttemptKey(username, ip)}`);
+		scheduleAttemptsSave();
+		return false;
+	}
+	return entry.count >= MFA_LIMIT;
+}
+
+export function recordMfaFailure(username, ip) {
+	const key = `mfa:${mfaAttemptKey(username, ip)}`;
+	const entry = accountIpAttempts.get(key);
+	const now = Date.now();
+	if (!entry || entry.resetAt < now) {
+		accountIpAttempts.set(key, { count: 1, resetAt: now + MFA_WINDOW_MS });
+	} else {
+		entry.count += 1;
+	}
+	scheduleAttemptsSave();
+}
+
+export function clearMfaFailures(username, ip) {
+	accountIpAttempts.delete(`mfa:${mfaAttemptKey(username, ip)}`);
+	scheduleAttemptsSave();
+}
+
+/* Al reducir sessionHours, acorta las sesiones ya emitidas para que no
+ * conserven la duración antigua. */
+export function clampSessionsToHours(hours) {
+	const limitMs = Math.max(1, Number(hours) || 1) * 60 * 60 * 1000;
+	const now = Date.now();
+	let changed = false;
+	for (const [key, session] of [...sessions]) {
+		const created = new Date(session.createdAt).getTime();
+		if (!Number.isFinite(created)) continue;
+		const cap = Math.min(created + limitMs, session.absoluteExpires || Infinity);
+		if (session.expires > cap) {
+			if (cap <= now) {
+				sessions.delete(key);
+				unindexSession(key, session);
+				revokeSessionTokens(session.id, "settings");
+			} else {
+				session.expires = cap;
+			}
+			changed = true;
+		}
+	}
+	if (changed) scheduleSessionsSave();
+	return changed;
 }
 
 setInterval(() => {

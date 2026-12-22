@@ -29,6 +29,7 @@ function sign(body) {
 
 export function createWispToken({
 	username,
+	sessionId = "",
 	maxStreams = 64,
 	maxConnections = 6,
 	bandwidthKbps = 0,
@@ -37,6 +38,7 @@ export function createWispToken({
 	const payload = {
 		v: 1,
 		u: String(username || ""),
+		sid: String(sessionId || ""),
 		exp: Math.floor(Date.now() / 1000) + Math.max(60, Number(ttlSeconds) || 28800),
 		s: Math.max(1, Number(maxStreams) || 64),
 		c: Math.max(1, Number(maxConnections) || 6),

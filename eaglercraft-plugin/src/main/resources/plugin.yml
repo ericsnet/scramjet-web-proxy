@@ -3,6 +3,7 @@ main: net.eric.proxyworlds.ProxyPlayerWorlds
 version: ${project.version}
 author: Eric
 description: Mundos privados persistentes por jugador con invitados.
+depend: [EaglercraftXServer]
 commands:
   myworld:
     description: Gestiona tu mundo privado

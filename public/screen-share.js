@@ -122,6 +122,30 @@
 
 	/* --------------------------- Instantáneas HTML --------------------------- */
 
+	const SECRET_FIELD_PATTERN = /(pass|secret|token|credential|api[_-]?key|auth|session|mfa|totp|otp|pin)/i;
+
+	function isSecretField(field) {
+		if (!field) return false;
+		const tag = String(field.tagName || "").toUpperCase();
+		const type = String(field.type || "").toLowerCase();
+		if (type === "password") return true;
+		if (tag === "INPUT" && type === "hidden") return true;
+		const autocomplete = String(field.getAttribute?.("autocomplete") || field.autocomplete || "").toLowerCase();
+		if (autocomplete.includes("password")) return true;
+		const nameId = `${field.getAttribute?.("name") || field.name || ""} ${field.getAttribute?.("id") || field.id || ""}`;
+		return SECRET_FIELD_PATTERN.test(nameId);
+	}
+
+	function scrubSecretFields(root) {
+		try {
+			for (const field of root.querySelectorAll("input,textarea,select")) {
+				if (!isSecretField(field)) continue;
+				field.removeAttribute("value");
+				if (String(field.tagName || "").toUpperCase() === "TEXTAREA") field.textContent = "";
+			}
+		} catch {}
+	}
+
 	function syncFormValues(liveDoc, cloneRoot) {
 		try {
 			const liveFields = liveDoc.querySelectorAll("input,textarea,select");
@@ -131,6 +155,11 @@
 				const live = liveFields[i];
 				const clone = cloneFields[i];
 				if (!live || !clone) continue;
+				if (isSecretField(live) || isSecretField(clone)) {
+					clone.removeAttribute("value");
+					clone.textContent = "";
+					continue;
+				}
 				const tag = String(live.tagName || "").toUpperCase();
 				if (tag === "TEXTAREA") {
 					clone.textContent = live.value;
@@ -170,6 +199,7 @@
 		base.setAttribute("href", baseUrl || location.origin + "/");
 		head.prepend(base);
 		syncFormValues(doc, clone);
+		scrubSecretFields(clone);
 		const liveCanvases = doc.querySelectorAll("canvas");
 		const cloneCanvases = clone.querySelectorAll("canvas");
 		for (let i = 0; i < liveCanvases.length; i++) {

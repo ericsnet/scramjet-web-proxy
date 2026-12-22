@@ -18,6 +18,12 @@ public class RoleListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onWebSocketOpen(EaglercraftWebSocketOpenEvent event) {
+        if (!plugin.gatewayAuthorized(event.getRawHeader("X-Proxy-Gateway-Secret"))) {
+            plugin.getLogger().warning("WebSocket Eaglercraft rechazado: secreto de gateway invalido o ausente.");
+            event.setCancelled(true);
+            event.getConnection().disconnect();
+            return;
+        }
         String role = event.getRawHeader("X-Proxy-Role");
         String user = event.getRawHeader("X-Proxy-User");
         if (role != null || user != null) {
@@ -33,10 +39,19 @@ public class RoleListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onEaglerLogin(EaglercraftLoginEvent event) {
+        String user = event.getLoginConnection().get(plugin.userKey());
+        String profile = event.getProfileUsername();
+        if (user == null || user.length() == 0 || profile == null || !user.equalsIgnoreCase(profile)) {
+            plugin.getLogger().warning("Login Eaglercraft rechazado: identidad no verificada para " + profile);
+            event.setMessage("La identidad del proxy no coincide con el perfil. Entra desde el Proxy Web.");
+            event.setCancelled(true);
+            return;
+        }
         String role = event.getLoginConnection().get(plugin.roleKey());
         if (role == null) {
             plugin.getLogger().warning("Login Eaglercraft sin rol de proxy para " + event.getProfileUsername());
         }
+        plugin.setPendingUser(profile, user);
         plugin.setPendingRole(event.getProfileUsername(), role);
     }
 
@@ -64,6 +79,11 @@ public class RoleListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
+        String verified = plugin.takeVerifiedUser(event.getPlayer());
+        if (verified == null || !verified.equalsIgnoreCase(event.getPlayer().getName())) {
+            event.getPlayer().kickPlayer("La identidad del proxy no coincide con el perfil. Entra desde el Proxy Web.");
+            return;
+        }
         String role = plugin.takeRole(event.getPlayer());
         plugin.applyRole(event.getPlayer(), role);
     }

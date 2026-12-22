@@ -63,9 +63,9 @@ export function currentTotp(secret) {
 	return hotp(secret, Math.floor(Date.now() / 1000 / PERIOD));
 }
 
-export function verifyTotp(secret, code, window = 1) {
+function matchTotpCounter(secret, code, window = 1) {
 	const clean = normalizeCode(code);
-	if (!/^\d{6}$/.test(clean)) return false;
+	if (!/^\d{6}$/.test(clean)) return null;
 	const counter = Math.floor(Date.now() / 1000 / PERIOD);
 	for (let offset = -window; offset <= window; offset++) {
 		const expected = hotp(secret, counter + offset);
@@ -73,21 +73,48 @@ export function verifyTotp(secret, code, window = 1) {
 			expected.length === clean.length &&
 			crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(clean))
 		) {
-			return true;
+			return counter + offset;
 		}
 	}
-	return false;
+	return null;
 }
 
+export function verifyTotp(secret, code, window = 1) {
+	return matchTotpCounter(secret, code, window) !== null;
+}
+
+/* Formato nuevo: scrypt$<salt hex>$<hash hex> (con sal, coste de memoria).
+ * Se siguen aceptando los hashes sha256 antiguos al verificar para no
+ * invalidar los códigos ya emitidos; al regenerar se emiten solo nuevos. */
 function hashRecovery(code) {
-	return crypto.createHash("sha256").update(normalizeCode(code).toLowerCase()).digest("hex");
+	const salt = crypto.randomBytes(16);
+	const hash = crypto.scryptSync(normalizeCode(code).toLowerCase(), salt, 32);
+	return `scrypt$${salt.toString("hex")}$${hash.toString("hex")}`;
+}
+
+function recoveryMatches(stored, code) {
+	const normalized = normalizeCode(code).toLowerCase();
+	if (String(stored || "").startsWith("scrypt$")) {
+		const [, saltHex, hashHex] = String(stored).split("$");
+		if (!saltHex || !hashHex) return false;
+		try {
+			const expected = Buffer.from(hashHex, "hex");
+			const actual = crypto.scryptSync(normalized, Buffer.from(saltHex, "hex"), expected.length);
+			return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+		} catch {
+			return false;
+		}
+	}
+	const legacy = crypto.createHash("sha256").update(normalized).digest("hex");
+	return legacy === String(stored || "");
 }
 
 function generateRecoveryCodes(count = 8) {
 	const codes = [];
 	for (let i = 0; i < count; i++) {
-		const raw = crypto.randomBytes(5).toString("hex").toUpperCase();
-		codes.push(`${raw.slice(0, 5)}-${raw.slice(5)}`);
+		// 12 bytes = 96 bits de entropía (antes 40 bits).
+		const raw = crypto.randomBytes(12).toString("hex").toUpperCase();
+		codes.push(`${raw.slice(0, 12)}-${raw.slice(12)}`);
 	}
 	return codes;
 }
@@ -138,6 +165,7 @@ export function startEnrollment(username) {
 		recovery: existing?.recovery || [],
 		enabledAt: "",
 		lastUsedAt: "",
+		lastTotpCounter: 0,
 	});
 	return { secret, uri: otpauthUri(user.username, secret) };
 }
@@ -155,6 +183,7 @@ export function confirmEnrollment(username, code) {
 		recovery: codes.map((value) => ({ hash: hashRecovery(value), usedAt: null })),
 		enabledAt: new Date().toISOString(),
 		lastUsedAt: "",
+		lastTotpCounter: matchTotpCounter(mfa.pendingSecret, code) || 0,
 	});
 	return { codes };
 }
@@ -167,16 +196,21 @@ export function disableMfa(username) {
 export function verifySecondFactor(username, code) {
 	const mfa = getMfa(username);
 	if (!mfa?.enabled) return { error: "notenabled" };
-	if (verifyTotp(mfa.secret, code)) {
+	const matchedCounter = matchTotpCounter(mfa.secret, code);
+	if (matchedCounter !== null) {
+		// Un código TOTP ya usado no se acepta otra vez dentro de su ventana.
+		if (matchedCounter <= (Number(mfa.lastTotpCounter) || 0)) {
+			return { error: "invalid-code" };
+		}
+		mfa.lastTotpCounter = matchedCounter;
 		mfa.lastUsedAt = new Date().toISOString();
 		setMfa(username, mfa);
 		return { ok: true, method: "totp" };
 	}
 	const normalized = normalizeCode(code).toLowerCase();
 	if (normalized) {
-		const hash = hashRecovery(normalized);
 		const entry = (mfa.recovery || []).find(
-			(item) => !item.usedAt && item.hash === hash,
+			(item) => !item.usedAt && recoveryMatches(item.hash, normalized),
 		);
 		if (entry) {
 			entry.usedAt = new Date().toISOString();

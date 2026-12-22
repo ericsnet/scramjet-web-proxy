@@ -71,6 +71,19 @@ public class RoleCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
             String role = plugin.normalizeRole(args[2]);
+            int senderRank = sender instanceof Player
+                    ? ProxyRolesPlugin.roleRank(plugin.roleOf((Player) sender)) : 3;
+            String targetRole = plugin.roleOf(target);
+            if (senderRank < 3 && ("creator".equals(role)
+                    || "creator".equals(targetRole) || "admin".equals(targetRole))) {
+                sender.sendMessage(ChatColor.RED + "Solo el rol creator puede asignar creator o modificar a un admin/creator.");
+                return true;
+            }
+            if (senderRank < 3 && (senderRank <= ProxyRolesPlugin.roleRank(targetRole)
+                    || senderRank <= ProxyRolesPlugin.roleRank(role))) {
+                sender.sendMessage(ChatColor.RED + "Tu rol no supera al del jugador ni al rol asignado.");
+                return true;
+            }
             plugin.setManualRole(target.getUniqueId(), role);
             plugin.applyRole(target, role);
             sender.sendMessage(ChatColor.GREEN + "Rol de " + target.getName() + " cambiado a " + role + ".");

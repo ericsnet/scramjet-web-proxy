@@ -15,8 +15,12 @@ function password() {
 	}
 }
 
+const MIN_PACKET_SIZE = 10; // id + tipo + dos terminadores, sin cuerpo
+const MAX_PACKET_SIZE = 4 * 1024 * 1024;
+
 function packet(id, type, body) {
 	const payload = Buffer.from(String(body || ""), "utf8");
+	if (payload.length + MIN_PACKET_SIZE > MAX_PACKET_SIZE) throw new Error("packet-too-large");
 	const data = Buffer.alloc(4 + 4 + 4 + payload.length + 2);
 	data.writeInt32LE(payload.length + 10, 0);
 	data.writeInt32LE(id, 4);
@@ -29,12 +33,31 @@ function packet(id, type, body) {
 function readPacket(socket) {
 	return new Promise((resolve, reject) => {
 		let buffer = Buffer.alloc(0);
+		let settled = false;
+		const fail = (err) => {
+			if (settled) return;
+			settled = true;
+			socket.off("data", onData);
+			socket.off("error", onError);
+			reject(err);
+		};
 		const onData = (chunk) => {
 			buffer = Buffer.concat([buffer, chunk]);
+			if (buffer.length > MAX_PACKET_SIZE + 4) {
+				const err = new Error("packet-too-large");
+				err.code = "packet-too-large";
+				return fail(err);
+			}
 			if (buffer.length < 4) return;
 			const size = buffer.readInt32LE(0);
+			if (size < MIN_PACKET_SIZE || size > MAX_PACKET_SIZE) {
+				const err = new Error("packet-size");
+				err.code = "packet-size";
+				return fail(err);
+			}
 			if (buffer.length < size + 4) return;
 			const body = buffer.subarray(12, 4 + size - 2).toString("utf8");
+			settled = true;
 			socket.off("data", onData);
 			socket.off("error", onError);
 			resolve({ id: buffer.readInt32LE(4), type: buffer.readInt32LE(8), body });

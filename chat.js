@@ -6,8 +6,14 @@ import { fileURLToPath } from "node:url";
 import { getSettings } from "./settings.js";
 import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
 import { getUser } from "./auth.js";
-import { askSupportAi, classifySupportMessage } from "./support-ai.js";
-import { buildUserContext } from "./support-ai-context.js";
+import { askSupportAi, classifySupportMessage, reserveSupportAiRateLimit } from "./support-ai.js";
+import { buildDiagnosticUserContext } from "./support-ai-context.js";
+import {
+	cancelFriendRequest,
+	getFriendState,
+	rejectFriendRequest,
+	removeFriend,
+} from "./friends.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -36,6 +42,9 @@ const STAFF_CHANNELS = [
 ];
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_CHANNEL_MEMBERS = 50;
+const MAX_GROUP_CHANNELS_PER_USER = 20;
+const MAX_GROUP_CHANNELS_TOTAL = 500;
+const GROUP_CREATE_LIMIT_PER_HOUR = 10;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const SEARCH_LIMIT = 50;
 const REACTIONS = new Set(["👍", "❤️", "😂", "😮", "😢", "🔥"]);
@@ -64,6 +73,7 @@ let nextSeq = 1;
 let generation = 1;
 let revision = 1;
 let lastPost = new Map();
+let groupCreateTimes = new Map();
 let saveTimer = null;
 let dirty = false;
 
@@ -333,7 +343,7 @@ async function runSupportAi(
 		lastError: null,
 	});
 	const userContext =
-		buildUserContext(username, {
+		buildDiagnosticUserContext(username, {
 			tickets: listSupportTickets(username, 10),
 			support: {
 				path: (channel.support.history || []).map((item) => item.label),
@@ -342,6 +352,18 @@ async function runSupportAi(
 			},
 		}) || {};
 	try {
+		const reservation = reserveSupportAiRateLimit(
+			channel.id,
+			username,
+			settings.supportAiMaxPerHour,
+		);
+		if (!reservation.ok) {
+			const message =
+				reservation.reason === "slow"
+					? "Espera un momento antes de volver a consultar la IA."
+					: "Has hecho demasiadas consultas a la IA en la última hora.";
+			throw Object.assign(new Error(message), { code: reservation.reason });
+		}
 		const history = supportAiHistory(channel);
 		const classification = await classifySupportMessage({
 			text,
@@ -377,6 +399,7 @@ async function runSupportAi(
 			model: settings.supportAiModel,
 			timeoutMs: settings.supportAiTimeoutMs,
 			maxPerHour: settings.supportAiMaxPerHour,
+			rateLimitReserved: true,
 			classification,
 		});
 		const priorAssistant = state.messages.some((message) => message.role === "assistant");
@@ -1066,7 +1089,8 @@ function trimMessages() {
 			delete uploads[id];
 		}
 	}
-	return messages.length !== before;
+	const prunedChannels = pruneEmptyGroupChannels();
+	return messages.length !== before || prunedChannels;
 }
 
 function load() {
@@ -1473,6 +1497,27 @@ export function syncClassChannels(groups = []) {
 	return { channels: channels.filter((channel) => channel.type === "class").map((channel) => ({ ...channel })) };
 }
 
+function pruneEmptyGroupChannels() {
+	const withMessages = new Set(messages.map((message) => message.channelId));
+	const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+	let changed = false;
+	for (const channel of [...channels]) {
+		if (channel.type !== "group" || withMessages.has(channel.id)) continue;
+		const created = new Date(channel.createdAt || 0).getTime();
+		if (Number.isFinite(created) && created >= cutoff) continue;
+		channels = channels.filter((item) => item.id !== channel.id);
+		for (const value of Object.values(reads)) {
+			if (value && typeof value === "object") delete value[channel.id];
+		}
+		changed = true;
+	}
+	if (changed) {
+		dirty = true;
+		scheduleSave();
+	}
+	return changed;
+}
+
 export function createGroupChannel(username, name, members) {
 	const cleanName = String(name || "").trim().slice(0, 40);
 	if (cleanName.length < 2) return { error: "invalid-name" };
@@ -1486,6 +1531,22 @@ export function createGroupChannel(username, name, members) {
 	}
 	if (unique.size < 2) return { error: "invalid-members" };
 	if (unique.size > MAX_CHANNEL_MEMBERS) return { error: "too-many-members" };
+	pruneEmptyGroupChannels();
+	const now = Date.now();
+	const creatorKey = String(username || "").toLowerCase();
+	const createTimes = (groupCreateTimes.get(creatorKey) || []).filter(
+		(at) => now - at < 60 * 60 * 1000,
+	);
+	groupCreateTimes.set(creatorKey, createTimes);
+	if (createTimes.length >= GROUP_CREATE_LIMIT_PER_HOUR) return { error: "rate" };
+	const userGroups = channels.filter(
+		(channel) =>
+			channel.type === "group" &&
+			String(channel.createdBy || "").toLowerCase() === creatorKey,
+	).length;
+	if (userGroups >= MAX_GROUP_CHANNELS_PER_USER) return { error: "group-user-limit" };
+	const totalGroups = channels.filter((channel) => channel.type === "group").length;
+	if (totalGroups >= MAX_GROUP_CHANNELS_TOTAL) return { error: "group-limit" };
 	const channel = {
 		id: `g-${crypto.randomBytes(6).toString("hex")}`,
 		name: cleanName,
@@ -1495,6 +1556,8 @@ export function createGroupChannel(username, name, members) {
 		createdAt: new Date().toISOString(),
 	};
 	channels.push(channel);
+	createTimes.push(now);
+	groupCreateTimes.set(creatorKey, createTimes);
 	dirty = true;
 	saveNow();
 	return { channel };
@@ -1794,6 +1857,22 @@ function parseWaveform(value) {
 	return peaks.length >= 8 ? peaks : null;
 }
 
+function attachmentUsage() {
+	const byUser = new Map();
+	let total = 0;
+	const add = (owner, size) => {
+		const value = Math.max(0, Number(size) || 0);
+		total += value;
+		const key = String(owner || "").toLowerCase();
+		if (key) byUser.set(key, (byUser.get(key) || 0) + value);
+	};
+	for (const upload of Object.values(uploads)) add(upload.owner, upload.size);
+	for (const message of messages) {
+		if (message.attachment?.id) add(message.username, message.attachment.size);
+	}
+	return { total, byUser };
+}
+
 export async function saveChatUpload(
 	username,
 	buffer,
@@ -1825,14 +1904,9 @@ export async function saveChatUpload(
 	const settings = getSettings();
 	const maxTotal = Math.max(16, Number(settings.chatUploadMaxTotalMB) || 256) * 1024 * 1024;
 	const maxUser = Math.max(8, Number(settings.chatUploadMaxPerUserMB) || 50) * 1024 * 1024;
-	let totalBytes = 0;
-	let userBytes = 0;
-	for (const upload of Object.values(uploads)) {
-		const size = Math.max(0, Number(upload.size) || 0);
-		totalBytes += size;
-		if (String(upload.owner || "").toLowerCase() === String(username || "").toLowerCase()) userBytes += size;
-	}
-	if (totalBytes + buffer.length > maxTotal) return { error: "quota" };
+	const usage = attachmentUsage();
+	const userBytes = usage.byUser.get(String(username || "").toLowerCase()) || 0;
+	if (usage.total + buffer.length > maxTotal) return { error: "quota" };
 	if (userBytes + buffer.length > maxUser) return { error: "user_quota" };
 	try {
 		const stat = fs.statfsSync(DATA_DIR);
@@ -1853,6 +1927,11 @@ export async function saveChatUpload(
 	};
 	if (mime.startsWith("audio/") && seconds) upload.duration = seconds;
 	if (peaks) upload.waveform = peaks;
+	// Se registra la subida antes de parsear metadatos: los bytes ya cuentan
+	// en la cuota aunque el análisis tarde o falle.
+	uploads[id] = upload;
+	dirty = true;
+	scheduleSave();
 	if (mime.startsWith("audio/")) {
 		try {
 			const meta = await readSongFromBuffer(buffer, {
@@ -1862,14 +1941,13 @@ export async function saveChatUpload(
 			});
 			if (meta.title || meta.artist) {
 				upload.song = await enrichSongMetadata(meta, { lyrics: includeLyrics });
+				dirty = true;
+				scheduleSave();
 			}
 		} catch (err) {
 			console.error("[chat] no se pudo analizar la canción:", err.message);
 		}
 	}
-	uploads[id] = upload;
-	dirty = true;
-	scheduleSave();
 	return { upload };
 }
 
@@ -1941,18 +2019,61 @@ export function deleteChatMessage(id) {
 export function deleteChatMessagesByUser(username) {
 	const wanted = String(username || "").toLowerCase();
 	const before = messages.length;
+	// Canales de soporte propios: se cierran actualizando sus tickets.
+	for (const channel of [...channels]) {
+		if (
+			channel.type === "support" &&
+			String(channel.owner || "").toLowerCase() === wanted
+		) {
+			deleteSupportChannel(channel, { status: "closed" });
+		}
+	}
 	for (const message of messages) {
 		if (message.username.toLowerCase() === wanted) removeFile(message);
 	}
 	messages = messages.filter((message) => message.username.toLowerCase() !== wanted);
+	// Membresías en canales (DMs, grupos y clase): sin esto, una cuenta
+	// recreada con el mismo nombre heredaría conversaciones privadas.
+	for (const channel of channels) {
+		if (Array.isArray(channel.members)) {
+			channel.members = channel.members.filter(
+				(name) => String(name).toLowerCase() !== wanted,
+			);
+		}
+		if (Array.isArray(channel.staffOpenedBy)) {
+			channel.staffOpenedBy = channel.staffOpenedBy.filter(
+				(name) => String(name).toLowerCase() !== wanted,
+			);
+		}
+	}
+	for (const [owner, map] of Object.entries(aliases || {})) {
+		if (String(owner).toLowerCase() === wanted) {
+			delete aliases[owner];
+			continue;
+		}
+		for (const target of Object.keys(map || {})) {
+			if (String(target).toLowerCase() === wanted) delete map[target];
+		}
+	}
+	for (const [id, upload] of Object.entries(uploads || {})) {
+		if (String(upload.owner || "").toLowerCase() !== wanted) continue;
+		try {
+			fs.rmSync(path.join(UPLOAD_DIR, `${id}.bin`), { force: true });
+		} catch {}
+		delete uploads[id];
+	}
 	delete reads[wanted];
 	lastPost.delete(wanted);
-	if (messages.length !== before) {
-		generation += 1;
-		revision += 1;
-		dirty = true;
-		saveNow();
-	}
+	try {
+		const friendState = getFriendState(username);
+		for (const friend of friendState.friends || []) removeFriend(username, friend);
+		for (const name of friendState.incoming || []) rejectFriendRequest(username, name);
+		for (const name of friendState.outgoing || []) cancelFriendRequest(username, name);
+	} catch {}
+	generation += 1;
+	revision += 1;
+	dirty = true;
+	saveNow();
 	return before - messages.length;
 }
 

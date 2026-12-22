@@ -1063,7 +1063,7 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 				res.status(400).json({ error: "empty", sandbox: true });
 				return;
 			}
-			const channel = String(values.channel || "general");
+			const channel = String(values.channel || "general").slice(0, 64);
 			state.messages.push({
 				id: `m${Date.now().toString(36)}`,
 				channel,
@@ -1096,9 +1096,16 @@ async function handleSandbox(req, res, { user = {} } = {}) {
 				ciphertext: String(values.ciphertext || ""),
 				updatedAt: new Date().toISOString(),
 			};
+			if (entry.id.length > 64 || entry.iv.length > 32 || entry.ciphertext.length > 24 * 1024) {
+				res.status(400).json({ error: "invalid-entry", sandbox: true });
+				return;
+			}
 			const idx = entries.findIndex((item) => item.id === entry.id);
 			if (idx >= 0) entries[idx] = entry;
-			else entries.push(entry);
+			else if (entries.length >= 500) {
+				res.status(400).json({ error: "limit", sandbox: true });
+				return;
+			} else entries.push(entry);
 			res.status(201).json({ ok: true, sandbox: true, entry });
 			return;
 		}
