@@ -9449,9 +9449,9 @@ app.get("/admin/security", requireAdmin, async (req, res) => {
 	touchQuarantineView();
 	const rawAlerts = listSecurityAlerts({ includeDismissed });
 	const evaluated = await evaluateSecurityAlerts(rawAlerts);
-	const hiddenReviewUsers =
-		req.user.role === "creator" ? [] : [...creatorNameSet()];
-	const creatorHidden = req.user.role === "creator" ? null : creatorNameSet();
+	// El creator queda fuera de detecciones, alertas y clasificaciones Jev.
+	const creatorHidden = creatorNameSet();
+	const hiddenReviewUsers = [...creatorHidden];
 	const visibleAlerts = creatorHidden
 		? evaluated.alerts
 				.filter((alert) => !creatorHidden.has(String(alert.username || "").toLowerCase()))
@@ -9501,8 +9501,8 @@ app.get("/admin/security/review", requireAdmin, (req, res) => {
 	const { date, availableDates, day } = getUserReviewDay(
 		String(req.query.date || ""),
 	);
-	const hidden =
-		req.user.role === "creator" ? new Set() : creatorNameSet();
+	// El creator no se revisa ni aparece en la revisión con Jev.
+	const hidden = creatorNameSet();
 	if (day?.users) {
 		for (const name of Object.keys(day.users)) {
 			if (hidden.has(String(name).toLowerCase())) delete day.users[name];
@@ -9519,6 +9519,7 @@ app.get("/admin/security/review", requireAdmin, (req, res) => {
 		"missing-key": "Falta OPENCODE_API_KEY; no se pudo ejecutar la revisión.",
 		notfound: "Ese usuario no existe.",
 		"test-user": "Las cuentas de prueba no se revisan con Jev.",
+		"creator-excluded": "El creador no se revisa ni se clasifica con Jev.",
 		busy: "Ya se está revisando ese usuario.",
 		run: "No se pudo completar la revisión con Jev.",
 	};
@@ -9530,10 +9531,8 @@ app.get("/admin/security/review", requireAdmin, (req, res) => {
 			availableDates,
 			day,
 			status: getUserReviewStatus(),
-			users: hideCreatorData(
-				req,
-				listUsers().filter((entry) => !entry.testUser),
-				(entry) => entry.username,
+			users: listUsers().filter(
+				(entry) => !entry.testUser && entry.role !== "creator",
 			),
 			notice: notices[req.query.ok] || "",
 			error: errors[req.query.error] || "",
@@ -9560,7 +9559,8 @@ app.post("/api/admin/security/review/run", requireAdmin, sameOrigin, async (req,
 			result.error === "notfound" ||
 			result.error === "test-user" ||
 			result.error === "busy" ||
-			result.error === "forbidden"
+			result.error === "forbidden" ||
+			result.error === "creator-excluded"
 				? result.error
 				: "run";
 		if (result.error !== "missing-key") {

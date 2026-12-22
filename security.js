@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
 import { normalizeIp, preferredIp } from "./ip.js";
-import { isSecureRequest } from "./auth.js";
+import { getUser, isSecureRequest, listUsers } from "./auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -516,8 +516,41 @@ function upsertAlert(tracker, ip, score, reasons, req, res, bot) {
 	return alert;
 }
 
+function isCreatorRequest(req) {
+	if (!req?.user?.username) return false;
+	if (req.user.role === "creator") return true;
+	try {
+		return getUser(req.user.username)?.role === "creator";
+	} catch {
+		return false;
+	}
+}
+
+// El creator no se monitoriza ni genera alertas ni eventos de seguridad.
+function creatorUsernameSet() {
+	try {
+		return new Set(
+			listUsers()
+				.filter((entry) => entry.role === "creator")
+				.map((entry) => String(entry.username || "").toLowerCase()),
+		);
+	} catch {
+		return new Set();
+	}
+}
+
+function alertInvolvesCreator(alert, creators) {
+	const set = creators || creatorUsernameSet();
+	if (!set.size || !alert) return false;
+	if (set.has(String(alert.username || "").toLowerCase())) return true;
+	const events = Array.isArray(alert.events) ? alert.events : [];
+	const named = events.filter((event) => event?.username);
+	return named.length > 0 && named.every((event) => set.has(String(event.username).toLowerCase()));
+}
+
 function observe(req, res) {
 	if (req.user?.testUser || req._testUser) return;
+	if (isCreatorRequest(req)) return;
 	const ip = clientIp(req);
 	if (!ip) return;
 	if (SKIP_PATH.test(req.path || "")) return;
@@ -755,7 +788,9 @@ export function listSecurityLogins() {
 }
 
 export function listSecurityAlerts({ includeDismissed = false, limit = 200 } = {}) {
+	const creators = creatorUsernameSet();
 	return state.alerts
+		.filter((alert) => !alertInvolvesCreator(alert, creators))
 		.filter((alert) => includeDismissed || alert.status === "open")
 		.sort((a, b) => new Date(b.lastSeen) - new Date(a.lastSeen))
 		.slice(0, limit)
@@ -789,7 +824,10 @@ export function countOpenAlerts() {
 }
 
 export function securitySummary() {
-	const open = state.alerts.filter((alert) => alert.status === "open");
+	const creators = creatorUsernameSet();
+	const open = state.alerts.filter(
+		(alert) => alert.status === "open" && !alertInvolvesCreator(alert, creators),
+	);
 	return {
 		open: open.length,
 		bots: open.filter((alert) => alert.bot).length,

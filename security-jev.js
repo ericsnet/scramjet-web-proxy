@@ -612,10 +612,30 @@ export async function evaluateSecurityAlerts(alerts = [], options = {}) {
 
 	try {
 		const snapshot = createEvidenceSnapshot();
+		const creatorNames = new Set(
+			listUsers()
+				.filter((entry) => entry.role === "creator")
+				.map((entry) => String(entry.username || "").toLowerCase()),
+		);
+		const involvesCreator = (alert) => {
+			if (!alert || !creatorNames.size) return false;
+			if (creatorNames.has(String(alert.username || "").toLowerCase())) return true;
+			const events = Array.isArray(alert.events) ? alert.events : [];
+			const named = events.filter((event) => event?.username);
+			return (
+				named.length > 0 &&
+				named.every((event) => creatorNames.has(String(event.username).toLowerCase()))
+			);
+		};
 		for (let index = 0; index < list.length; index++) {
 			const alert = list[index];
 			if (!alert || typeof alert !== "object") {
 				result[index] = alert;
+				continue;
+			}
+			// El creator nunca se envía a Jev ni recibe clasificación.
+			if (involvesCreator(alert)) {
+				result[index] = { ...alert, jev: null };
 				continue;
 			}
 			const shouldEvaluate = alert.status === "open" || evaluateDismissed;
