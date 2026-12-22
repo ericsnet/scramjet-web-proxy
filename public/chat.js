@@ -492,22 +492,27 @@
 	const linkPreviewCache = new Map();
 	function makeLinkPreview(url) {
 		const card = document.createElement("div");
-		card.className = "chat-link-preview";
-		card.innerHTML = `<a class="chat-link-preview-url" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a><p class="chat-link-preview-title">Cargando vista previa…</p>`;
+		card.className = "chat-link-preview chat-link-preview--whatsapp";
+		card.innerHTML = `<p class="chat-link-preview-title">Cargando vista previa…</p>`;
 		fetch(`/api/chat/link-preview?url=${encodeURIComponent(url)}`)
 			.then((response) => response.json())
 			.then((data) => {
-				if (!data || data.error) return;
+				if (!data || data.error) {
+					card.innerHTML = `<a class="chat-link-preview-url" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a><p class="chat-link-preview-desc">No se pudo cargar la vista previa.</p>`;
+					return;
+				}
+				const openUrl = `/?go=${encodeURIComponent(data.url)}`;
 				card.innerHTML = `
 					${data.image ? `<img class="chat-link-preview-image" src="${escapeHtml(data.image)}" alt="" loading="lazy">` : ""}
 					<div class="chat-link-preview-body">
-						<a class="chat-link-preview-title" href="${escapeHtml(data.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(data.title || data.url)}</a>
+						<div class="chat-link-preview-site">${data.favicon ? `<img src="${escapeHtml(data.favicon)}" alt="" loading="lazy">` : ""}<span>${escapeHtml(data.siteName || data.url)}</span></div>
+						<a class="chat-link-preview-title" href="${escapeHtml(openUrl)}">${escapeHtml(data.title || data.url)}</a>
 						${data.description ? `<p class="chat-link-preview-desc">${escapeHtml(data.description)}</p>` : ""}
-						<a class="chat-link-preview-open" href="${escapeHtml(data.url)}" target="_blank" rel="noopener noreferrer">Abrir</a>
+						<a class="chat-link-preview-open" href="${escapeHtml(openUrl)}">Abrir en el proxy</a>
 					</div>`;
 			})
 			.catch(() => {
-				card.querySelector(".chat-link-preview-title")?.replaceWith(Object.assign(document.createElement("p"), { className: "chat-link-preview-desc", textContent: "No se pudo cargar la vista previa." }));
+				card.innerHTML = `<a class="chat-link-preview-url" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a><p class="chat-link-preview-desc">No se pudo cargar la vista previa.</p>`;
 			});
 		return card;
 	}

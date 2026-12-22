@@ -1562,6 +1562,18 @@ window.addEventListener("message", (event) => {
 const initialParams = new URL(location.href).searchParams;
 const goto = initialParams.get("goto");
 const gotoId = initialParams.get("gid") || goto;
+const goTarget = initialParams.get("go");
+if (goTarget) {
+	window.addEventListener(
+		"load",
+		() => {
+			try {
+				navigate(decodeURIComponent(goTarget));
+			} catch {}
+		},
+		{ once: true },
+	);
+}
 if (goto) {
 	history.replaceState(null, "", location.pathname);
 	let alreadyOpened = false;
