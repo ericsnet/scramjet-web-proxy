@@ -449,6 +449,7 @@ export function createUser(username, password, role, { testUser = false } = {}) 
 		group: "",
 		groupOnboarded: false,
 		groupRules: true,
+		plan: "free",
 		shortcuts: [],
 		testUser: !!testUser,
 	};
@@ -1165,6 +1166,7 @@ export function getSession(req) {
 		username: user.username,
 		role: user.role,
 		roles: user.roles,
+		plan: user.plan || "free",
 		testUser: !!user.testUser,
 		icon: avatarInfo(user.username),
 		createdAt: session.createdAt,

@@ -1750,11 +1750,19 @@ function requireAuth(req, res, next) {
 			const originalSend = res.send.bind(res);
 			res.send = (body) => {
 				if (typeof body === "string" && body.includes("</body>")) {
+					const attr = (value) => String(value || "").replace(/[^a-zA-Z0-9_-]/g, "");
+					const adClient = attr(adsSettings.adsenseClient);
+					const adSlot = attr(adsSettings.adsenseSlot);
+					const adBody =
+						adClient && adSlot
+							? `<ins class="adsbygoogle" style="display:block;min-height:250px" data-ad-client="${adClient}" data-ad-slot="${adSlot}" data-ad-format="auto" data-full-width-responsive="true"></ins>
+    <script>(adsbygoogle=window.adsbygoogle||[]).push({});</script>`
+							: `<p style="margin:0 0 12px;opacity:.85">Este es un anuncio. Puedes cerrarlo y seguir navegando.</p>`;
 					const adHtml = `<div id="ad-popup" style="position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55);z-index:9999">
-  <div style="max-width:420px;width:90%;background:#111;color:#fff;padding:18px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.4)">
+  <div style="max-width:520px;width:92%;background:#111;color:#fff;padding:18px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.4)">
     <h3 style="margin:0 0 8px">Publicidad</h3>
-    <p style="margin:0 0 12px;opacity:.85">Este es un anuncio. Puedes cerrarlo y seguir navegando.</p>
-    <div style="display:flex;gap:8px;justify-content:flex-end">
+    ${adBody}
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
       <a href="/planes" style="color:#9cf;text-decoration:none">Quitar anuncios con Pro</a>
       <button onclick="document.getElementById('ad-popup').remove()" style="padding:6px 10px;border-radius:8px;border:0;background:#333;color:#fff;cursor:pointer">Cerrar</button>
     </div>
@@ -10574,6 +10582,8 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		adsEnabled: flag("adsEnabled"),
 		blockAds: flag("blockAds"),
 		adsEveryNPages: req.body.adsEveryNPages,
+		adsenseClient: req.body.adsenseClient,
+		adsenseSlot: req.body.adsenseSlot,
 		proxyAllowStaffBrowsing: flag("proxyAllowStaffBrowsing"),
 		requireMfaForStaff: flag("requireMfaForStaff"),
 		revision: req.body.revision,

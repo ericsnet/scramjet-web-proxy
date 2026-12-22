@@ -93,6 +93,8 @@ export const DEFAULTS = Object.freeze({
 	proxyAllowStaffBrowsing: false,
 	adsEnabled: true,
 	adsEveryNPages: 10,
+	adsenseClient: "",
+	adsenseSlot: "",
 	revision: "",
 });
 
@@ -248,6 +250,16 @@ function normalize(input, silent = false) {
 			input.quarantineMode === true ||
 			input.quarantineMode === "1" ||
 			input.quarantineMode === "on";
+	}
+	if (input.adsenseClient !== undefined) {
+		const value = String(input.adsenseClient).trim();
+		if (value.length > 80) errors.push("El ID de AdSense es demasiado largo.");
+		else next.adsenseClient = value;
+	}
+	if (input.adsenseSlot !== undefined) {
+		const value = String(input.adsenseSlot).trim();
+		if (value.length > 80) errors.push("El slot de AdSense es demasiado largo.");
+		else next.adsenseSlot = value;
 	}
 	if (input.quarantineMessage !== undefined) {
 		const value = String(input.quarantineMessage).trim();

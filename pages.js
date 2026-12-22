@@ -228,6 +228,14 @@ function shell(title, body, { topbar = "", chatFab = true, wide = false, full = 
 	const bodyClass = `app-body${topbar ? "" : " auth-shell"}${full ? " layout-chat chat-body" : ""}`;
 	const usageOn = !!topbar && !!user && getSettings().usageAnalytics !== false && !user.usageOptOut;
 	const readOnly = sharedDataReadOnly();
+	const adsSettings = getSettings();
+	const adsIsPro =
+		user &&
+		(String(user.plan || "free") === "pro" ||
+			["admin", "creator"].includes(String(user.role || "")));
+	const adsClient = String(adsSettings.adsenseClient || "").trim();
+	const adsSlot = String(adsSettings.adsenseSlot || "").trim();
+	const adsenseOn = adsSettings.adsEnabled !== false && !!user && !adsIsPro && !!adsClient && !!adsSlot;
 	return `<!doctype html>
 <html lang="es">
 <head>
@@ -278,9 +286,11 @@ ${topbar ? `<script src="${asset("session-guard.js")}" defer></script><script sr
 <script type="module" src="${asset("form-errors.js")}"></script>
 ${usageOn ? `<script src="${asset("usage.js")}" defer></script>` : ""}
 ${topbar && !full ? '<script src="/vendor/gsap.min.js" defer></script><script src="/admin-motion.js" defer></script>' : ""}
+${adsenseOn ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsClient)}" crossorigin="anonymous"></script>` : ""}
 </head>
 <body class="${bodyClass}" data-usage-enabled="${usageOn ? "1" : "0"}">
 ${readOnly ? '<div class="readonly-banner" role="status"><strong>Modo solo lectura</strong><span>El almacenamiento compartido no está disponible. Puedes consultar la web, pero no se guardarán mensajes, favoritos ni cambios.</span></div>' : ""}
+${adsenseOn ? `<div class="ad-banner" style="max-width:728px;margin:12px auto;text-align:center"><ins class="adsbygoogle" style="display:block" data-ad-client="${esc(adsClient)}" data-ad-slot="${esc(adsSlot)}" data-ad-format="auto" data-full-width-responsive="true"></ins><script>(adsbygoogle=window.adsbygoogle||[]).push({});</script></div>` : ""}
 <div id="page-progress" class="page-progress" hidden><i></i></div>
 ${topbar ? '<div class="app-glisse-surface" data-glisse-backdrop>' : ""}
 ${topbar}
@@ -6416,6 +6426,10 @@ ${adminTabs("settings")}
     <label class="check"><input type="checkbox" name="adsEnabled"${settings.adsEnabled !== false ? " checked" : ""}> Mostrar anuncios en la app (solo usuarios Free)</label>
     <label>Anuncios cada (páginas vistas)</label>
     <input type="number" name="adsEveryNPages" min="1" max="50" value="${esc(settings.adsEveryNPages ?? 10)}" style="width:120px">
+    <label>ID de cliente AdSense (ca-pub-…)</label>
+    <input name="adsenseClient" value="${esc(settings.adsenseClient || "")}" placeholder="ca-pub-1234567890123456">
+    <label>Slot de AdSense</label>
+    <input name="adsenseSlot" value="${esc(settings.adsenseSlot || "")}" placeholder="1234567890">
     <p class="hint">El límite de ancho de banda es por usuario y suma subida y bajada; ${esc(settings.proxyBandwidthPerUserKbps ?? 25000)} Kbps ≈ ${esc(Math.round((settings.proxyBandwidthPerUserKbps ?? 25000) / 1000))} Mbps (0 = sin límite). El vídeo de los CDN conocidos usa un cupo aparte para que las miniaturas no le quiten velocidad al reproductor. Un stream es una conexión de red de la web (imágenes, vídeo, juegos…). Si hay muchos usuarios, baja el ancho de banda o los streams antes que el búfer.</p>
     <p class="hint">La cuenta del creador queda fuera de estos límites: sin tope de ancho de banda, streams ni conexiones, aunque el grupo tenga reglas más bajas.</p>
     <p class="hint">Lista real de bloqueo: <b>${esc(adblock.count || 0)}</b> dominios${adblock.updatedAt ? ` · actualizada ${esc(fmtDate(adblock.updatedAt))}` : " · pendiente de descargar"}.</p>
