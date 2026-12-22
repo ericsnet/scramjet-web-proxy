@@ -705,6 +705,7 @@ wispLogging.set_level(
 const execFileAsync = promisify(execFile);
 
 const app = express();
+const adsPageViews = new Map(); // sessionId -> count
 // Confía en el proxy local y en redes privadas (p. ej. Caddy en Docker),
 // no en cualquier cabecera X-Forwarded-For de Internet.
 function isTrustedProxyAddress(address) {
@@ -1728,6 +1729,42 @@ function requireAuth(req, res, next) {
 		req.path.startsWith("/favicon");
 	if (req.method === "GET" && !req.path.startsWith("/api/") && !isAsset) {
 		res.append("Set-Cookie", sessionCookie(req, session.token, session.expires));
+	}
+	// Anuncios: solo en HTML, solo free (Pro sin anuncios), no bloques.
+	const userRecord = getUser(session.username) || {};
+	const plan = String(userRecord.plan || session.plan || "free").toLowerCase();
+	const isProUser = plan === "pro" || isAdminRole(session.role);
+	const adsSettings = getSettings();
+	if (
+		adsSettings.adsEnabled !== false &&
+		!isProUser &&
+		(req.method === "GET" || req.method === "HEAD") &&
+		!req.path.startsWith("/api/") &&
+		!isAsset
+	) {
+		const counter = (adsPageViews.get(session.id) || 0) + 1;
+		adsPageViews.set(session.id, counter);
+		const threshold = Math.max(1, Number(adsSettings.adsEveryNPages) || 10);
+		const showAd = counter > 50 ? true : counter % threshold === 0;
+		if (showAd) {
+			const originalSend = res.send.bind(res);
+			res.send = (body) => {
+				if (typeof body === "string" && body.includes("</body>")) {
+					const adHtml = `<div id="ad-popup" style="position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55);z-index:9999">
+  <div style="max-width:420px;width:90%;background:#111;color:#fff;padding:18px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.4)">
+    <h3 style="margin:0 0 8px">Publicidad</h3>
+    <p style="margin:0 0 12px;opacity:.85">Este es un anuncio. Puedes cerrarlo y seguir navegando.</p>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <a href="/planes" style="color:#9cf;text-decoration:none">Quitar anuncios con Pro</a>
+      <button onclick="document.getElementById('ad-popup').remove()" style="padding:6px 10px;border-radius:8px;border:0;background:#333;color:#fff;cursor:pointer">Cerrar</button>
+    </div>
+  </div>
+</div>`;
+					body = body.replace("</body>", `${adHtml}</body>`);
+				}
+				return originalSend(body);
+			};
+		}
 	}
 	next();
 }
@@ -10534,7 +10571,9 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		proxyMaxStreamsPerUser: req.body.proxyMaxStreamsPerUser,
 		proxyMaxConnectionsPerUser: req.body.proxyMaxConnectionsPerUser,
 		proxyWispBufferMB: req.body.proxyWispBufferMB,
+		adsEnabled: flag("adsEnabled"),
 		blockAds: flag("blockAds"),
+		adsEveryNPages: req.body.adsEveryNPages,
 		proxyAllowStaffBrowsing: flag("proxyAllowStaffBrowsing"),
 		requireMfaForStaff: flag("requireMfaForStaff"),
 		revision: req.body.revision,

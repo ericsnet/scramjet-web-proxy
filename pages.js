@@ -6413,6 +6413,9 @@ ${adminTabs("settings")}
       </div>
     </div>
     <label class="check"><input type="checkbox" name="blockAds"${settings.blockAds ? " checked" : ""}> Bloquear anuncios y rastreadores (mejora Poki y webs con mucha publicidad)</label>
+    <label class="check"><input type="checkbox" name="adsEnabled"${settings.adsEnabled !== false ? " checked" : ""}> Mostrar anuncios en la app (solo usuarios Free)</label>
+    <label>Anuncios cada (páginas vistas)</label>
+    <input type="number" name="adsEveryNPages" min="1" max="50" value="${esc(settings.adsEveryNPages ?? 10)}" style="width:120px">
     <p class="hint">El límite de ancho de banda es por usuario y suma subida y bajada; ${esc(settings.proxyBandwidthPerUserKbps ?? 25000)} Kbps ≈ ${esc(Math.round((settings.proxyBandwidthPerUserKbps ?? 25000) / 1000))} Mbps (0 = sin límite). El vídeo de los CDN conocidos usa un cupo aparte para que las miniaturas no le quiten velocidad al reproductor. Un stream es una conexión de red de la web (imágenes, vídeo, juegos…). Si hay muchos usuarios, baja el ancho de banda o los streams antes que el búfer.</p>
     <p class="hint">La cuenta del creador queda fuera de estos límites: sin tope de ancho de banda, streams ni conexiones, aunque el grupo tenga reglas más bajas.</p>
     <p class="hint">Lista real de bloqueo: <b>${esc(adblock.count || 0)}</b> dominios${adblock.updatedAt ? ` · actualizada ${esc(fmtDate(adblock.updatedAt))}` : " · pendiente de descargar"}.</p>

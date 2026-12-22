@@ -91,6 +91,8 @@ export const DEFAULTS = Object.freeze({
 	metricsToken: "",
 	allowUserHistoryClear: false,
 	proxyAllowStaffBrowsing: false,
+	adsEnabled: true,
+	adsEveryNPages: 10,
 	revision: "",
 });
 
@@ -118,6 +120,7 @@ const LIMITS = {
 	proxyMaxStreamsPerUser: [8, 128],
 	proxyMaxConnectionsPerUser: [1, 10],
 	proxyWispBufferMB: [1, 32],
+	adsEveryNPages: [1, 50],
 };
 
 let settings = { ...DEFAULTS, quickLinks: DEFAULTS.quickLinks.map((l) => ({ ...l })) };
