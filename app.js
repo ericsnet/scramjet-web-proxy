@@ -125,6 +125,7 @@ import {
 	userReviewPage,
 	trafficPage,
 	monitorPage,
+	minecraftPage,
 	settingsPage,
 	auditPage,
 	systemPage,
@@ -326,7 +327,7 @@ import {
 } from "./usage.js";
 import { listTemplates, addTemplate, deleteTemplate } from "./templates.js";
 import { listSchedules, addSchedule, deleteSchedule, activeJob } from "./schedules.js";
-import { rconBroadcast, rconTitle, rconPrivate } from "./rcon.js";
+import { rconBroadcast, rconTitle, rconPrivate, rconCommand } from "./rcon.js";
 import {
 	getVault,
 	initVault,
@@ -4107,6 +4108,45 @@ app.get("/api/beachroad/snapshot", (req, res) => {
 
 const linkPreviewCache = new Map();
 
+function runRemoteMcLog(args) {
+	return new Promise((resolve) => {
+		const safeArgs = args.map((value) => String(value || "").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 64));
+		execFile(
+			"ssh",
+			["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "ericsf@192.168.1.250", "python3", "/home/ericsf/mc-log.py", ...safeArgs],
+			{ timeout: 10000 },
+			(err, stdout) => {
+				if (err) return resolve({ error: String(err.message || err).slice(0, 200) });
+				try {
+					resolve(JSON.parse(String(stdout || "[]")));
+				} catch {
+					resolve({ error: "parse", raw: String(stdout || "").slice(0, 500) });
+				}
+			},
+		);
+	});
+}
+
+async function minecraftStatus() {
+	const [tps, list] = await Promise.all([rconCommand("tps"), rconCommand("list")]);
+	return {
+		tps: String(tps?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim(),
+		players: String(list?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim(),
+	};
+}
+
+function stripLocation(rows) {
+	if (!Array.isArray(rows)) return rows;
+	return rows.map((row) => {
+		const out = { ...row };
+		delete out.x;
+		delete out.y;
+		delete out.z;
+		delete out.wid;
+		return out;
+	});
+}
+
 app.get("/api/chat/link-preview", requireAuth, async (req, res) => {
 	const raw = String(req.query.url || "").trim();
 	let parsed;
@@ -4156,6 +4196,7 @@ app.get("/api/chat/link-preview", requireAuth, async (req, res) => {
 			description,
 			image,
 			favicon,
+			siteName: parsed.hostname.replace(/^www\./, ""),
 		};
 		linkPreviewCache.set(key, { at: Date.now(), data });
 		if (linkPreviewCache.size > 500) {
@@ -9307,6 +9348,9 @@ function adminOverviewData(req) {
 		},
 		actions: [
 			{ label: "Vigilancia en vivo", detail: "Ver qué están haciendo ahora", href: "/admin/monitor", icon: "👁" },
+			...(req.user.role === "creator"
+				? [{ label: "Vigilancia Minecraft", detail: "Logs y actividad del servidor", href: "/admin/minecraft", icon: "⛏" }]
+				: []),
 			{ label: "Gestionar usuarios", detail: "Roles, bloqueos y permisos", href: "/admin", icon: "👥" },
 			{ label: "Revisar seguridad", detail: `${security.open || 0} alertas abiertas`, href: "/admin/security", icon: "🛡" },
 			...(req.user.role === "creator"
@@ -9539,6 +9583,38 @@ app.post("/api/admin/tokens/:id/revoke", requireAdmin, sameOrigin, (req, res) =>
 		userAgent: clientUa(req),
 	});
 	res.redirect(303, "/admin/tokens?ok=revoked");
+});
+
+app.get("/admin/minecraft", requireCreator, async (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(minecraftPage({ user: req.user }));
+});
+
+app.get("/api/admin/minecraft/data", requireCreator, async (req, res) => {
+	const user = String(req.query.user || "").trim().replace(/[^A-Za-z0-9_]/g, "").slice(0, 32);
+	const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+	const status = await minecraftStatus();
+	const users = await runRemoteMcLog(["users"]);
+	let blocks = [];
+	let chat = [];
+	let commands = [];
+	let sessions = [];
+	let containers = [];
+	if (user) {
+		const [b, c, cmd, s, cont] = await Promise.all([
+			runRemoteMcLog(["blocks", user, String(limit)]),
+			runRemoteMcLog(["chat", user, String(limit)]),
+			runRemoteMcLog(["commands", user, String(limit)]),
+			runRemoteMcLog(["sessions", user, String(limit)]),
+			runRemoteMcLog(["containers", user, String(limit)]),
+		]);
+		blocks = Array.isArray(b) ? stripLocation(b) : b;
+		chat = Array.isArray(c) ? c : c;
+		commands = Array.isArray(cmd) ? cmd : cmd;
+		sessions = Array.isArray(s) ? stripLocation(s) : s;
+		containers = Array.isArray(cont) ? stripLocation(cont) : cont;
+	}
+	res.json({ status, users, user, blocks, chat, commands, sessions, containers });
 });
 
 app.get("/admin/security", requireAdmin, async (req, res) => {
