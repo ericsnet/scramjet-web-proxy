@@ -434,6 +434,7 @@ function appSidebar(user) {
 		admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.shield));
 		admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
 		admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
+		if (isCreator) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.cpu));
 		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
 	}
 	if (isStaff) {

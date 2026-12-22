@@ -4129,10 +4129,13 @@ function runRemoteMcLog(args) {
 
 async function minecraftStatus() {
 	const [tps, list] = await Promise.all([rconCommand("tps"), rconCommand("list")]);
-	return {
-		tps: String(tps?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim(),
-		players: String(list?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim(),
-	};
+	const tpsText = String(tps?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim();
+	const listText = String(list?.body || "").replace(/\u00a7[0-9a-fk-or]/g, "").trim();
+	const tpsMatch = tpsText.match(/([0-9]+\.[0-9]+)/);
+	const playersMatch = listText.match(/Hay\s+(\d+)\s+jugadores de un m[aá]ximo de\s+(\d+)/i);
+	const tpsValue = tpsMatch ? tpsMatch[1] : tpsText;
+	const playersValue = playersMatch ? `${playersMatch[1]}/${playersMatch[2]}` : listText;
+	return { tps: tpsValue, players: playersValue };
 }
 
 function stripLocation(rows) {
