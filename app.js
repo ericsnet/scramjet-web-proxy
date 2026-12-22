@@ -1737,6 +1737,8 @@ function requireAuth(req, res, next) {
 	const adsSettings = getSettings();
 	if (
 		adsSettings.adsEnabled !== false &&
+		!!adsSettings.adsenseClient &&
+		!!adsSettings.adsenseSlot &&
 		!isProUser &&
 		(req.method === "GET" || req.method === "HEAD") &&
 		!req.path.startsWith("/api/") &&
