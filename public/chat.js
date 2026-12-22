@@ -517,12 +517,13 @@
 		card.className = "chat-localify-card";
 		card.innerHTML = `<p class="chat-link-preview-title">Cargando pista…</p>`;
 		request(`/api/localify/tracks/${encodeURIComponent(trackId)}`)
-			.then((track) => {
+			.then((data) => {
+				const track = data?.track;
 				if (!track || track.error) {
 					card.textContent = "Pista no disponible.";
 					return;
 				}
-				const cover = track.cover ? `/api/localify/tracks/${encodeURIComponent(track.id)}/cover` : "";
+				const cover = track.cover ? track.cover : "";
 				card.innerHTML = `
 					${cover ? `<img class="chat-localify-cover" src="${escapeHtml(cover)}" alt="" loading="lazy">` : ""}
 					<div class="chat-link-preview-body">
@@ -546,7 +547,7 @@
 	}
 
 	function enhanceMessageContent(bubble, text) {
-		const urls = [...new Set(String(text || "").match(/https?:\/\/[^\s<]+/g) || [])];
+		const urls = [...new Set((String(text || "").match(/https?:\/\/[^\s<]+|(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<]*)?/gi) || []))].map((url) => (/^https?:\/\//i.test(url) ? url : `https://${url}`));
 		for (const url of urls.slice(0, 3)) {
 			bubble.appendChild(makeLinkPreview(url));
 		}
@@ -4092,6 +4093,17 @@
 			} catch (error) {
 				alert(error.message || "No se pudo cargar Localify.");
 			}
+		});
+	}
+	const shareLinkButton = document.getElementById("chat-share-link");
+	if (shareLinkButton) {
+		shareLinkButton.addEventListener("click", () => {
+			const url = window.prompt("Pega la URL:");
+			if (!url) return;
+			const input = document.getElementById("chat-input");
+			if (!input) return;
+			input.value = `${input.value ? `${input.value} ` : ""}${url.trim()} `;
+			input.focus();
 		});
 	}
 	window.addEventListener("pageshow", pinOnLoad);
