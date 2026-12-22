@@ -4747,3 +4747,57 @@ body.chat-body .chat-staff-context-dialog {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+
+/* ---------------- Chat · previews de enlaces y Localify ---------------- */
+.chat-link-preview,
+.chat-localify-card {
+	display: grid;
+	gap: 8px;
+	margin: 8px 0 4px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	max-width: 420px;
+}
+
+.chat-link-preview-image,
+.chat-localify-cover {
+	width: 100%;
+	max-height: 180px;
+	object-fit: cover;
+	border-radius: var(--r-sm);
+}
+
+.chat-link-preview-title {
+	font-weight: 700;
+	color: var(--text);
+	text-decoration: none;
+}
+
+.chat-link-preview-title:hover {
+	text-decoration: underline;
+}
+
+.chat-link-preview-desc {
+	color: var(--text-soft);
+	font-size: 13px;
+	margin: 0;
+}
+
+.chat-link-preview-url,
+.chat-link-preview-open {
+	color: var(--accent-strong);
+	font-size: 12px;
+	text-decoration: none;
+}
+
+.chat-link-preview-open {
+	display: inline-block;
+	margin-top: 4px;
+}
+
+.chat-localify-card audio {
+	width: 100%;
+	margin-top: 6px;
+}

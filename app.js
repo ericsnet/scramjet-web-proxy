@@ -4105,6 +4105,69 @@ app.get("/api/beachroad/snapshot", (req, res) => {
 	);
 });
 
+const linkPreviewCache = new Map();
+
+app.get("/api/chat/link-preview", requireAuth, async (req, res) => {
+	const raw = String(req.query.url || "").trim();
+	let parsed;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		return res.status(400).json({ error: "invalid-url" });
+	}
+	if (!/^https?:$/i.test(parsed.protocol)) {
+		return res.status(400).json({ error: "invalid-protocol" });
+	}
+	if (await isPrivateDestination(parsed.hostname)) {
+		return res.status(403).json({ error: "private-destination" });
+	}
+	const key = parsed.href;
+	const cached = linkPreviewCache.get(key);
+	if (cached && Date.now() - cached.at < 10 * 60 * 1000) {
+		return res.json(cached.data);
+	}
+	try {
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 5000);
+		const response = await fetch(parsed.href, {
+			signal: controller.signal,
+			headers: { "User-Agent": "ProxyWeb-LinkPreview/1.0", Accept: "text/html" },
+		});
+		clearTimeout(timer);
+		if (!response.ok) {
+			return res.status(502).json({ error: "fetch-failed" });
+		}
+		const text = (await response.text()).slice(0, 300000);
+		const titleMatch = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+		const descMatch =
+			text.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
+			text.match(/<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i) ||
+			text.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i);
+		const imageMatch =
+			text.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']*)["']/i) ||
+			text.match(/<meta[^>]+content=["']([^"']*)["'][^>]+property=["']og:image["']/i);
+		const title = (titleMatch ? titleMatch[1] : "").replace(/\s+/g, " ").trim().slice(0, 160);
+		const description = (descMatch ? descMatch[1] : "").replace(/\s+/g, " ").trim().slice(0, 240);
+		const image = imageMatch ? imageMatch[1].trim().slice(0, 500) : "";
+		const favicon = `${parsed.protocol}//${parsed.host}/favicon.ico`;
+		const data = {
+			url: parsed.href,
+			title: title || parsed.hostname,
+			description,
+			image,
+			favicon,
+		};
+		linkPreviewCache.set(key, { at: Date.now(), data });
+		if (linkPreviewCache.size > 500) {
+			const oldest = [...linkPreviewCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+			if (oldest) linkPreviewCache.delete(oldest[0]);
+		}
+		res.json(data);
+	} catch (error) {
+		res.status(502).json({ error: "preview-failed", message: String(error.message || error).slice(0, 120) });
+	}
+});
+
 app.get("/api/chat/presence", (req, res) => {
 	// getSession actualiza lastActiveAt solo con actividad real, no con el
 	// polling periódico del chat.

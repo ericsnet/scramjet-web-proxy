@@ -489,6 +489,77 @@
 		return link;
 	}
 
+	const linkPreviewCache = new Map();
+	function makeLinkPreview(url) {
+		const card = document.createElement("div");
+		card.className = "chat-link-preview";
+		card.innerHTML = `<a class="chat-link-preview-url" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a><p class="chat-link-preview-title">Cargando vista previa…</p>`;
+		fetch(`/api/chat/link-preview?url=${encodeURIComponent(url)}`)
+			.then((response) => response.json())
+			.then((data) => {
+				if (!data || data.error) return;
+				card.innerHTML = `
+					${data.image ? `<img class="chat-link-preview-image" src="${escapeHtml(data.image)}" alt="" loading="lazy">` : ""}
+					<div class="chat-link-preview-body">
+						<a class="chat-link-preview-title" href="${escapeHtml(data.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(data.title || data.url)}</a>
+						${data.description ? `<p class="chat-link-preview-desc">${escapeHtml(data.description)}</p>` : ""}
+						<a class="chat-link-preview-open" href="${escapeHtml(data.url)}" target="_blank" rel="noopener noreferrer">Abrir</a>
+					</div>`;
+			})
+			.catch(() => {
+				card.querySelector(".chat-link-preview-title")?.replaceWith(Object.assign(document.createElement("p"), { className: "chat-link-preview-desc", textContent: "No se pudo cargar la vista previa." }));
+			});
+		return card;
+	}
+
+	function makeLocalifyCard(trackId) {
+		const card = document.createElement("div");
+		card.className = "chat-localify-card";
+		card.innerHTML = `<p class="chat-link-preview-title">Cargando pista…</p>`;
+		request(`/api/localify/tracks/${encodeURIComponent(trackId)}`)
+			.then((track) => {
+				if (!track || track.error) {
+					card.textContent = "Pista no disponible.";
+					return;
+				}
+				const cover = track.cover ? `/api/localify/tracks/${encodeURIComponent(track.id)}/cover` : "";
+				card.innerHTML = `
+					${cover ? `<img class="chat-localify-cover" src="${escapeHtml(cover)}" alt="" loading="lazy">` : ""}
+					<div class="chat-link-preview-body">
+						<strong>${escapeHtml(track.title || "Pista")}</strong>
+						<p class="chat-link-preview-desc">${escapeHtml(track.artist || "")}</p>
+						<audio controls preload="none" src="/api/localify/tracks/${encodeURIComponent(track.id)}/stream"></audio>
+					</div>`;
+			})
+			.catch(() => {
+				card.textContent = "No se pudo cargar la pista.";
+			});
+		return card;
+	}
+
+	function escapeHtml(value) {
+		return String(value || "")
+			.replaceAll("&", "&amp;")
+			.replaceAll("<", "&lt;")
+			.replaceAll(">", "&gt;")
+			.replaceAll('"', "&quot;");
+	}
+
+	function enhanceMessageContent(bubble, text) {
+		const urls = [...new Set(String(text || "").match(/https?:\/\/[^\s<]+/g) || [])];
+		for (const url of urls.slice(0, 3)) {
+			bubble.appendChild(makeLinkPreview(url));
+		}
+		const localifyRegex = new RegExp("\\[\\[localify:([a-f0-9]+)\\]\\]", "g");
+		const localifyIds = [];
+		let localifyMatch;
+		while ((localifyMatch = localifyRegex.exec(String(text || ""))) !== null) localifyIds.push(localifyMatch[1]);
+		const uniqueLocalify = [...new Set(localifyIds)];
+		for (const trackId of uniqueLocalify.slice(0, 3)) {
+			bubble.appendChild(makeLocalifyCard(trackId));
+		}
+	}
+
 	let fileViewer = null;
 	let fileViewerBlob = "";
 	let fileViewerReturn = null;
@@ -1980,6 +2051,7 @@
 				}
 			}
 			bubble.appendChild(text);
+			enhanceMessageContent(bubble, message.text);
 		}
 		const staffReply = makeStaffReply(message);
 		if (staffReply) bubble.appendChild(staffReply);
@@ -3997,6 +4069,31 @@
 		if (stickToBottom) scrollBottom(true);
 	};
 	window.addEventListener("load", pinOnLoad, { once: true });
+	const shareTrackButton = document.getElementById("chat-share-track");
+	if (shareTrackButton) {
+		shareTrackButton.addEventListener("click", async () => {
+			try {
+				const data = await request("/api/localify/tracks");
+				const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+				if (!tracks.length) {
+					alert("No tienes pistas en Localify.");
+					return;
+				}
+				const list = tracks.slice(0, 25).map((track, index) => `${index + 1}. ${track.title || "Pista"} - ${track.artist || ""}`).join("\\n");
+				const choice = window.prompt(`Elige una pista para compartir:\\n${list}\\n\\nNúmero:`);
+				const index = Number(choice) - 1;
+				if (!Number.isInteger(index) || index < 0 || index >= Math.min(tracks.length, 25)) return;
+				const track = tracks[index];
+				const input = document.getElementById("chat-input");
+				if (!input) return;
+				const token = `[[localify:${track.id}]]`;
+				input.value = `${input.value ? `${input.value} ` : ""}${token} `;
+				input.focus();
+			} catch (error) {
+				alert(error.message || "No se pudo cargar Localify.");
+			}
+		});
+	}
 	window.addEventListener("pageshow", pinOnLoad);
 	window.visualViewport?.addEventListener("resize", pinOnLoad);
 	for (const delay of [0, 120, 400, 1000]) setTimeout(pinOnLoad, delay);
