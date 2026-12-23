@@ -3338,3 +3338,44 @@ dialog button.primary {
 	font-family: var(--font-mono);
 	font-size: 11px;
 }
+
+/* ---------------- Selector de responsable de ventas ---------------- */
+.shop-seller-cselect .cselect-menu {
+	padding: 6px;
+}
+
+.shop-seller-search {
+	width: 100%;
+	margin: 0 0 6px;
+}
+
+.shop-seller-options {
+	display: grid;
+	gap: 2px;
+	max-height: 240px;
+	overflow: auto;
+}
+
+.shop-seller-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 8px;
+}
+
+.shop-seller-option .chat-member-avatar {
+	width: 24px;
+	height: 24px;
+}
+
+.shop-seller-option .badge {
+	margin-left: auto;
+}
+
+.shop-seller-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}

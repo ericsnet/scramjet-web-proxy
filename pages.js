@@ -9034,11 +9034,24 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
     </select>
-    <label for="shop-seller">Responsable de ventas</label>
-    <select id="shop-seller" name="seller" required>
-      <option value="">Elige un responsable…</option>
-      ${users.map((entry) => `<option value="${esc(entry.username)}">${esc(entry.username)} · ${esc(roleLabel(entry.role))}</option>`).join("")}
-    </select>
+    <label>Responsable de ventas</label>
+    <div class="cselect shop-seller-cselect">
+      <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
+        <span class="cselect-label">Elige un responsable…</span>
+        <span class="cselect-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+      </button>
+      <div class="cselect-menu" role="listbox">
+        <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
+        <div class="shop-seller-options">
+          ${users.map((entry) => `<button type="button" class="cselect-option shop-seller-option" data-value="${esc(entry.username)}">
+            ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
+            <span class="shop-seller-name">${esc(entry.username)}</span>
+            <span class="badge">${esc(roleLabel(entry.role))}</span>
+          </button>`).join("")}
+        </div>
+      </div>
+      <input type="hidden" name="seller" class="shop-seller-value" required>
+    </div>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9046,7 +9059,52 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
-
+  <script>
+  (() => {
+    const form = document.querySelector('form[enctype="multipart/form-data"]');
+    if (!form) return;
+    const picker = form.querySelector(".shop-seller-cselect");
+    if (!picker) return;
+    const button = picker.querySelector(".cselect-button");
+    const label = picker.querySelector(".cselect-label");
+    const search = picker.querySelector(".shop-seller-search");
+    const value = picker.querySelector(".shop-seller-value");
+    const options = [...picker.querySelectorAll(".shop-seller-option")];
+    const setOpen = (open) => {
+      picker.classList.toggle("is-open", open);
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) setTimeout(() => search.focus(), 20);
+    };
+    button.addEventListener("click", () => setOpen(!picker.classList.contains("is-open")));
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      for (const option of options) {
+        const match = !q || option.dataset.value.toLowerCase().includes(q);
+        option.hidden = !match;
+        option.style.display = match ? "" : "none";
+      }
+    });
+    picker.querySelector(".shop-seller-options").addEventListener("click", (event) => {
+      const option = event.target.closest(".shop-seller-option");
+      if (!option) return;
+      value.value = option.dataset.value;
+      label.textContent = option.dataset.value;
+      setOpen(false);
+    });
+    document.addEventListener("click", (event) => {
+      if (!picker.contains(event.target)) setOpen(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") setOpen(false);
+    });
+    form.addEventListener("submit", (event) => {
+      if (!value.value) {
+        event.preventDefault();
+        alert("Elige un responsable de ventas.");
+      }
+    });
+  })();
+  </script>
 </div>
 
 <div class="card">
@@ -9106,11 +9164,24 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
     </select>
-    <label for="shop-seller">Responsable de ventas</label>
-    <select id="shop-seller" name="seller" required>
-      <option value="">Elige un responsable…</option>
-      ${users.map((entry) => `<option value="${esc(entry.username)}">${esc(entry.username)} · ${esc(roleLabel(entry.role))}</option>`).join("")}
-    </select>
+    <label>Responsable de ventas</label>
+    <div class="cselect shop-seller-cselect">
+      <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
+        <span class="cselect-label">Elige un responsable…</span>
+        <span class="cselect-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+      </button>
+      <div class="cselect-menu" role="listbox">
+        <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
+        <div class="shop-seller-options">
+          ${users.map((entry) => `<button type="button" class="cselect-option shop-seller-option" data-value="${esc(entry.username)}">
+            ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
+            <span class="shop-seller-name">${esc(entry.username)}</span>
+            <span class="badge">${esc(roleLabel(entry.role))}</span>
+          </button>`).join("")}
+        </div>
+      </div>
+      <input type="hidden" name="seller" class="shop-seller-value" required>
+    </div>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9118,7 +9189,52 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
-
+  <script>
+  (() => {
+    const form = document.querySelector('form[enctype="multipart/form-data"]');
+    if (!form) return;
+    const picker = form.querySelector(".shop-seller-cselect");
+    if (!picker) return;
+    const button = picker.querySelector(".cselect-button");
+    const label = picker.querySelector(".cselect-label");
+    const search = picker.querySelector(".shop-seller-search");
+    const value = picker.querySelector(".shop-seller-value");
+    const options = [...picker.querySelectorAll(".shop-seller-option")];
+    const setOpen = (open) => {
+      picker.classList.toggle("is-open", open);
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) setTimeout(() => search.focus(), 20);
+    };
+    button.addEventListener("click", () => setOpen(!picker.classList.contains("is-open")));
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      for (const option of options) {
+        const match = !q || option.dataset.value.toLowerCase().includes(q);
+        option.hidden = !match;
+        option.style.display = match ? "" : "none";
+      }
+    });
+    picker.querySelector(".shop-seller-options").addEventListener("click", (event) => {
+      const option = event.target.closest(".shop-seller-option");
+      if (!option) return;
+      value.value = option.dataset.value;
+      label.textContent = option.dataset.value;
+      setOpen(false);
+    });
+    document.addEventListener("click", (event) => {
+      if (!picker.contains(event.target)) setOpen(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") setOpen(false);
+    });
+    form.addEventListener("submit", (event) => {
+      if (!value.value) {
+        event.preventDefault();
+        alert("Elige un responsable de ventas.");
+      }
+    });
+  })();
+  </script>
 </div>
 
 <div class="card">
