@@ -317,7 +317,7 @@ export class Driver {
       if (furious && leader && gap < minOvertakeGap) {
         speed = Math.min(speed, Math.max(0, leader.speed - 10));
       }
-      const need = furious ? 120 + v * 1.5 : 45 + v * 1.4;
+      const need = furious ? 25 + v * 0.55 : 45 + v * 1.4;
       const overtakeGap = furious ? Math.max(70, 25 + v * 0.5) : Math.max(280, 180 + v * 2.2);
       const oncomingGap = furious ? Math.max(60, 20 + v * 0.45) : Math.max(300, 180 + v * 4);
       const targetLeader = traffic.leader(car.z, dir, laneOther, null, overtakeGap);
@@ -332,9 +332,11 @@ export class Driver {
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
       const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, furious ? Math.min(oncomingGap, 35) : oncomingGap) && oncomingTtc > (furious ? 1.2 : 4.5));
       // Furioso adelanta antes y también si el coche de delante es lento.
-      const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
+      const slowBlocked = furious && leader && gap < 22 && leader.speed < cruiseSpeed - 1;
+      const slowerAhead = leader && leader.speed < cruiseSpeed - 1;
+      const sameSpeedFurious = furious && leader && leader.speed <= cruiseSpeed + 5;
       if ((v > 8 || slowBlocked) && leader && gap < need && gap >= minOvertakeGap
-        && (leader.speed < cruiseSpeed - 1 || (furious && leader.speed < cruiseSpeed + 20))
+        && (slowerAhead || sameSpeedFurious)
         && kNear < (furious ? 1 / 250 : 1 / 300) && targetClear && behindClear && oncomingClear) {
         this.overtaking = leader.id;
         this.onEvent('overtake');
