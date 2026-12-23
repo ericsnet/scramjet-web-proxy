@@ -47,7 +47,7 @@ export const AGENDA_STATUS = Object.freeze({
 
 const STATUS_RANK = { clase: 0, confirmada: 1, oficial: 2 };
 
-let db = { version: 1, entries: [], deleted: [] };
+let db = { version: 1, entries: [], deleted: [], subjects: [] };
 
 function save() {
 	fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
@@ -67,6 +67,7 @@ function load() {
 			version: 1,
 			entries: Array.isArray(data.entries) ? data.entries : [],
 			deleted: Array.isArray(data.deleted) ? data.deleted : [],
+			subjects: Array.isArray(data.subjects) ? data.subjects.map((item) => String(item || "").trim()).filter(Boolean) : [],
 		};
 	} catch (err) {
 		console.error("No se pudo cargar agenda.json:", err.message);
@@ -494,8 +495,52 @@ export function agendaTypes(groupId, viewer = "") {
 	return [...types];
 }
 
+export function listAgendaSubjects() {
+	return [...new Set((db.subjects || []).map((item) => String(item || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+export function addAgendaSubject(name) {
+	const clean = cleanText(name, 40);
+	if (!clean) return { error: "empty" };
+	db.subjects = Array.isArray(db.subjects) ? db.subjects : [];
+	if (db.subjects.some((item) => item.toLowerCase() === clean.toLowerCase())) return { error: "exists" };
+	db.subjects.push(clean);
+	save();
+	return { ok: true, subject: clean };
+}
+
+export function renameAgendaSubject(oldName, newName) {
+	const from = cleanText(oldName, 40);
+	const to = cleanText(newName, 40);
+	if (!from || !to) return { error: "empty" };
+	db.subjects = Array.isArray(db.subjects) ? db.subjects : [];
+	const index = db.subjects.findIndex((item) => item.toLowerCase() === from.toLowerCase());
+	if (index < 0) return { error: "notfound" };
+	if (db.subjects.some((item, i) => i !== index && item.toLowerCase() === to.toLowerCase())) return { error: "exists" };
+	db.subjects[index] = to;
+	for (const entry of db.entries) {
+		if (String(entry.subject || "").toLowerCase() === from.toLowerCase()) entry.subject = to;
+	}
+	save();
+	return { ok: true, subject: to };
+}
+
+export function deleteAgendaSubject(name) {
+	const target = cleanText(name, 40);
+	if (!target) return { error: "empty" };
+	db.subjects = Array.isArray(db.subjects) ? db.subjects : [];
+	const before = db.subjects.length;
+	db.subjects = db.subjects.filter((item) => item.toLowerCase() !== target.toLowerCase());
+	if (db.subjects.length === before) return { error: "notfound" };
+	for (const entry of db.entries) {
+		if (String(entry.subject || "").toLowerCase() === target.toLowerCase()) entry.subject = "General";
+	}
+	save();
+	return { ok: true };
+}
+
 export function agendaSubjects(groupId, viewer = "") {
-	const subjects = new Set();
+	const subjects = new Set(listAgendaSubjects());
 	for (const entry of db.entries) {
 		const personal = entry.scope === "personal";
 		if (personal ? sameUser(entry.createdBy, viewer) : entry.groupId === groupId) {

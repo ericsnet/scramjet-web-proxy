@@ -279,6 +279,10 @@ import {
 	agendaEntryBySlug,
 	agendaMonthBounds,
 	agendaSubjects,
+	listAgendaSubjects,
+	addAgendaSubject,
+	renameAgendaSubject,
+	deleteAgendaSubject,
 	agendaTypes,
 	agendaUpcoming,
 	createAgendaEntry,
@@ -6602,11 +6606,30 @@ app.get("/admin/agenda", requireStaff, requireFeature("agenda"), (req, res) => {
 				viewerGroup: req.user.group,
 			}),
 			filters,
+			subjects: listAgendaSubjects(),
 			notice: AGENDA_OK[req.query.ok] || "",
 			error: AGENDA_ERRORS[req.query.error] || "",
 			importResult: current && current.expires > Date.now() ? current.result : null,
 		}),
 	);
+});
+
+app.post("/api/admin/agenda/subjects", requireAdmin, sameOrigin, (req, res) => {
+	const result = addAgendaSubject(req.body?.name);
+	if (result.error) return res.redirect(303, `/admin/agenda?error=${encodeURIComponent(result.error)}`);
+	res.redirect(303, "/admin/agenda?ok=subject-added");
+});
+
+app.post("/api/admin/agenda/subjects/rename", requireAdmin, sameOrigin, (req, res) => {
+	const result = renameAgendaSubject(req.body?.oldName, req.body?.newName);
+	if (result.error) return res.redirect(303, `/admin/agenda?error=${encodeURIComponent(result.error)}`);
+	res.redirect(303, "/admin/agenda?ok=subject-renamed");
+});
+
+app.post("/api/admin/agenda/subjects/delete", requireAdmin, sameOrigin, (req, res) => {
+	const result = deleteAgendaSubject(req.body?.name);
+	if (result.error) return res.redirect(303, `/admin/agenda?error=${encodeURIComponent(result.error)}`);
+	res.redirect(303, "/admin/agenda?ok=subject-deleted");
 });
 
 app.get("/admin/agenda.csv", requireStaff, requireFeature("agenda"), (req, res) => {

@@ -2387,6 +2387,7 @@ export function agendaAdminPage({
 	canPickGroup = true,
 	entries = [],
 	filters = {},
+	subjects = [],
 	notice = "",
 	error = "",
 	importResult = null,
@@ -2450,6 +2451,27 @@ ${importBox}
     <button class="small" type="submit">Filtrar</button>
     <a href="/admin/agenda">Quitar filtros</a>
   </form>
+</div>
+<div class="card">
+  <h2>Asignaturas</h2>
+  <p class="muted">Añade, renombra o elimina asignaturas de la agenda.</p>
+  <form method="post" action="/api/admin/agenda/subjects" class="filter" style="margin-bottom:10px">
+    <input name="name" maxlength="40" placeholder="Nueva asignatura" required>
+    <button class="small primary" type="submit">Añadir</button>
+  </form>
+  ${subjects.length
+		? subjects.map((subject) => `<div class="actions" style="margin-bottom:6px">
+    <form method="post" action="/api/admin/agenda/subjects/rename" style="display:flex;gap:6px;flex:1">
+      <input type="hidden" name="oldName" value="${esc(subject)}">
+      <input name="newName" value="${esc(subject)}" maxlength="40" required>
+      <button class="small" type="submit">Renombrar</button>
+    </form>
+    <form method="post" action="/api/admin/agenda/subjects/delete" onsubmit="return confirm('¿Eliminar esta asignatura?')">
+      <input type="hidden" name="name" value="${esc(subject)}">
+      <button class="small danger" type="submit">Eliminar</button>
+    </form>
+  </div>`).join("")
+		: '<p class="muted">No hay asignaturas guardadas.</p>'}
 </div>
 <div class="card">
   <h2>Entradas (${esc(entries.length)})</h2>
