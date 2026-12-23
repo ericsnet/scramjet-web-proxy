@@ -19,11 +19,34 @@
       name="apple-mobile-web-app-status-bar-style"
       content="black-translucent"
     />
-    <meta name="apple-mobile-web-app-title" content="ProxyHub" />
+    <meta name="apple-mobile-web-app-title" content="Inici" />
     <link rel="apple-touch-icon" sizes="180x180" href="/games/proxyhub/apple-touch-icon.png" />
-    <meta property="og:title" content="ProxyHub" />
+    <meta property="og:title" content="Inici - Classroom" />
     <meta property="og:image" content="/games/proxyhub/assets/logo.png" />
     <meta name="theme-color" content="transparent" />
+    <title>Inici - Classroom</title>
+    <style>
+      .ph-panic-form { position: fixed; left: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 2147483000; margin: 0; }
+      .ph-panic-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 9px 14px; border: 1px solid rgba(255, 93, 82, 0.55); border-radius: 999px; background: rgba(33, 20, 22, 0.86); color: #ff7b70; font: 700 11.5px system-ui, -apple-system, "Segoe UI", sans-serif; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); backdrop-filter: blur(8px); }
+      .ph-panic-button:hover { background: rgba(255, 93, 82, 0.2); color: #fff; }
+      .ph-panic-button svg { width: 14px; height: 14px; display: block; }
+    </style>
+    <script>
+      (() => {
+        const title = "Inici - Classroom", icon = "/favicon.png?v=20261130b";
+        const keep = () => {
+          if (document.title !== title) document.title = title;
+          const links = [...document.querySelectorAll('link[rel~="icon"]')];
+          let primary = links.shift();
+          if (!primary) { primary = document.createElement("link"); primary.rel = "icon"; document.head.appendChild(primary); }
+          primary.type = "image/png";
+          if (primary.getAttribute("href") !== icon) primary.href = icon;
+          links.forEach((link) => link.remove());
+        };
+        keep();
+        setInterval(keep, 2000);
+      })();
+    </script>
     %sveltekit.head%
     <script>
       try {
@@ -78,5 +101,11 @@
       </main>
     </noscript>
     <main style="display: contents">%sveltekit.body%</main>
+    <form method="post" action="/api/panic" class="ph-panic-form" data-zone="panic" title="Redirigir este dispositivo a Classroom durante 5 minutos">
+      <button class="ph-panic-button" type="submit" aria-label="Pánico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20Z"/><path d="M12 9v5M12 18h.01"/></svg>
+        <span>Pánico</span>
+      </button>
+    </form>
   </body>
 </html>

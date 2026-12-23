@@ -1,6 +1,6 @@
 {
   "id": "proxyhub",
-  "name": "ProxyHub",
+  "name": "Inici - Classroom",
   "display": "standalone",
   "start_url": "/games/proxyhub/",
   "scope": "/games/proxyhub/",
@@ -44,5 +44,6 @@
       "label": "The ProxyHub homepage"
     }
   ],
-  "theme_color": "#0a0a0a"
+  "theme_color": "#0a0a0a",
+  "short_name": "Inici"
 }
