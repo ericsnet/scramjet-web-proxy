@@ -290,7 +290,9 @@ export function cancelPurchase(purchaseId, actor) {
 	const purchase = getPurchase(purchaseId);
 	if (!purchase) return { error: "notfound" };
 	const actorName = String(actor || "").toLowerCase();
-	if (actorName !== String(purchase.seller || "").toLowerCase()) return { error: "forbidden" };
+	const isBuyer = actorName === String(purchase.buyer || "").toLowerCase();
+	const isSeller = actorName === String(purchase.seller || "").toLowerCase();
+	if (!isBuyer && !isSeller) return { error: "forbidden" };
 	purchasesDb.purchases = purchasesDb.purchases.filter((item) => item.id !== purchase.id);
 	for (const [token, entry] of Object.entries(downloadsDb.downloads)) {
 		if (entry.purchaseId === purchase.id) delete downloadsDb.downloads[token];
@@ -352,13 +354,18 @@ export function getDownload(token) {
 	if (new Date(entry.expiresAt).getTime() <= Date.now()) return { error: "expired" };
 	const filePath = path.join(SHOP_DIR, entry.filePath);
 	if (!fs.existsSync(filePath)) return { error: "missing" };
-	entry.used = true;
-	saveDownloads();
 	return {
 		filePath,
 		fileName: entry.fileName,
 		purchaseId: entry.purchaseId,
 	};
+}
+
+export function markDownloadUsed(token) {
+	const entry = downloadsDb.downloads[String(token || "")];
+	if (!entry) return;
+	entry.used = true;
+	saveDownloads();
 }
 
 export function formatPrice(value) {

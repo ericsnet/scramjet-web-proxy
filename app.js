@@ -436,6 +436,7 @@ import {
 	markPaid,
 	deliverPurchase,
 	getDownload,
+	markDownloadUsed,
 	formatPrice,
 	productImagePath,
 } from "./shop.js";
@@ -9845,7 +9846,10 @@ app.post("/api/shop/purchases/:id/pay", requireAuth, sameOrigin, (req, res) => {
 app.post("/api/shop/purchases/:id/cancel", requireAuth, sameOrigin, (req, res) => {
 	const purchase = getPurchase(req.params.id);
 	if (!purchase) return res.status(404).json({ error: "notfound" });
-	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+	const actor = String(req.user.username).toLowerCase();
+	const isBuyer = String(purchase.buyer).toLowerCase() === actor;
+	const isSeller = String(purchase.seller).toLowerCase() === actor;
+	if (!isBuyer && !isSeller && !isAdminRole(req.user.role)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const result = cancelPurchase(req.params.id, req.user.username);
@@ -9878,7 +9882,15 @@ app.get("/api/shop/download/:token", requireAuth, (req, res) => {
 	const entry = getDownload(req.params.token);
 	if (entry.error) return res.status(404).json({ error: entry.error });
 	res.set("Cache-Control", "no-store");
-	res.download(entry.filePath, entry.fileName);
+	res.download(entry.filePath, entry.fileName, (error) => {
+		if (error) return;
+		markDownloadUsed(req.params.token);
+		const purchase = getPurchase(entry.purchaseId);
+		if (purchase) {
+			cancelPurchase(purchase.id, purchase.buyer);
+			if (purchase.channelId) deleteDmChannel(purchase.channelId);
+		}
+	});
 });
 
 app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {

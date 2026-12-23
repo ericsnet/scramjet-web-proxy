@@ -563,7 +563,7 @@
 						<p class="chat-link-preview-desc">Comprador: ${escapeHtml(purchase.buyer)} · Responsable: ${escapeHtml(purchase.seller)}</p>
 						${isSeller && purchase.status === "pending" ? '<button type="button" class="small" data-shop-pay>Marcar pagado</button>' : ""}
 						${isSeller && (purchase.status === "paid" || purchase.status === "pending") ? '<button type="button" class="small primary" data-shop-deliver>Dar</button>' : ""}
-						${isSeller && purchase.status !== "delivered" ? '<button type="button" class="small danger" data-shop-cancel>Cerrar sin comprar</button>' : ""}
+						${(isSeller || isBuyer) && purchase.status !== "delivered" ? `<button type="button" class="small danger" data-shop-cancel>${isSeller ? "Cerrar sin comprar" : "Cerrar chat"}</button>` : ""}
 					</div>`;
 				const payButton = card.querySelector("[data-shop-pay]");
 				if (payButton) {
