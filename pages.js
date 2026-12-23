@@ -9034,19 +9034,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
     </select>
-    <label>Responsable de ventas</label>
-    <div class="friend-search-box shop-seller-picker">
-      <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
-      <input type="hidden" name="seller" class="shop-seller-value" required>
-      <div class="friend-results shop-seller-results" hidden>
-        ${users.map((entry) => `<button type="button" class="dm-result friend-result" data-seller="${esc(entry.username)}">
-          ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
-          <span class="friend-name">${esc(entry.username)}</span>
-          <span class="badge">${esc(roleLabel(entry.role))}</span>
-        </button>`).join("")}
-      </div>
-      <p class="muted shop-seller-selected"></p>
-    </div>
+    <label for="shop-seller">Responsable de ventas</label>
+    <select id="shop-seller" name="seller" required>
+      <option value="">Elige un responsable…</option>
+      ${users.map((entry) => `<option value="${esc(entry.username)}">${esc(entry.username)} · ${esc(roleLabel(entry.role))}</option>`).join("")}
+    </select>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9054,46 +9046,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
-  <script>
-  (() => {
-    const form = document.querySelector('form[enctype="multipart/form-data"]');
-    if (!form) return;
-    const picker = form.querySelector(".shop-seller-picker");
-    if (!picker) return;
-    const search = picker.querySelector(".shop-seller-search");
-    const value = picker.querySelector(".shop-seller-value");
-    const results = picker.querySelector(".shop-seller-results");
-    const selected = picker.querySelector(".shop-seller-selected");
-    const buttons = [...picker.querySelectorAll("[data-seller]")];
-    const filter = () => {
-      const q = search.value.trim().toLowerCase();
-      let visible = 0;
-      for (const button of buttons) {
-        const match = !q || button.dataset.seller.toLowerCase().includes(q);
-        button.hidden = !match;
-        if (match) visible += 1;
-      }
-      results.hidden = !q || visible === 0;
-    };
-    search.addEventListener("input", filter);
-    search.addEventListener("focus", filter);
-    results.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-seller]");
-      if (!button) return;
-      value.value = button.dataset.seller;
-      selected.textContent = "Seleccionado: " + button.dataset.seller;
-      search.value = button.dataset.seller;
-      results.hidden = true;
-    });
-    form.addEventListener("submit", (event) => {
-      const valid = buttons.some((button) => button.dataset.seller.toLowerCase() === value.value.trim().toLowerCase());
-      if (!valid) {
-        event.preventDefault();
-        alert("Elige un responsable de ventas válido de la lista.");
-      }
-    });
-  })();
-  </script>
+
 </div>
 
 <div class="card">
@@ -9153,19 +9106,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
     </select>
-    <label>Responsable de ventas</label>
-    <div class="friend-search-box shop-seller-picker">
-      <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
-      <input type="hidden" name="seller" class="shop-seller-value" required>
-      <div class="friend-results shop-seller-results" hidden>
-        ${users.map((entry) => `<button type="button" class="dm-result friend-result" data-seller="${esc(entry.username)}">
-          ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
-          <span class="friend-name">${esc(entry.username)}</span>
-          <span class="badge">${esc(roleLabel(entry.role))}</span>
-        </button>`).join("")}
-      </div>
-      <p class="muted shop-seller-selected"></p>
-    </div>
+    <label for="shop-seller">Responsable de ventas</label>
+    <select id="shop-seller" name="seller" required>
+      <option value="">Elige un responsable…</option>
+      ${users.map((entry) => `<option value="${esc(entry.username)}">${esc(entry.username)} · ${esc(roleLabel(entry.role))}</option>`).join("")}
+    </select>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9173,46 +9118,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
-  <script>
-  (() => {
-    const form = document.querySelector('form[enctype="multipart/form-data"]');
-    if (!form) return;
-    const picker = form.querySelector(".shop-seller-picker");
-    if (!picker) return;
-    const search = picker.querySelector(".shop-seller-search");
-    const value = picker.querySelector(".shop-seller-value");
-    const results = picker.querySelector(".shop-seller-results");
-    const selected = picker.querySelector(".shop-seller-selected");
-    const buttons = [...picker.querySelectorAll("[data-seller]")];
-    const filter = () => {
-      const q = search.value.trim().toLowerCase();
-      let visible = 0;
-      for (const button of buttons) {
-        const match = !q || button.dataset.seller.toLowerCase().includes(q);
-        button.hidden = !match;
-        if (match) visible += 1;
-      }
-      results.hidden = !q || visible === 0;
-    };
-    search.addEventListener("input", filter);
-    search.addEventListener("focus", filter);
-    results.addEventListener("click", (event) => {
-      const button = event.target.closest("[data-seller]");
-      if (!button) return;
-      value.value = button.dataset.seller;
-      selected.textContent = "Seleccionado: " + button.dataset.seller;
-      search.value = button.dataset.seller;
-      results.hidden = true;
-    });
-    form.addEventListener("submit", (event) => {
-      const valid = buttons.some((button) => button.dataset.seller.toLowerCase() === value.value.trim().toLowerCase());
-      if (!valid) {
-        event.preventDefault();
-        alert("Elige un responsable de ventas válido de la lista.");
-      }
-    });
-  })();
-  </script>
+
 </div>
 
 <div class="card">
