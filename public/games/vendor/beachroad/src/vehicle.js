@@ -312,7 +312,7 @@ export class Driver {
 
     if (!this.overtaking) {
       const gap = leader?.gap ?? Infinity;
-      const minOvertakeGap = furious ? 12 + Math.abs(v - (leader?.speed ?? v)) * 0.8 : 18;
+      const minOvertakeGap = furious ? 6 + Math.max(0, v - (leader?.speed ?? v)) * 0.45 : 18;
       // Antes de cambiar de carril, abre un poco de hueco frenando detrás del coche.
       if (furious && leader && gap < minOvertakeGap) {
         speed = Math.min(speed, Math.max(0, leader.speed - 10));
@@ -356,12 +356,16 @@ export class Driver {
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
       const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 0.9 : 3.2);
       const behindHome = traffic.laneClear(car.z, dir, home, 10);
-      // Solo acelera cuando ya está lateralmente despejado; mientras cambia de carril iguala la velocidad del coche para no comérselo.
+      // Solo acelera cuando ya está lateralmente despejado; si el hueco es suficiente, no frena durante el cambio de carril.
       if (furious) {
         if (lateralClear) {
           speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
         } else if (overtaken) {
-          speed = Math.min(speed, Math.max(0, overtakenSpeed - 2));
+          const laneRemaining = Math.max(0, 4.8 - Math.abs(this.laneOff - home));
+          const safeGap = 5 + Math.max(0, v - overtakenSpeed) * Math.max(0.25, laneRemaining / 7);
+          if (rel !== null && rel - 4.6 < safeGap) {
+            speed = Math.min(speed, Math.max(0, overtakenSpeed - 2));
+          }
         }
       } else if (overtaken && rel !== null && rel > 0 && rel < 8) {
         speed = Math.min(speed, Math.max(0, overtakenSpeed - 5));
