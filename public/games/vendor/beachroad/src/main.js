@@ -14,7 +14,7 @@ import { buildAssets, buildClouds, MAX_CLOUDS } from './assets.js';
 import { CAR_MODELS, buildCarModel } from './cars.js';
 import { createSky, createWater, createRain, neonTerrainMaterial, PainterlyShader, FinishShader } from './shaders.js';
 import { AudioEngine, STATIONS } from './music.js';
-import { Vehicle, Driver, MODES } from './vehicle.js?v=5';
+import { Vehicle, Driver, MODES } from './vehicle.js?v=6';
 import { Traffic, DENSITY, setLights } from './traffic.js';
 import { CameraRig, CAMERAS } from './camera.js';
 import { Input } from './input.js';
@@ -430,7 +430,16 @@ function saveScreenshot() {
 
 const ACTIONS = {
   autodrive() { driver.toggleAuto(); toast(driver.mode === 'auto' ? `Autodrive on · ${fmtSpeed(driver.setSpeed)}` : driver.mode === 'furious' ? 'Furioso on' : 'Autodrive off'); },
-  furious() { driver.setMode(driver.mode === 'furious' ? 'auto' : 'furious'); toast(driver.mode === 'furious' ? 'Furioso on' : 'Autodrive'); },
+  furious() {
+    if (S.car !== 'hypersonic3000') {
+      driver.setMode(driver.mode === 'furious' ? 'auto' : 'furious');
+      toast(driver.mode === 'furious' ? 'Furioso on' : 'Autodrive');
+      return;
+    }
+    if (driver.mode !== 'furious') { driver.setMode('furious', false); toast('Furioso 600'); }
+    else if (!driver.furiousOverdrive) { driver.setMode('furious', true); toast('Furioso 3000'); }
+    else { driver.setMode('auto'); toast('Autodrive'); }
+  },
   cruise() { driver.toggleCruise(); toast(driver.mode === 'cruise' ? `Cruise control · ${fmtSpeed(driver.setSpeed)}` : 'Cruise off'); },
   speedUp() { driver.adjustSpeed(5 * KMH * (S.units === 'mph' ? 1.609 : 1)); toast(`Set speed ${fmtSpeed(driver.setSpeed)}`); },
   speedDown() { driver.adjustSpeed(-5 * KMH * (S.units === 'mph' ? 1.609 : 1)); toast(`Set speed ${fmtSpeed(driver.setSpeed)}`); },

@@ -179,22 +179,25 @@ export class Driver {
     this.setSpeed = 22;
     this.laneOff = LANE;
     this.overtaking = null;
+    this.furiousOverdrive = false;
     this.plannedOff = null;
     this.integral = 0;
     this.boosting = false;
     this.onEvent = () => {};
   }
 
-  setMode(mode) {
-    if (mode === this.mode) return;
+  setMode(mode, furiousOverdrive = false) {
+    if (mode === this.mode && !(mode === 'furious' && this.furiousOverdrive !== furiousOverdrive)) return;
     if (mode !== 'manual' && this.mode === 'manual') this.setSpeed = Math.max(this.car.v, 8);
     if (mode === 'auto') {
       this.setSpeed = this.car.normalVmax;
       this.laneOff = this.car.offset;
     } else if (mode === 'furious') {
-      this.setSpeed = this.car.vmax;
+      this.furiousOverdrive = furiousOverdrive && this.car.spec.id === 'hypersonic3000';
+      this.setSpeed = this.furiousOverdrive ? this.car.vmax : (this.car.normalVmax || this.car.vmax);
       this.laneOff = this.car.offset;
     }
+    if (mode !== 'furious') this.furiousOverdrive = false;
     this.mode = mode;
     this.overtaking = null;
     this.plannedOff = null;
@@ -229,8 +232,8 @@ export class Driver {
 
   update(dt, input, traffic) {
     const car = this.car;
-    car.speedLimit = this.mode === 'furious' ? car.vmax : car.normalVmax;
-    car.hyperGrip = this.mode === 'furious' ? Math.max(0, Number(car.spec.stats.furiousGrip) || 0) : 0;
+    car.speedLimit = this.mode === 'furious' ? (this.furiousOverdrive ? car.vmax : (car.normalVmax || car.vmax)) : car.normalVmax;
+    car.hyperGrip = this.mode === 'furious' && this.furiousOverdrive ? Math.max(0, Number(car.spec.stats.furiousGrip) || 0) : 0;
     car.hyper = this.mode === 'furious' && car.hyperGrip > 0;
     if (this.mode === 'manual') return input;
 
@@ -399,7 +402,7 @@ export class Driver {
     }
     // El Hypersonic 3000 en Furioso es un caso aparte: no frena por curvas,
     // trafico ni adelantamientos. Su unico objetivo es alcanzar los 3000 km/h.
-    const overdrive3000 = furious && Number(S.topSpeed) >= 3000;
+    const overdrive3000 = furious && this.furiousOverdrive;
     if (overdrive3000) {
       speed = car.vmax;
     }
