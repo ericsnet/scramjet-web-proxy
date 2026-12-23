@@ -43,6 +43,14 @@ function load() {
 	if (!Array.isArray(productsDb.products)) productsDb.products = [];
 	if (!Array.isArray(purchasesDb.purchases)) purchasesDb.purchases = [];
 	if (!downloadsDb.downloads || typeof downloadsDb.downloads !== "object") downloadsDb.downloads = {};
+	let changed = false;
+	for (const product of productsDb.products) {
+		if (!product.token) {
+			product.token = crypto.randomBytes(12).toString("base64url");
+			changed = true;
+		}
+	}
+	if (changed) saveProducts();
 }
 
 function saveProducts() { saveJson(PRODUCTS_FILE, productsDb); }
@@ -90,6 +98,15 @@ export function listProducts({ includeInactive = false } = {}) {
 
 export function getProduct(id) {
 	return productsDb.products.find((product) => product.id === String(id || "")) || null;
+}
+
+export function getProductByToken(token) {
+	const wanted = String(token || "");
+	return productsDb.products.find((product) => product.token === wanted || product.id === wanted) || null;
+}
+
+export function productToken(product) {
+	return String(product?.token || product?.id || "");
 }
 
 export function createProduct(input = {}, file = null, image = null) {
@@ -158,6 +175,7 @@ export function createProduct(input = {}, file = null, image = null) {
 
 	const product = {
 		id,
+		token: crypto.randomBytes(12).toString("base64url"),
 		title,
 		description,
 		price,

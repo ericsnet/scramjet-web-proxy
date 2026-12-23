@@ -126,6 +126,7 @@ import {
 	trafficPage,
 	monitorPage,
 	shopPage,
+	shopProductPage,
 	shopAdminPage,
 	shopManagePage,
 	appealsAdminPage,
@@ -424,6 +425,8 @@ import {
 import {
 	listProducts,
 	getProduct,
+	getProductByToken,
+	productToken,
 	createProduct,
 	updateProduct,
 	deleteProduct,
@@ -9700,6 +9703,15 @@ app.get("/shop", requireAuth, (req, res) => {
 	res.type("html").send(shopPage({ user: req.user, products: listProducts(), purchases: listPurchases(req.user.username) }));
 });
 
+app.get("/shop/p/:token", requireAuth, (req, res) => {
+	const product = getProductByToken(req.params.token);
+	if (!product || product.active === false) {
+		return res.status(404).type("html").send(errorPage({ status: 404, title: "Producto no encontrado", message: "Ese producto no existe o no está disponible.", user: req.user }));
+	}
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopProductPage({ user: req.user, product, notice: req.query.ok === "comment" ? "Comentario publicado." : "", error: req.query.error === "empty" ? "Escribe un comentario." : "" }));
+});
+
 app.get("/shop/manage", requireAuth, (req, res) => {
 	const mine = listProducts({ includeInactive: true }).filter((product) => product.createdBy === req.user.username || product.seller === req.user.username);
 	const errors = { "invalid-seller": "El responsable de ventas no existe." };
@@ -9936,9 +9948,10 @@ app.post("/api/admin/shop/products/:id/delete", requireAdmin, sameOrigin, (req, 
 });
 
 app.post("/api/shop/products/:id/comments", requireAuth, sameOrigin, (req, res) => {
+	const product = getProduct(req.params.id);
 	const result = addComment(req.params.id, req.user.username, req.body?.text);
-	if (result.error) return res.status(400).json({ error: result.error });
-	res.redirect(303, "/shop");
+	if (result.error) return res.redirect(303, product ? `/shop/p/${encodeURIComponent(productToken(product))}?error=empty` : "/shop");
+	res.redirect(303, product ? `/shop/p/${encodeURIComponent(productToken(product))}?ok=comment` : "/shop");
 });
 
 app.get("/admin/shop", requireAdmin, (req, res) => {

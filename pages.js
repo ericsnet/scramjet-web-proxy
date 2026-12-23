@@ -9001,28 +9001,18 @@ export function minecraftPage({ user } = {}) {
 }
 
 export function shopPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
-	const rows = products.map((product) => `
-<div class="card">
-  <h2>${esc(product.title)}</h2>
-  ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:220px;border-radius:12px;object-fit:cover" loading="lazy">` : ""}
-  <p class="muted">${esc(product.description || "")}</p>
-  <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
-  <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
-  <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
-  <form method="post" action="/api/shop/buy">
-    <input type="hidden" name="productId" value="${esc(product.id)}">
-    <button class="primary" type="submit">Comprar</button>
-  </form>
-  ${Array.isArray(product.comments) && product.comments.length
-		? `<div style="margin-top:10px"><strong>Comentarios</strong>${product.comments
-				.map((comment) => `<p><strong>${esc(comment.username)}</strong>: ${esc(comment.text)}</p>`)
-				.join("")}</div>`
-		: ""}
-  <form method="post" action="/api/shop/products/${esc(product.id)}/comments" style="margin-top:8px">
-    <textarea name="text" rows="2" placeholder="Comentario público"></textarea>
-    <button class="small" type="submit">Comentar</button>
-  </form>
-</div>`).join("");
+	const cards = products.map((product) => {
+		const token = product.token || product.id;
+		return `<a class="shop-card" href="/shop/p/${encodeURIComponent(token)}">
+  <div class="shop-card-image">
+    ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" loading="lazy">` : `<span class="shop-card-placeholder">${esc((product.title || "?").slice(0, 1).toUpperCase())}</span>`}
+  </div>
+  <div class="shop-card-body">
+    <strong>${esc(product.title)}</strong>
+    <span>${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</span>
+  </div>
+</a>`;
+	}).join("");
 	const body = `
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
@@ -9031,8 +9021,38 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   <p class="muted">Productos y servicios digitales. Sin pagos online: contacta con el responsable.</p>
   <a class="primary" href="/shop/manage">Subir producto</a>
 </div>
-${rows || '<p class="muted">No hay productos disponibles.</p>'}`;
+${cards ? `<div class="shop-grid">${cards}</div>` : '<p class="muted">No hay productos disponibles.</p>'}`;
 	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function shopProductPage({ user, product = {}, notice = "", error = "" } = {}) {
+	const token = product.token || product.id;
+	const comments = Array.isArray(product.comments) ? product.comments : [];
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <p><a class="small" href="/shop">← Volver a la tienda</a></p>
+  ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:360px;border-radius:16px;object-fit:cover" loading="lazy">` : ""}
+  <h1>${esc(product.title)}</h1>
+  <p class="muted">${esc(product.description || "")}</p>
+  <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
+  <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
+  <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
+  <form method="post" action="/api/shop/buy">
+    <input type="hidden" name="productId" value="${esc(product.id)}">
+    <button class="primary" type="submit">Comprar</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Comentarios</h2>
+  ${comments.length ? comments.map((comment) => `<p><strong>${esc(comment.username)}</strong>: ${esc(comment.text)}</p>`).join("") : '<p class="muted">Sin comentarios todavía.</p>'}
+  <form method="post" action="/api/shop/products/${esc(product.id)}/comments">
+    <textarea name="text" rows="2" placeholder="Escribe un comentario público"></textarea>
+    <button class="small" type="submit">Comentar</button>
+  </form>
+</div>`;
+	return shell(`${esc(product.title)} · Tienda`, body, { user, topbar: topbar(user), wide: true });
 }
 
 export function shopManagePage({ user, products = [], purchases = [], users = [], notice = "", error = "" } = {}) {
