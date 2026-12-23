@@ -403,7 +403,9 @@ export class Driver {
     // El Hypersonic 3000 en Furioso es un caso aparte: no frena por curvas,
     // trafico ni adelantamientos. Su unico objetivo es alcanzar los 3000 km/h.
     const overdrive3000 = furious && this.furiousOverdrive;
-    // El modo 3000 sigue respetando curvas y tráfico: solo puede llegar a vmax en rectas.
+    if (overdrive3000) {
+      speed = car.vmax;
+    }
 
     // En Furioso, justo al terminar/abortar un adelantamiento vuelve al carril derecho al instante.
     if (furious && wasOvertaking && !this.overtaking) this.laneOff = home;
