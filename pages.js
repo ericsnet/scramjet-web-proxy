@@ -5052,7 +5052,7 @@ function internalPathLabel(value) {
 	if (match) {
 		try {
 			const game = getGame(decodeURIComponent(match[1]));
-			if (game) return `Juego: ${game.title}`;
+			if (game) return `Juego: ${game.creatorOnly ? "Juego privado" : game.title}`;
 		} catch {}
 	}
 	return path;

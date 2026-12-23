@@ -176,6 +176,28 @@ export const GAMES = Object.freeze({
 		source: "https://github.com/CodeWithTanim/Nitro-Rush",
 		scoreHint: "La marca se guarda al terminar la carrera.",
 	},
+	fabledevil: {
+		id: "fabledevil",
+		title: "FableDevil",
+		subtitle: "Plataformas de rabia con trampas planeadas",
+		description:
+			"Platformer 2D de 30 niveles con trampas ocultas, dos temas y controles táctiles. Solo visible para el creador.",
+		path: "/games/vendor/fabledevil/index.html?v=1",
+		aspect: "16 / 9",
+		metric: "none",
+		higherIsBetter: true,
+		unit: "",
+		metricLabel: "Sin puntuación",
+		min: 0,
+		max: 0,
+		tags: ["Plataformas", "Reto", "Táctil"],
+		controls: "Flechas o WASD, espacio, táctil",
+		license: "MIT",
+		author: "Leonxlnx",
+		source: "https://github.com/Leonxlnx/level-devil",
+		scoreHint: "Fan recreation no oficial de Level Devil.",
+		creatorOnly: true,
+	},
 	eaglercraft: {
 		id: "eaglercraft",
 		title: "Eaglercraft",
@@ -254,6 +276,23 @@ export function getGame(id) {
 
 export function listGames() {
 	return Object.values(GAMES);
+}
+
+export function isCreatorAccount(user) {
+	if (!user) return false;
+	if (user.testUser) return false;
+	if (user.role === "creator") return true;
+	return Array.isArray(user.roles) && user.roles.includes("creator");
+}
+
+export function canAccessGame(game, user) {
+	if (!game) return false;
+	if (!game.creatorOnly) return true;
+	return isCreatorAccount(user);
+}
+
+export function listGamesForUser(user) {
+	return Object.values(GAMES).filter((game) => canAccessGame(game, user));
 }
 
 export function listGameBests(username) {

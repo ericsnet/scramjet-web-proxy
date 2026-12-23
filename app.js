@@ -220,8 +220,11 @@ import {
 	allScores,
 	bestScore,
 	getGame,
+	isCreatorAccount,
 	listGameBests,
 	listGames,
+	listGamesForUser,
+	canAccessGame,
 	submitGameScore,
 } from "./games.js";
 import {
@@ -4085,6 +4088,13 @@ app.get("/api/public/music/:id/cover", publicMusicLimit, (req, res) => {
 
 app.use(requireAuth);
 
+// Contenido privado del creador: ni la página ni sus archivos estáticos
+// deben ser accesibles para otras cuentas (incluidas las de prueba).
+app.use("/games/vendor/fabledevil", (req, res, next) => {
+	if (isCreatorAccount(req.user)) return next();
+	return sendHttpError(req, res, 404, "Página no encontrada", "La dirección no existe o se ha movido.");
+});
+
 app.use(
 	"/announcement-images",
 	express.static(ANNOUNCEMENT_IMAGE_DIR, { maxAge: "7d", immutable: true }),
@@ -6927,7 +6937,7 @@ app.get("/games", requireAuth, requireFeature("games"), (req, res) => {
 		: String(req.user.group || "");
 	if (canPickGroup && !groupId) groupId = groups[0]?.id || "";
 	const group = getGroup(groupId);
-	const games = listGames();
+	const games = listGamesForUser(req.user);
 	const rankings = {};
 	for (const game of games) {
 		rankings[game.id] = gameGroupRanking(game.id, groupId).slice(0, 3);
@@ -6950,7 +6960,7 @@ app.get("/games", requireAuth, requireFeature("games"), (req, res) => {
 
 app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 	const game = getGame(req.params.id);
-	if (!game) {
+	if (!game || !canAccessGame(game, req.user)) {
 		return sendHttpError(
 			req,
 			res,
@@ -6961,7 +6971,7 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 	}
 	recordActivity(req.user.username, {
 		url: `/games/play/${encodeURIComponent(game.id)}`,
-		game: game.title,
+		game: game.creatorOnly ? "Juego privado" : game.title,
 		gameId: game.id,
 	});
 	const canPickGroup = isAdminRole(req.user.role);
@@ -7236,7 +7246,7 @@ app.get("/games/credits", requireAuth, requireFeature("games"), (req, res) => {
 	res.type("html").send(
 		gamesCreditsPage({
 			user: req.user,
-			games: listGames(),
+			games: listGamesForUser(req.user),
 		}),
 	);
 });
