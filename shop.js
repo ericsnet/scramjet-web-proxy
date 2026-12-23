@@ -7,11 +7,13 @@ import { getUser } from "./auth.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
 const SHOP_DIR = path.join(DATA_DIR, "shop");
+const SHOP_IMAGES_DIR = path.join(DATA_DIR, "shop-images");
 const PRODUCTS_FILE = path.join(DATA_DIR, "shop-products.json");
 const PURCHASES_FILE = path.join(DATA_DIR, "shop-purchases.json");
 const DOWNLOADS_FILE = path.join(DATA_DIR, "shop-downloads.json");
 
 fs.mkdirSync(SHOP_DIR, { recursive: true, mode: 0o700 });
+fs.mkdirSync(SHOP_IMAGES_DIR, { recursive: true, mode: 0o700 });
 
 let productsDb = { products: [] };
 let purchasesDb = { purchases: [] };
@@ -58,6 +60,28 @@ function safeFileName(name) {
 		.slice(0, 120) || "archivo";
 }
 
+function detectImageExtension(filePath) {
+	let buffer;
+	try {
+		buffer = fs.readFileSync(filePath).subarray(0, 12);
+	} catch {
+		return "";
+	}
+	if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ".png";
+	if (buffer[0] === 0xff && buffer[1] === 0xd8) return ".jpg";
+	if (buffer.subarray(0, 6).toString() === "GIF89a" || buffer.subarray(0, 6).toString() === "GIF87a") return ".gif";
+	if (buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP") return ".webp";
+	return "";
+}
+
+export function productImagePath(product) {
+	if (!product?.imagePath) return "";
+	const root = path.resolve(SHOP_IMAGES_DIR);
+	const file = path.resolve(root, product.imagePath);
+	if (!file.startsWith(`${root}${path.sep}`)) return "";
+	return file;
+}
+
 export function listProducts({ includeInactive = false } = {}) {
 	return productsDb.products
 		.filter((product) => includeInactive || product.active !== false)
@@ -68,7 +92,7 @@ export function getProduct(id) {
 	return productsDb.products.find((product) => product.id === String(id || "")) || null;
 }
 
-export function createProduct(input = {}, file = null) {
+export function createProduct(input = {}, file = null, image = null) {
 	const title = clean(input.title, 120);
 	if (!title) return { error: "invalid-title" };
 	const type = input.type === "file" ? "file" : "service";
@@ -105,6 +129,33 @@ export function createProduct(input = {}, file = null) {
 		fileSize = Number(file.size) || 0;
 	}
 
+	let imagePath = "";
+	let imageSize = 0;
+	if (image?.path) {
+		const ext = detectImageExtension(image.path);
+		if (!ext) {
+			try { fs.rmSync(image.path, { force: true }); } catch {}
+		} else if ((Number(image.size) || 0) > 5 * 1024 * 1024) {
+			try { fs.rmSync(image.path, { force: true }); } catch {}
+			return { error: "image-too-large" };
+		} else {
+			const storedName = `${crypto.randomUUID()}${ext}`;
+			const target = path.join(SHOP_IMAGES_DIR, storedName);
+			try {
+				fs.renameSync(image.path, target);
+			} catch {
+				try {
+					fs.copyFileSync(image.path, target);
+					fs.rmSync(image.path, { force: true });
+				} catch {
+					try { fs.rmSync(image.path, { force: true }); } catch {}
+				}
+			}
+			imagePath = storedName;
+			imageSize = Number(image.size) || 0;
+		}
+	}
+
 	const product = {
 		id,
 		title,
@@ -115,6 +166,8 @@ export function createProduct(input = {}, file = null) {
 		fileName,
 		filePath,
 		fileSize,
+		imagePath,
+		imageSize,
 		seller,
 		createdBy,
 		active: input.active !== false && input.active !== "0" && input.active !== "false",
@@ -158,6 +211,11 @@ export function deleteProduct(id) {
 	if (removed.filePath) {
 		try {
 			fs.rmSync(path.join(SHOP_DIR, removed.filePath), { force: true });
+		} catch {}
+	}
+	if (removed.imagePath) {
+		try {
+			fs.rmSync(path.join(SHOP_IMAGES_DIR, removed.imagePath), { force: true });
 		} catch {}
 	}
 	saveProducts();

@@ -127,6 +127,7 @@ import {
 	monitorPage,
 	shopPage,
 	shopAdminPage,
+	shopManagePage,
 	minecraftPage,
 	settingsPage,
 	auditPage,
@@ -425,6 +426,7 @@ import {
 	deliverPurchase,
 	getDownload,
 	formatPrice,
+	productImagePath,
 } from "./shop.js";
 import { recordHttp, trafficSnapshot, wispOpen, wispClose, wispBytes } from "./traffic.js";
 import {
@@ -617,7 +619,7 @@ const shopUpload = multer({
 	}),
 	limits: {
 		fileSize: 50 * 1024 * 1024,
-		files: 1,
+		files: 2,
 		fields: 20,
 		fieldSize: 4 * 1024 * 1024,
 	},
@@ -9662,6 +9664,52 @@ app.get("/shop", requireAuth, (req, res) => {
 	res.type("html").send(shopPage({ user: req.user, products: listProducts(), purchases: listPurchases(req.user.username) }));
 });
 
+app.get("/shop/manage", requireAuth, (req, res) => {
+	const mine = listProducts({ includeInactive: true }).filter((product) => product.createdBy === req.user.username || product.seller === req.user.username);
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopManagePage({ user: req.user, products: mine, purchases: listPurchases(req.user.username) }));
+});
+
+app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
+	const seller = String(req.body?.seller || req.user.username).trim();
+	const result = createProduct(
+		{
+			title: req.body?.title,
+			description: req.body?.description,
+			price: req.body?.price,
+			category: req.body?.category,
+			type: req.body?.type,
+			seller,
+			createdBy: req.user.username,
+			active: req.body?.active,
+		},
+		req.files?.file?.[0] || null,
+		req.files?.image?.[0] || null,
+	);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.redirect(303, "/shop/manage?ok=created");
+});
+
+app.post("/api/shop/manage/products/:id/toggle", requireAuth, sameOrigin, (req, res) => {
+	const product = getProduct(req.params.id);
+	if (!product) return res.redirect(303, "/shop/manage?error=notfound");
+	if (product.createdBy !== req.user.username && !isAdminRole(req.user.role)) {
+		return res.redirect(303, "/shop/manage?error=forbidden");
+	}
+	updateProduct(req.params.id, { active: product.active ? "0" : "1" });
+	res.redirect(303, "/shop/manage?ok=toggled");
+});
+
+app.post("/api/shop/manage/products/:id/delete", requireAuth, sameOrigin, (req, res) => {
+	const product = getProduct(req.params.id);
+	if (!product) return res.redirect(303, "/shop/manage?error=notfound");
+	if (product.createdBy !== req.user.username && !isAdminRole(req.user.role)) {
+		return res.redirect(303, "/shop/manage?error=forbidden");
+	}
+	deleteProduct(req.params.id);
+	res.redirect(303, "/shop/manage?ok=deleted");
+});
+
 app.get("/admin/shop", requireAdmin, (req, res) => {
 	const settings = getSettings();
 	res.set("Cache-Control", "no-store");
@@ -9678,6 +9726,15 @@ app.get("/api/shop/products/:id", requireAuth, (req, res) => {
 	if (!product || product.active === false) return res.status(404).json({ error: "notfound" });
 	res.set("Cache-Control", "no-store");
 	res.json({ product });
+});
+
+app.get("/api/shop/products/:id/image", requireAuth, (req, res) => {
+	const product = getProduct(req.params.id);
+	if (!product || product.active === false) return res.status(404).end();
+	const file = productImagePath(product);
+	if (!file || !fs.existsSync(file)) return res.status(404).end();
+	res.set("Cache-Control", "private, max-age=300");
+	res.sendFile(file);
 });
 
 app.get("/api/shop/purchases", requireAuth, (req, res) => {
@@ -9750,7 +9807,7 @@ app.get("/api/shop/download/:token", requireAuth, (req, res) => {
 	res.download(entry.filePath, entry.fileName);
 });
 
-app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.single("file"), (req, res) => {
+app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
 	const result = createProduct(
 		{
 			title: req.body?.title,
@@ -9762,7 +9819,8 @@ app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.single
 			createdBy: req.user.username,
 			active: req.body?.active,
 		},
-		req.file || null,
+		req.files?.file?.[0] || null,
+		req.files?.image?.[0] || null,
 	);
 	if (result.error) return res.status(400).json({ error: result.error });
 	res.redirect(303, "/admin/shop?ok=created");

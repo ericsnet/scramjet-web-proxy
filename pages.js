@@ -8956,6 +8956,7 @@ export function shopPage({ user, products = [], purchases = [], notice = "", err
 	const rows = products.map((product) => `
 <div class="card">
   <h2>${esc(product.title)}</h2>
+  ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:220px;border-radius:12px;object-fit:cover" loading="lazy">` : ""}
   <p class="muted">${esc(product.description || "")}</p>
   <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
   <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
@@ -8985,10 +8986,79 @@ ${rows || '<p class="muted">No hay productos disponibles.</p>'}`;
 	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
+export function shopManagePage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+	const rows = products.map((product) => `
+<div class="card">
+  <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
+  ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:220px;border-radius:12px;object-fit:cover" loading="lazy">` : ""}
+  <p class="muted">${esc(product.description || "")}</p>
+  <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)} · <strong>Tipo:</strong> ${esc(product.type)} · <strong>Responsable:</strong> ${esc(product.seller)}</p>
+  <form method="post" action="/api/shop/manage/products/${esc(product.id)}/toggle" style="display:inline">
+    <button class="small" type="submit">${product.active ? "Desactivar" : "Activar"}</button>
+  </form>
+  <form method="post" action="/api/shop/manage/products/${esc(product.id)}/delete" style="display:inline" onsubmit="return confirm('¿Eliminar este producto?')">
+    <button class="small danger" type="submit">Eliminar</button>
+  </form>
+</div>`).join("");
+	const purchaseRows = purchases.map((purchase) => `
+<tr>
+  <td>${esc(purchase.productTitle)}</td>
+  <td>${esc(purchase.buyer)}</td>
+  <td>${esc(purchase.seller)}</td>
+  <td>${esc(purchase.status)}</td>
+  <td>${esc(purchase.createdAt)}</td>
+</tr>`).join("");
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <h1>Gestión de tienda</h1>
+  <p class="muted">Crea y gestiona tus productos.</p>
+</div>
+
+<div class="card">
+  <h2>Nuevo producto</h2>
+  <form method="post" action="/api/shop/manage/products" enctype="multipart/form-data">
+    <label>Título</label>
+    <input name="title" required>
+    <label>Descripción</label>
+    <textarea name="description" rows="3"></textarea>
+    <label>Precio</label>
+    <input name="price" type="number" step="0.01" min="0" value="0">
+    <label>Categoría</label>
+    <input name="category" value="general">
+    <label>Tipo</label>
+    <select name="type">
+      <option value="file">Archivo</option>
+      <option value="service">Servicio personalizado</option>
+    </select>
+    <label>Responsable de ventas</label>
+    <input name="seller" required>
+    <label>Archivo (si es tipo archivo)</label>
+    <input type="file" name="file">
+    <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
+    <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
+    <label class="check"><input type="checkbox" name="active" checked> Activo</label>
+    <button class="primary" type="submit">Crear producto</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Productos</h2>
+  ${rows || '<p class="muted">No hay productos.</p>'}
+</div>
+
+<div class="card">
+  <h2>Compras</h2>
+  <div class="scroll"><table><thead><tr><th>Producto</th><th>Comprador</th><th>Responsable</th><th>Estado</th><th>Fecha</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>
+</div>`;
+	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
+}
 export function shopAdminPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
 	const rows = products.map((product) => `
 <div class="card">
   <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
+  ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:220px;border-radius:12px;object-fit:cover" loading="lazy">` : ""}
   <p class="muted">${esc(product.description || "")}</p>
   <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)} · <strong>Tipo:</strong> ${esc(product.type)} · <strong>Responsable:</strong> ${esc(product.seller)}</p>
   <form method="post" action="/api/admin/shop/products/${esc(product.id)}/toggle" style="display:inline">
@@ -9034,6 +9104,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <input name="seller" required>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
+    <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
+    <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
