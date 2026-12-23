@@ -348,7 +348,7 @@ export class Driver {
       const overtaken = traffic.cars.find((c) => c.id === this.overtaking);
       const overtakenSpeed = overtaken?.v ?? 0;
       const alongside = rel !== null && rel > -8 && rel < 8;
-      const lateralClear = Math.abs(this.laneOff - home) > 3.0;
+      const lateralClear = Math.abs(this.laneOff - home) > 2.2;
       const oncomingCar = typeof traffic.oncoming === 'function'
         ? traffic.oncoming(car.z, dir, laneOther, 700)
         : null;
@@ -367,7 +367,13 @@ export class Driver {
         speed = Math.min(speed, Math.max(0, overtakenSpeed - 5));
       }
       if (rel === null || rel < -8) {
-        if (behindHome || !oncomingSafe) this.overtaking = null;
+        // Doble adelantamiento: si hay otro coche cerca en nuestro carril, seguimos en el otro.
+        const nextLeader = furious ? traffic.leader(car.z, dir, home, null, 180) : null;
+        if (nextLeader && nextLeader.gap < 130 + v * 0.8 && oncomingSafe) {
+          this.overtaking = nextLeader.id;
+        } else if (behindHome || !oncomingSafe) {
+          this.overtaking = null;
+        }
       }
       if (!oncomingSafe) {
         if (!alongside) {
@@ -398,7 +404,8 @@ export class Driver {
     // ---------------------------------------------------------- lane + steering
     const laneLimit = LANE;
     let laneRate = furious ? clamp(4.2 + v * 0.035, 4.2, 7.0) : clamp(3.0 + v * 0.03, 3.0, 5.2);
-    if (furious && !this.overtaking && Math.abs(this.laneOff - home) > 0.5) laneRate = Math.max(laneRate, 9);
+    if (furious && this.overtaking) laneRate = Math.max(laneRate, 10);
+    if (furious && !this.overtaking && Math.abs(this.laneOff - home) > 0.5) laneRate = Math.max(laneRate, 10);
     this.laneOff += clamp(targetOff - this.laneOff, -laneRate * dt, laneRate * dt);
     this.laneOff = clamp(this.laneOff, -laneLimit, laneLimit);
 
