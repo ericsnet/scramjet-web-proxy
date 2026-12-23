@@ -8988,7 +8988,7 @@ ${rows || '<p class="muted">No hay productos disponibles.</p>'}`;
 	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
-export function shopManagePage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+export function shopManagePage({ user, products = [], purchases = [], users = [], notice = "", error = "" } = {}) {
 	const rows = products.map((product) => `
 <div class="card">
   <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
@@ -9035,7 +9035,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="service">Servicio personalizado</option>
     </select>
     <label>Responsable de ventas</label>
-    <input name="seller" required>
+    <input name="seller" list="shop-sellers" required autocomplete="off">
+    <datalist id="shop-sellers">${users.map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9043,6 +9044,22 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
+  <script>
+  (() => {
+    const form = document.querySelector('form[enctype="multipart/form-data"]');
+    if (!form) return;
+    form.addEventListener("submit", (event) => {
+      const input = form.querySelector('input[name="seller"]');
+      const list = document.getElementById("shop-sellers");
+      if (!input || !list) return;
+      const valid = [...list.options].some((option) => option.value.toLowerCase() === input.value.trim().toLowerCase());
+      if (!valid) {
+        event.preventDefault();
+        alert("Ese usuario no existe. Elige un responsable de ventas válido.");
+      }
+    });
+  })();
+  </script>
 </div>
 
 <div class="card">
@@ -9056,7 +9073,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 </div>`;
 	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
 }
-export function shopAdminPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+export function shopAdminPage({ user, products = [], purchases = [], users = [], notice = "", error = "" } = {}) {
 	const rows = products.map((product) => `
 <div class="card">
   <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
@@ -9103,7 +9120,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="service">Servicio personalizado</option>
     </select>
     <label>Responsable de ventas</label>
-    <input name="seller" required>
+    <input name="seller" list="shop-sellers" required autocomplete="off">
+    <datalist id="shop-sellers">${users.map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist>
     <label>Archivo (si es tipo archivo)</label>
     <input type="file" name="file">
     <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
@@ -9111,6 +9129,22 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
+  <script>
+  (() => {
+    const form = document.querySelector('form[enctype="multipart/form-data"]');
+    if (!form) return;
+    form.addEventListener("submit", (event) => {
+      const input = form.querySelector('input[name="seller"]');
+      const list = document.getElementById("shop-sellers");
+      if (!input || !list) return;
+      const valid = [...list.options].some((option) => option.value.toLowerCase() === input.value.trim().toLowerCase());
+      if (!valid) {
+        event.preventDefault();
+        alert("Ese usuario no existe. Elige un responsable de ventas válido.");
+      }
+    });
+  })();
+  </script>
 </div>
 
 <div class="card">

@@ -9666,8 +9666,16 @@ app.get("/shop", requireAuth, (req, res) => {
 
 app.get("/shop/manage", requireAuth, (req, res) => {
 	const mine = listProducts({ includeInactive: true }).filter((product) => product.createdBy === req.user.username || product.seller === req.user.username);
+	const errors = { "invalid-seller": "El responsable de ventas no existe." };
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(shopManagePage({ user: req.user, products: mine, purchases: listPurchases(req.user.username) }));
+	res.type("html").send(shopManagePage({
+		user: req.user,
+		products: mine,
+		purchases: listPurchases(req.user.username),
+		users: listUsers().map((entry) => entry.username),
+		notice: req.query.ok === "created" ? "Producto creado." : "",
+		error: errors[req.query.error] || "",
+	}));
 });
 
 app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
@@ -9686,7 +9694,7 @@ app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields
 		req.files?.file?.[0] || null,
 		req.files?.image?.[0] || null,
 	);
-	if (result.error) return res.status(400).json({ error: result.error });
+	if (result.error) return res.redirect(303, `/shop/manage?error=${encodeURIComponent(result.error)}`);
 	res.redirect(303, "/shop/manage?ok=created");
 });
 
@@ -9711,9 +9719,16 @@ app.post("/api/shop/manage/products/:id/delete", requireAuth, sameOrigin, (req, 
 });
 
 app.get("/admin/shop", requireAdmin, (req, res) => {
-	const settings = getSettings();
+	const errors = { "invalid-seller": "El responsable de ventas no existe." };
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(shopAdminPage({ user: req.user, products: listProducts({ includeInactive: true }), purchases: listPurchases(req.user.username) }));
+	res.type("html").send(shopAdminPage({
+		user: req.user,
+		products: listProducts({ includeInactive: true }),
+		purchases: listPurchases(req.user.username),
+		users: listUsers().map((entry) => entry.username),
+		notice: req.query.ok === "created" ? "Producto creado." : "",
+		error: errors[req.query.error] || "",
+	}));
 });
 
 app.get("/api/shop/products", requireAuth, (req, res) => {
@@ -9822,7 +9837,7 @@ app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.fields
 		req.files?.file?.[0] || null,
 		req.files?.image?.[0] || null,
 	);
-	if (result.error) return res.status(400).json({ error: result.error });
+	if (result.error) return res.redirect(303, `/admin/shop?error=${encodeURIComponent(result.error)}`);
 	res.redirect(303, "/admin/shop?ok=created");
 });
 
