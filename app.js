@@ -430,6 +430,7 @@ import {
 	addComment,
 	createPurchase,
 	getPurchase,
+	setPurchaseChannel,
 	listPurchases,
 	markPaid,
 	deliverPurchase,
@@ -507,6 +508,7 @@ import {
 	createGroupChannel,
 	syncClassChannels,
 	getOrCreateDmChannel,
+	createPurchaseDmChannel,
 	saveChatUpload,
 	getChatAttachment,
 	getChatAttachmentMessage,
@@ -9809,10 +9811,10 @@ app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
 	const purchase = result.purchase;
 	const product = getProduct(productId);
 	const seller = product?.seller || purchase.seller;
-	const dm = getOrCreateDmChannel(req.user.username, seller);
+	const dm = createPurchaseDmChannel(req.user.username, seller, `Compra · ${product?.title || purchase.productTitle}`);
 	if (dm.error) return res.status(400).json({ error: dm.error });
 	const channel = dm.channel;
-	// guardar canal en la compra (mutación directa del objeto devuelto)
+	setPurchaseChannel(purchase.id, channel.id);
 	purchase.channelId = channel.id;
 	const initialText = `Hola, quiero comprar "${product?.title || purchase.productTitle}" por ${Number(purchase.price || 0).toFixed(2)} €. [[shop:${purchase.id}]]`;
 	postChatMessage(req.user.username, initialText, { channelId: channel.id });
@@ -9846,7 +9848,9 @@ app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) 
 	}
 	const result = deliverPurchase(req.params.id, req.user.username, String(req.body?.message || ""));
 	if (result.error) return res.status(400).json({ error: result.error });
-	const channel = getOrCreateDmChannel(purchase.buyer, purchase.seller).channel;
+	const channel = purchase.channelId
+		? { id: purchase.channelId }
+		: getOrCreateDmChannel(purchase.buyer, purchase.seller).channel;
 	const deliveryText = result.downloadToken
 		? `Entrega: [[shop-download:${result.downloadToken}]] (${result.deliveryMessage})`
 		: `Entrega: ${result.deliveryMessage}`;

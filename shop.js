@@ -267,6 +267,14 @@ export function createPurchase(productId, buyer) {
 	return { purchase: { ...purchase } };
 }
 
+export function setPurchaseChannel(id, channelId) {
+	const purchase = getPurchase(id);
+	if (!purchase) return { error: "notfound" };
+	purchase.channelId = String(channelId || "");
+	savePurchases();
+	return { purchase: { ...purchase } };
+}
+
 export function getPurchase(id) {
 	return purchasesDb.purchases.find((purchase) => purchase.id === String(id || "")) || null;
 }

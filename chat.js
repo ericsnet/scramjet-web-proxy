@@ -1392,7 +1392,7 @@ export function listChatChannels(username) {
 					String(channel.owner || "").toLowerCase() !== lower
 						? `Soporte · ${channel.owner}`
 						: channel.type === "dm"
-							? alias || other
+							? channel.name || alias || other
 							: channel.name,
 				type: channel.type,
 				owner: channel.owner || "",
@@ -1558,6 +1558,24 @@ export function createGroupChannel(username, name, members) {
 	channels.push(channel);
 	createTimes.push(now);
 	groupCreateTimes.set(creatorKey, createTimes);
+	dirty = true;
+	saveNow();
+	return { channel };
+}
+
+export function createPurchaseDmChannel(username, other, name = "") {
+	const a = String(username || "").trim();
+	const b = String(other || "").trim();
+	if (!a || !b || a.toLowerCase() === b.toLowerCase()) return { error: "invalid-user" };
+	const channel = {
+		id: `dm-${crypto.randomBytes(8).toString("hex")}`,
+		name: String(name || "Compra").slice(0, 80),
+		type: "dm",
+		members: [a, b],
+		createdBy: a,
+		createdAt: new Date().toISOString(),
+	};
+	channels.push(channel);
 	dirty = true;
 	saveNow();
 	return { channel };
