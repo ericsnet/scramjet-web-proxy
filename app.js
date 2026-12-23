@@ -9880,7 +9880,15 @@ app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) 
 
 app.get("/api/shop/download/:token", requireAuth, (req, res) => {
 	const entry = getDownload(req.params.token);
-	if (entry.error) return res.status(404).json({ error: entry.error });
+	if (entry.error) {
+		const messages = {
+			used: "Este enlace ya se ha utilizado.",
+			expired: "Este enlace ha caducado.",
+			notfound: "Este enlace no es válido.",
+			missing: "El archivo ya no está disponible.",
+		};
+		return res.status(404).type("html").send(`<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Descarga no disponible</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#f4f7fb;font-family:system-ui,sans-serif"><div style="max-width:420px;padding:24px;border:1px solid rgba(255,255,255,.1);border-radius:16px;background:#181b22;text-align:center"><h1 style="margin:0 0 8px;font-size:20px">Descarga no disponible</h1><p style="margin:0 0 16px;color:#b8c0cc">${messages[entry.error] || "No se pudo descargar el archivo."}</p><a href="/chat" style="color:#1ed760;font-weight:700;text-decoration:none">Volver al chat</a></div></body></html>`);
+	}
 	res.set("Cache-Control", "no-store");
 	res.download(entry.filePath, entry.fileName, (error) => {
 		if (error) return;

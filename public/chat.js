@@ -613,8 +613,14 @@
 
 	function makeShopDownloadCard(token) {
 		const card = document.createElement("div");
-		card.className = "chat-shop-card";
-		card.innerHTML = `<a class="chat-link-preview-open" href="/api/shop/download/${encodeURIComponent(token)}">Descargar archivo</a>`;
+		card.className = "chat-download-card";
+		card.innerHTML = `
+			<div class="chat-download-icon" aria-hidden="true">↓</div>
+			<div class="chat-download-info">
+				<strong>Archivo listo</strong>
+				<span>Tu compra está preparada para descargar</span>
+			</div>
+			<a class="chat-download-button" href="/api/shop/download/${encodeURIComponent(token)}">Descargar</a>`;
 		return card;
 	}
 
