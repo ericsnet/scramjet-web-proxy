@@ -144,6 +144,7 @@ function errorFamily(code) {
 }
 
 const NAV_ICON = {
+	basket: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h18l-2 9H5Z"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M9 14v2M12 14v2M15 14v2"/></svg>`,
 	home: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>`,
 	chat: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.6-.8L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg>`,
 	star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8L6.6 19.6l1-6L3.3 9.4l6-.9Z"/></svg>`,
@@ -407,7 +408,7 @@ function appSidebar(user) {
 	if (features.featureGames !== false) principal.push(navLink("/games", "Juegos", NAV_ICON.gamepad));
 	if (concursoIsPublic(user)) principal.push(navLink("/concurso", "Torneo Pvp", NAV_ICON.trophy));
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
-	if (getSettings().shopEnabled !== false) principal.push(navLink("/shop", "Tienda", NAV_ICON.star));
+	if (getSettings().shopEnabled !== false) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
