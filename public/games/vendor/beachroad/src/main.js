@@ -314,7 +314,7 @@ function simulate(dt, controls) {
     vehicle.yaw = before.yaw;
     vehicle.v = 0;
   }
-  const hit = vehicle.hyper || driver.mode === 'furious' ? null : traffic.collide(vehicle);
+  const hit = vehicle.hyper ? null : traffic.collide(vehicle);
   if (hit) {
     audio.bump(hit.strength);
     rig.shake = Math.max(rig.shake, hit.strength * 0.25);

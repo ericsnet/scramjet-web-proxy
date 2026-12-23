@@ -292,73 +292,63 @@ export class Driver {
     }
     speed = Math.max(10, speed);
 
-    // Furioso no tiene miedo al tráfico: ignora coches, frenadas y adelantamientos.
-    if (furious) {
-      this.overtaking = null;
-      speed = car.vmax;
-    } else {
-      // ------------------------------------------------------- traffic plan
-      const laneNow = this.overtaking ? laneOther : home;
-      const leader = traffic.leader(car.z, dir, laneNow, this.overtaking, 360);
-      const followLimit = (other) => {
-        if (!other) return car.vmax;
-        const closing = Math.max(0, v - other.speed);
-        const safe = (furious ? 4 : 10) + v * (furious ? 0.35 : 1.15) + closing * (furious ? 0.4 : 1.1);
-        if (other.gap >= safe) return car.vmax;
-        return Math.max(0, other.speed - (safe - other.gap) * (furious ? 0.4 : 0.8));
-      };
+    // ------------------------------------------------------- traffic plan
+    const laneNow = this.overtaking ? laneOther : home;
+    const leader = traffic.leader(car.z, dir, laneNow, this.overtaking, 360);
+    const followLimit = (other) => {
+      if (!other) return car.vmax;
+      const closing = Math.max(0, v - other.speed);
+      // Furioso esquiva con márgenes mínimos: no frena por miedo.
+      const safe = (furious ? 1.5 : 10) + v * (furious ? 0.18 : 1.15) + closing * (furious ? 0.18 : 1.1);
+      if (other.gap >= safe) return car.vmax;
+      return Math.max(0, other.speed - (safe - other.gap) * (furious ? 0.15 : 0.8));
+    };
 
-      const cruiseSpeed = speed;
-      if (!this.overtaking && leader) speed = Math.min(speed, followLimit(leader));
+    const cruiseSpeed = speed;
+    if (!this.overtaking && leader) speed = Math.min(speed, followLimit(leader));
 
-      if (!this.overtaking) {
-        const gap = leader?.gap ?? Infinity;
-        const need = furious ? 50 + v * 1.0 : 45 + v * 1.4;
-        const overtakeGap = furious ? Math.max(120, 60 + v * 1.2) : Math.max(280, 180 + v * 2.2);
-        const oncomingGap = furious ? Math.max(120, 50 + v * 1.4) : Math.max(300, 180 + v * 4);
-        const targetLeader = traffic.leader(car.z, dir, laneOther, null, overtakeGap);
-        const targetClear = !targetLeader;
-        const behindClear = traffic.laneClear(car.z, dir, laneOther, Math.max(50, 18 + v * 0.35));
-        const oncomingCar = typeof traffic.oncoming === 'function'
-          ? traffic.oncoming(car.z, dir, laneOther, Math.max(600, oncomingGap))
-          : null;
-        const overtakeSeconds = (Math.min(gap, 420) + 14) / Math.max(6, v - (leader?.speed || 0));
-        const requiredGap = Math.max(200, v * 1.6 + 110 + (oncomingCar?.speed || 0) * 0.9);
-        const oncomingClear = !oncomingCar || oncomingCar.gap > Math.max(requiredGap, oncomingGap);
-        // Furioso no debe quedarse clavado detras de un coche parado: si hay
-        // hueco en el otro carril, inicia la maniobra incluso a baja velocidad.
-        const slowBlocked = furious && leader && gap < 24 && leader.speed < 8;
-        if ((v > 8 || slowBlocked) && leader && gap < need && leader.speed < cruiseSpeed - 2
-          && kNear < 1 / 300 && targetClear && behindClear && oncomingClear) {
-          this.overtaking = leader.id;
-          this.onEvent('overtake');
-        }
+    if (!this.overtaking) {
+      const gap = leader?.gap ?? Infinity;
+      const need = furious ? 120 + v * 1.5 : 45 + v * 1.4;
+      const overtakeGap = furious ? Math.max(70, 25 + v * 0.5) : Math.max(280, 180 + v * 2.2);
+      const oncomingGap = furious ? Math.max(60, 20 + v * 0.45) : Math.max(300, 180 + v * 4);
+      const targetLeader = traffic.leader(car.z, dir, laneOther, null, overtakeGap);
+      const targetClear = !targetLeader;
+      const behindClear = traffic.laneClear(car.z, dir, laneOther, Math.max(furious ? 25 : 50, (furious ? 8 : 18) + v * (furious ? 0.2 : 0.35)));
+      const oncomingCar = typeof traffic.oncoming === 'function'
+        ? traffic.oncoming(car.z, dir, laneOther, Math.max(600, oncomingGap))
+        : null;
+      const overtakeSeconds = (Math.min(gap, 420) + 14) / Math.max(6, v - (leader?.speed || 0));
+      const requiredGap = Math.max(furious ? 60 : 200, v * (furious ? 0.6 : 1.6) + (furious ? 40 : 110) + (oncomingCar?.speed || 0) * (furious ? 0.35 : 0.9));
+      const oncomingClear = !oncomingCar || oncomingCar.gap > Math.max(requiredGap, oncomingGap);
+      // Furioso adelanta antes y también si el coche de delante es lento.
+      const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
+      if ((v > 8 || slowBlocked) && leader && gap < need && leader.speed < cruiseSpeed - 1
+        && kNear < (furious ? 1 / 250 : 1 / 300) && targetClear && behindClear && oncomingClear) {
+        this.overtaking = leader.id;
+        this.onEvent('overtake');
       }
+    }
 
-      if (this.overtaking) {
-        const rel = traffic.relativePosition(this.overtaking, car.z, dir);
-        const oncomingCar = typeof traffic.oncoming === 'function'
-          ? traffic.oncoming(car.z, dir, laneOther, 700)
-          : null;
-        const oncomingSafe = !oncomingCar
-          || oncomingCar.gap > Math.max(110, (v + (oncomingCar.speed || 0)) * 1.0 + 45);
-        const behindHome = traffic.laneClear(car.z, dir, home, 45);
-        if (rel === null || rel < -18) {
-          if (behindHome || !oncomingSafe) this.overtaking = null;
-        }
-        if (!oncomingSafe) {
-          this.overtaking = null;
-          speed = Math.min(speed, 22);
-        }
-        // Ojo: `leader` se calculo antes de activar el adelantamiento y sigue
-        // siendo el coche del carril de casa. Durante la maniobra hay que mirar
-        // el carril de destino; si no, el autopilot frena y cancela el adelantamiento
-        // contra el coche que precisamente quiere esquivar.
-        const targetLeader = traffic.leader(car.z, dir, laneOther, this.overtaking, 360);
-        if (targetLeader) {
-          speed = Math.min(speed, followLimit(targetLeader));
-          if (targetLeader.gap < 16) this.overtaking = null;
-        }
+    if (this.overtaking) {
+      const rel = traffic.relativePosition(this.overtaking, car.z, dir);
+      const oncomingCar = typeof traffic.oncoming === 'function'
+        ? traffic.oncoming(car.z, dir, laneOther, 700)
+        : null;
+      const oncomingSafe = !oncomingCar
+        || oncomingCar.gap > Math.max(furious ? 25 : 110, (v + (oncomingCar.speed || 0)) * (furious ? 0.35 : 1.0) + (furious ? 15 : 45));
+      const behindHome = traffic.laneClear(car.z, dir, home, furious ? 25 : 45);
+      if (rel === null || rel < (furious ? -12 : -18)) {
+        if (behindHome || !oncomingSafe) this.overtaking = null;
+      }
+      if (!oncomingSafe) {
+        this.overtaking = null;
+        if (!furious) speed = Math.min(speed, 22);
+      }
+      const targetLeader = traffic.leader(car.z, dir, laneOther, this.overtaking, 360);
+      if (targetLeader) {
+        speed = Math.min(speed, followLimit(targetLeader));
+        if (targetLeader.gap < (furious ? 8 : 16)) this.overtaking = null;
       }
     }
     // El Hypersonic 3000 en Furioso es un caso aparte: no frena por curvas,
