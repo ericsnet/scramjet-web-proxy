@@ -320,7 +320,9 @@ export class Driver {
         : null;
       const overtakeSeconds = (Math.min(gap, 420) + 14) / Math.max(6, v - (leader?.speed || 0));
       const requiredGap = Math.max(furious ? 60 : 200, v * (furious ? 0.6 : 1.6) + (furious ? 40 : 110) + (oncomingCar?.speed || 0) * (furious ? 0.35 : 0.9));
-      const oncomingClear = !oncomingCar || oncomingCar.gap > Math.max(requiredGap, oncomingGap);
+      const oncomingClosing = Math.max(1, v + (oncomingCar?.speed || 0));
+      const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
+      const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, oncomingGap) && oncomingTtc > (furious ? 2.6 : 4.5));
       // Furioso adelanta antes y también si el coche de delante es lento.
       const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
       if ((v > 8 || slowBlocked) && leader && gap < need && leader.speed < cruiseSpeed - 1
@@ -335,15 +337,18 @@ export class Driver {
       const oncomingCar = typeof traffic.oncoming === 'function'
         ? traffic.oncoming(car.z, dir, laneOther, 700)
         : null;
-      const oncomingSafe = !oncomingCar
-        || oncomingCar.gap > Math.max(furious ? 25 : 110, (v + (oncomingCar.speed || 0)) * (furious ? 0.35 : 1.0) + (furious ? 15 : 45));
+      const oncomingClosing = Math.max(1, v + (oncomingCar?.speed || 0));
+      const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
+      const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 1.9 : 3.2);
       const behindHome = traffic.laneClear(car.z, dir, home, furious ? 25 : 45);
       if (rel === null || rel < (furious ? -12 : -18)) {
         if (behindHome || !oncomingSafe) this.overtaking = null;
       }
       if (!oncomingSafe) {
         this.overtaking = null;
-        if (!furious) speed = Math.min(speed, 22);
+        // Aborta el adelantamiento y frena solo lo justo para volver al carril.
+        const targetSpeed = Math.max(0, oncomingCar.gap / (furious ? 1.9 : 3.2) - (oncomingCar.speed || 0));
+        speed = Math.min(speed, furious ? targetSpeed : Math.min(22, targetSpeed));
       }
       const targetLeader = traffic.leader(car.z, dir, laneOther, this.overtaking, 360);
       if (targetLeader) {
@@ -362,7 +367,8 @@ export class Driver {
 
     // ---------------------------------------------------------- lane + steering
     const laneLimit = furious ? ROAD_HALF - car.spec.dims.width / 2 - 0.22 : LANE;
-    const laneRate = furious ? clamp(4.2 + v * 0.035, 4.2, 7.0) : clamp(3.0 + v * 0.03, 3.0, 5.2);
+    let laneRate = furious ? clamp(4.2 + v * 0.035, 4.2, 7.0) : clamp(3.0 + v * 0.03, 3.0, 5.2);
+    if (furious && !this.overtaking && Math.abs(this.laneOff - home) > 0.5) laneRate = Math.max(laneRate, 9);
     this.laneOff += clamp(targetOff - this.laneOff, -laneRate * dt, laneRate * dt);
     this.laneOff = clamp(this.laneOff, -laneLimit, laneLimit);
 
