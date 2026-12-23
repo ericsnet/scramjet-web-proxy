@@ -2460,8 +2460,8 @@ ${importBox}
     <button class="small primary" type="submit">Añadir</button>
   </form>
   ${subjects.length
-		? subjects.map((subject) => `<div class="actions" style="margin-bottom:6px">
-    <form method="post" action="/api/admin/agenda/subjects/rename" style="display:flex;gap:6px;flex:1">
+		? `<div class="agenda-subjects-list">${subjects.map((subject) => `<div class="agenda-subject-row">
+    <form method="post" action="/api/admin/agenda/subjects/rename" class="agenda-subject-rename">
       <input type="hidden" name="oldName" value="${esc(subject)}">
       <input name="newName" value="${esc(subject)}" maxlength="40" required>
       <button class="small" type="submit">Renombrar</button>
@@ -2470,7 +2470,7 @@ ${importBox}
       <input type="hidden" name="name" value="${esc(subject)}">
       <button class="small danger" type="submit">Eliminar</button>
     </form>
-  </div>`).join("")
+  </div>`).join("")}</div>`
 		: '<p class="muted">No hay asignaturas guardadas.</p>'}
 </div>
 <div class="card">

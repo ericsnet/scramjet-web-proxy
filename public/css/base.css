@@ -3491,3 +3491,29 @@ input[type="file"]:disabled::file-selector-button {
 	font-size: 12px;
 	font-weight: 700;
 }
+
+/* ---------------- Agenda · lista compacta de asignaturas ---------------- */
+.agenda-subjects-list {
+	display: grid;
+	gap: 6px;
+	max-width: 720px;
+}
+
+.agenda-subject-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 8px;
+	align-items: center;
+}
+
+.agenda-subject-rename {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 6px;
+	align-items: center;
+}
+
+.agenda-subject-rename input {
+	width: 100%;
+	margin: 0;
+}
