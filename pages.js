@@ -8982,6 +8982,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
   <h1>Tienda</h1>
   <p class="muted">Productos y servicios digitales. Sin pagos online: contacta con el responsable.</p>
+  <a class="primary" href="/shop/manage">Subir producto</a>
 </div>
 ${rows || '<p class="muted">No hay productos disponibles.</p>'}`;
 	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
