@@ -354,9 +354,13 @@ export class Driver {
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
       const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 0.9 : 3.2);
       const behindHome = traffic.laneClear(car.z, dir, home, 10);
-      // Solo acelera cuando ya está lateralmente despejado; si aún cambia de carril, no se come al de delante.
-      if (furious && lateralClear) {
-        speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
+      // Solo acelera cuando ya está lateralmente despejado; mientras cambia de carril iguala la velocidad del coche para no comérselo.
+      if (furious) {
+        if (lateralClear) {
+          speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
+        } else if (overtaken) {
+          speed = Math.min(speed, Math.max(0, overtakenSpeed - 2));
+        }
       } else if (overtaken && rel !== null && rel > 0 && rel < 8) {
         speed = Math.min(speed, Math.max(0, overtakenSpeed - 5));
       }
