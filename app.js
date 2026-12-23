@@ -9817,7 +9817,13 @@ app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
 	const initialText = `Hola, quiero comprar "${product?.title || purchase.productTitle}" por ${Number(purchase.price || 0).toFixed(2)} €. [[shop:${purchase.id}]]`;
 	postChatMessage(req.user.username, initialText, { channelId: channel.id });
 	res.set("Cache-Control", "no-store");
-	res.json({ ok: true, purchase, channelId: channel.id });
+	const wantsJson =
+		req.is("application/json") ||
+		String(req.get("accept") || "").includes("application/json");
+	if (wantsJson) {
+		return res.json({ ok: true, purchase, channelId: channel.id });
+	}
+	res.redirect(303, `/chat?channel=${encodeURIComponent(channel.id)}`);
 });
 
 app.post("/api/shop/purchases/:id/pay", requireAuth, sameOrigin, (req, res) => {
