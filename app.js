@@ -4100,6 +4100,44 @@ app.get("/api/public/music/:id/cover", publicMusicLimit, (req, res) => {
 	res.sendFile(file);
 });
 
+// Recursos estáticos de ProxyHub que el navegador puede pedir sin cookies
+// (manifest, service worker, chunks, runtimes y assets). Los datos del juego,
+// catálogo y API siguen requiriendo sesión.
+const proxyhubStaticOptions = {
+	extensions: ["html"],
+	index: false,
+	maxAge: 0,
+	setHeaders(res, filePath) {
+		if (filePath.includes(`${path.sep}_app${path.sep}immutable${path.sep}`)) {
+			res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+		} else if (filePath.includes(`${path.sep}rt${path.sep}`) || filePath.includes(`${path.sep}assets${path.sep}`)) {
+			res.setHeader("Cache-Control", "public, max-age=2592000");
+		}
+		if (/service-worker\.js$/.test(filePath)) {
+			res.setHeader("Cache-Control", "no-cache");
+		}
+		res.setHeader("Service-Worker-Allowed", "/games/proxyhub/");
+	},
+};
+const proxyhubStatic = express.static(PROXYHUB_BUILD_DIR, proxyhubStaticOptions);
+const PROXYHUB_PUBLIC_FILES = new Set([
+	"/manifest.json",
+	"/service-worker.js",
+	"/sw-cache.js",
+	"/favicon.ico",
+	"/apple-touch-icon.png",
+]);
+app.use("/games/proxyhub", (req, res, next) => {
+	const p = req.path || "/";
+	const isPublic =
+		PROXYHUB_PUBLIC_FILES.has(p) ||
+		p.startsWith("/_app/") ||
+		p.startsWith("/rt/") ||
+		p.startsWith("/assets/");
+	if (!isPublic) return next();
+	proxyhubStatic(req, res, next);
+});
+
 app.use(requireAuth);
 
 // ProxyHub: portal de juegos self-hosted con catálogo y assets locales/proxy.
@@ -4115,27 +4153,14 @@ app.use(
 	"/games/proxyhub",
 	requireFeature("games"),
 	(req, res, next) => {
-		res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+		// Sin COEP credentialless: si no, el navegador omite cookies en
+		// recursos no-cors (manifest, service worker, imágenes, iframes).
 		res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 		res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
 		res.setHeader("Service-Worker-Allowed", "/games/proxyhub/");
 		next();
 	},
-	express.static(PROXYHUB_BUILD_DIR, {
-		extensions: ["html"],
-		index: "index.html",
-		maxAge: 0,
-		setHeaders(res, filePath) {
-			if (filePath.includes(`${path.sep}_app${path.sep}immutable${path.sep}`)) {
-				res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-			} else if (filePath.includes(`${path.sep}rt${path.sep}`) || filePath.includes(`${path.sep}assets${path.sep}`)) {
-				res.setHeader("Cache-Control", "public, max-age=2592000");
-			}
-			if (/service-worker\.js$/.test(filePath)) {
-				res.setHeader("Cache-Control", "no-cache");
-			}
-		},
-	}),
+	proxyhubStatic,
 	(req, res, next) => {
 		if (req.method !== "GET" && req.method !== "HEAD") return next();
 		const p = req.path || "/";

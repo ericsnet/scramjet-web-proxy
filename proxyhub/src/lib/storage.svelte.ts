@@ -482,8 +482,8 @@ class StorageManager {
     }
   }
 
-  collectServerSave() {
-    const keys = [
+  serverSaveKeys() {
+    return [
       "theme",
       "rounding",
       "keybinds",
@@ -496,8 +496,37 @@ class StorageManager {
       "settings",
       "libraryModeDismissed",
     ];
+  }
+
+  getLocalSaveVersion() {
+    try {
+      const value = Number(localStorage.getItem("proxyhub:server-save-version"));
+      return Number.isInteger(value) && value >= 0 ? value : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  setLocalSaveVersion(version: number) {
+    this.saveVersion = version;
+    try {
+      localStorage.setItem("proxyhub:server-save-version", String(version));
+    } catch {}
+  }
+
+  normalizeSaveData(data: Record<string, unknown> | null | undefined) {
+    const incoming = data && typeof data === "object" ? data : {};
+    const out: Record<string, string> = {};
+    for (const key of this.serverSaveKeys()) {
+      const value = incoming[key];
+      if (typeof value === "string") out[key] = value;
+    }
+    return out;
+  }
+
+  collectServerSave() {
     const data: Record<string, string> = {};
-    for (const key of keys) {
+    for (const key of this.serverSaveKeys()) {
       try {
         const value = localStorage.getItem(key);
         if (value != null) data[key] = value;
@@ -507,24 +536,10 @@ class StorageManager {
   }
 
   applyServerSave(data: Record<string, unknown> | null | undefined) {
-    const keys = [
-      "theme",
-      "rounding",
-      "keybinds",
-      "gamepadBinds",
-      "hiddenThemes",
-      "playTime",
-      "installed",
-      "favorites",
-      "selectedVersions",
-      "settings",
-      "libraryModeDismissed",
-    ];
-    const incoming = data && typeof data === "object" ? data : {};
-    for (const key of keys) {
-      const value = incoming[key];
+    const incoming = this.normalizeSaveData(data);
+    for (const key of this.serverSaveKeys()) {
       try {
-        if (typeof value === "string") localStorage.setItem(key, value);
+        if (typeof incoming[key] === "string") localStorage.setItem(key, incoming[key]);
         else localStorage.removeItem(key);
       } catch {}
     }
@@ -546,7 +561,7 @@ class StorageManager {
 
   async pushServerSave(
     snapshot: Record<string, string>,
-    baseVersion: number,
+    baseVersion?: number,
     keepalive = false,
   ) {
     if (this.serverSyncing) {
@@ -555,6 +570,7 @@ class StorageManager {
     }
     const serialized = JSON.stringify(snapshot);
     if (serialized === this.lastServerSnapshot) return;
+    const base = Math.max(baseVersion ?? 0, this.getLocalSaveVersion());
     this.serverSyncing = true;
     try {
       const res = await fetch("/api/games/proxyhub/save", {
@@ -562,14 +578,16 @@ class StorageManager {
         credentials: "same-origin",
         keepalive,
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify({ data: snapshot, baseVersion }),
+        body: JSON.stringify({ data: snapshot, baseVersion: base }),
       });
       if (res.status === 409) {
         const json = await res.json().catch(() => null);
         if (json?.save) {
           this.applyServerSave(json.save.data);
-          this.saveVersion = json.save.version || 0;
-          this.lastServerSnapshot = JSON.stringify(this.collectServerSave());
+          this.setLocalSaveVersion(json.save.version || 0);
+          this.lastServerSnapshot = JSON.stringify(
+            this.normalizeSaveData(json.save.data),
+          );
           if (
             typeof sessionStorage !== "undefined" &&
             sessionStorage.getItem("proxyhub-conflict-reload") !== "1"
@@ -583,7 +601,7 @@ class StorageManager {
       if (res.ok) {
         const json = await res.json().catch(() => null);
         if (json?.ok) {
-          this.saveVersion = json.version;
+          this.setLocalSaveVersion(json.version);
           this.lastServerSnapshot = serialized;
           try {
             sessionStorage.removeItem("proxyhub-conflict-reload");
@@ -603,17 +621,25 @@ class StorageManager {
   async syncInitialServerSave() {
     if (typeof window === "undefined") return;
     const server = await this.pullServerSave();
-    if (server && server.version > 0 && server.data) {
-      this.applyServerSave(server.data);
-      this.saveVersion = server.version;
+    const localVersion = this.getLocalSaveVersion();
+    if (server && server.version > 0) {
+      if (server.version !== localVersion) {
+        this.applyServerSave(server.data);
+        this.setLocalSaveVersion(server.version);
+      } else {
+        this.saveVersion = server.version;
+      }
+      this.lastServerSnapshot = JSON.stringify(
+        this.normalizeSaveData(server.data),
+      );
     } else {
-      this.saveVersion = 0;
+      this.setLocalSaveVersion(0);
+      this.lastServerSnapshot = "{}";
       const local = this.collectServerSave();
       if (Object.keys(local).length > 0) {
         await this.pushServerSave(local, 0);
       }
     }
-    this.lastServerSnapshot = JSON.stringify(this.collectServerSave());
     this.startServerSaveSync();
   }
 
@@ -641,7 +667,7 @@ class StorageManager {
   flushServerSave(keepalive = false) {
     const local = this.collectServerSave();
     if (JSON.stringify(local) === this.lastServerSnapshot) return;
-    void this.pushServerSave(local, this.saveVersion, keepalive);
+    void this.pushServerSave(local, undefined, keepalive);
   }
 
   refreshLibrary() {

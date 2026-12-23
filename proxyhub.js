@@ -47,7 +47,9 @@ function copyHeaders(upstream, res) {
 
 async function pipeUpstream(req, res, next, pathname) {
 	if (req.method !== "GET" && req.method !== "HEAD") return next();
-	const target = upstreamUrl(pathname + (req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : ""));
+	const target = upstreamUrl(pathname);
+	const queryIndex = req.url.indexOf("?");
+	if (queryIndex >= 0) target.search = req.url.slice(queryIndex);
 	if (target.origin !== new URL(UPSTREAM_ORIGIN).origin) {
 		return res.status(400).type("text/plain").send("Bad upstream URL");
 	}
@@ -98,7 +100,9 @@ export async function proxyhubDownload(req, res) {
 	if (!/^[a-zA-Z0-9_-]{1,120}$/.test(id)) return res.status(400).json({ error: "bad-id" });
 	const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
 	try {
-		const upstream = await fetch(upstreamUrl(`/api/download/${encodeURIComponent(id)}${qs}`), {
+		const target = upstreamUrl(`/api/download/${encodeURIComponent(id)}`);
+		if (qs) target.search = qs;
+		const upstream = await fetch(target, {
 			headers: { accept: "application/json", "accept-encoding": "identity" },
 		});
 		if (!upstream.ok) {

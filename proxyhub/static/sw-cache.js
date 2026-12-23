@@ -1,11 +1,11 @@
 const scopeMatch = new URL(self.registration.scope).pathname.match(
-  /^\/cdn\/(?:assets\/(?:html|flash|emulation)|m\/(?:h|f|e))\/([^/]+)\//,
+  /^\/games\/proxyhub\/cdn\/(?:assets\/(?:html|flash|emulation)|m\/(?:h|f|e))\/([^/]+)\//,
 );
 const GAME_CACHE = scopeMatch ? `game-${scopeMatch[1]}` : null;
 
 const GAME_CDN = new URL(self.location.href).searchParams.get("cdn") || "";
 const GAME_PATH_RE =
-  /^\/cdn\/(?:assets\/(html|flash|emulation)|m\/([hfe]))\/([^/]+\/[^/]+\/.+)$/;
+  /^\/games\/proxyhub\/cdn\/(?:assets\/(html|flash|emulation)|m\/([hfe]))\/([^/]+\/[^/]+\/.+)$/;
 const WORKER_ONLY_RE = /(?:\/|\.html?|\.loader\.js|\/Build\/[^/]+\.json)$/i;
 const RANGE_RE = /^bytes=\d+-\d*$/;
 const BLOCKED_STATUSES = new Set([401, 403, 407, 429, 451]);
@@ -38,9 +38,9 @@ function rewriteUnityRefs(text) {
 
 function toLegacyAssetPath(pathname) {
   return pathname
-    .replace(/^\/cdn\/m\/h\//, "/cdn/assets/html/")
-    .replace(/^\/cdn\/m\/f\//, "/cdn/assets/flash/")
-    .replace(/^\/cdn\/m\/e\//, "/cdn/assets/emulation/");
+    .replace(/^\/games\/proxyhub\/cdn\/m\/h\//, "/games/proxyhub/cdn/assets/html/")
+    .replace(/^\/games\/proxyhub\/cdn\/m\/f\//, "/games/proxyhub/cdn/assets/flash/")
+    .replace(/^\/games\/proxyhub\/cdn\/m\/e\//, "/games/proxyhub/cdn/assets/emulation/");
 }
 
 function sanitizeHtml(html) {
@@ -71,7 +71,7 @@ function sanitizeHtml(html) {
 
 async function transformResponse(response, pathname) {
   if (!response?.ok) return response;
-  if (!/^\/cdn\/(?:assets\/html|m\/h)\//.test(pathname)) return response;
+  if (!/^\/games\/proxyhub\/cdn\/(?:assets\/html|m\/h)\//.test(pathname)) return response;
 
   const contentType = (
     response.headers.get("content-type") || ""
