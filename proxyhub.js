@@ -21,7 +21,7 @@ export function proxyhubJson(filename, cacheSeconds = 300) {
 			if (err) {
 				return res.status(404).json({ error: "notfound" });
 			}
-			res.set("Cache-Control", `public, max-age=${cacheSeconds}`);
+			res.set("Cache-Control", "no-store");
 			res.type("application/json").send(text);
 		});
 	};
