@@ -9039,7 +9039,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
       <input type="hidden" name="seller" class="shop-seller-value" required>
       <div class="friend-results shop-seller-results" hidden>
-        ${users.map((name) => `<button type="button" class="dm-result friend-result" data-seller="${esc(name)}"><span class="friend-name">${esc(name)}</span></button>`).join("")}
+        ${users.map((entry) => `<button type="button" class="dm-result friend-result" data-seller="${esc(entry.username)}">
+          ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
+          <span class="friend-name">${esc(entry.username)}</span>
+          <span class="badge">${esc(roleLabel(entry.role))}</span>
+        </button>`).join("")}
       </div>
       <p class="muted shop-seller-selected"></p>
     </div>
@@ -9154,7 +9158,11 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <input type="search" class="shop-seller-search" placeholder="Buscar usuario…" autocomplete="off" aria-label="Buscar responsable de ventas">
       <input type="hidden" name="seller" class="shop-seller-value" required>
       <div class="friend-results shop-seller-results" hidden>
-        ${users.map((name) => `<button type="button" class="dm-result friend-result" data-seller="${esc(name)}"><span class="friend-name">${esc(name)}</span></button>`).join("")}
+        ${users.map((entry) => `<button type="button" class="dm-result friend-result" data-seller="${esc(entry.username)}">
+          ${userAvatar(entry.username, entry.icon, "chat-member-avatar", entry.role)}
+          <span class="friend-name">${esc(entry.username)}</span>
+          <span class="badge">${esc(roleLabel(entry.role))}</span>
+        </button>`).join("")}
       </div>
       <p class="muted shop-seller-selected"></p>
     </div>

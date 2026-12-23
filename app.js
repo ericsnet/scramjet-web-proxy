@@ -9672,7 +9672,7 @@ app.get("/shop/manage", requireAuth, (req, res) => {
 		user: req.user,
 		products: mine,
 		purchases: listPurchases(req.user.username),
-		users: listUsers().map((entry) => entry.username),
+		users: listUsers(),
 		notice: req.query.ok === "created" ? "Producto creado." : "",
 		error: errors[req.query.error] || "",
 	}));
@@ -9725,7 +9725,7 @@ app.get("/admin/shop", requireAdmin, (req, res) => {
 		user: req.user,
 		products: listProducts({ includeInactive: true }),
 		purchases: listPurchases(req.user.username),
-		users: listUsers().map((entry) => entry.username),
+		users: listUsers(),
 		notice: req.query.ok === "created" ? "Producto creado." : "",
 		error: errors[req.query.error] || "",
 	}));
