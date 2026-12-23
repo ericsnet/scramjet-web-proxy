@@ -312,6 +312,11 @@ export class Driver {
 
     if (!this.overtaking) {
       const gap = leader?.gap ?? Infinity;
+      const minOvertakeGap = furious ? 12 + Math.abs(v - (leader?.speed ?? v)) * 0.8 : 18;
+      // Antes de cambiar de carril, abre un poco de hueco frenando detrás del coche.
+      if (furious && leader && gap < minOvertakeGap) {
+        speed = Math.min(speed, Math.max(0, leader.speed - 10));
+      }
       const need = furious ? 120 + v * 1.5 : 45 + v * 1.4;
       const overtakeGap = furious ? Math.max(70, 25 + v * 0.5) : Math.max(280, 180 + v * 2.2);
       const oncomingGap = furious ? Math.max(60, 20 + v * 0.45) : Math.max(300, 180 + v * 4);
@@ -328,7 +333,7 @@ export class Driver {
       const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, oncomingGap) && oncomingTtc > (furious ? 2.6 : 4.5));
       // Furioso adelanta antes y también si el coche de delante es lento.
       const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
-      if ((v > 8 || slowBlocked) && leader && gap < need
+      if ((v > 8 || slowBlocked) && leader && gap < need && gap >= minOvertakeGap
         && (leader.speed < cruiseSpeed - 1 || (furious && leader.speed < cruiseSpeed + 20))
         && kNear < (furious ? 1 / 250 : 1 / 300) && targetClear && behindClear && oncomingClear) {
         this.overtaking = leader.id;
@@ -341,6 +346,7 @@ export class Driver {
       const overtaken = traffic.cars.find((c) => c.id === this.overtaking);
       const overtakenSpeed = overtaken?.v ?? 0;
       const alongside = rel !== null && rel > -8 && rel < 8;
+      const lateralClear = Math.abs(this.laneOff - home) > 3.0;
       const oncomingCar = typeof traffic.oncoming === 'function'
         ? traffic.oncoming(car.z, dir, laneOther, 700)
         : null;
@@ -348,8 +354,12 @@ export class Driver {
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
       const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 1.9 : 3.2);
       const behindHome = traffic.laneClear(car.z, dir, home, 10);
-      // Furioso acelera para pasar de verdad, incluso si el de delante va a la misma velocidad.
-      if (furious) speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
+      // Solo acelera cuando ya está lateralmente despejado; si aún cambia de carril, no se come al de delante.
+      if (furious && lateralClear) {
+        speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
+      } else if (overtaken && rel !== null && rel > 0 && rel < 8) {
+        speed = Math.min(speed, Math.max(0, overtakenSpeed - 5));
+      }
       if (rel === null || rel < -8) {
         if (behindHome || !oncomingSafe) this.overtaking = null;
       }
