@@ -328,7 +328,8 @@ export class Driver {
       const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, oncomingGap) && oncomingTtc > (furious ? 2.6 : 4.5));
       // Furioso adelanta antes y también si el coche de delante es lento.
       const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
-      if ((v > 8 || slowBlocked) && leader && gap < need && leader.speed < cruiseSpeed - 1
+      if ((v > 8 || slowBlocked) && leader && gap < need
+        && (leader.speed < cruiseSpeed - 1 || (furious && leader.speed < cruiseSpeed + 20))
         && kNear < (furious ? 1 / 250 : 1 / 300) && targetClear && behindClear && oncomingClear) {
         this.overtaking = leader.id;
         this.onEvent('overtake');
@@ -337,21 +338,31 @@ export class Driver {
 
     if (this.overtaking) {
       const rel = traffic.relativePosition(this.overtaking, car.z, dir);
+      const overtaken = traffic.cars.find((c) => c.id === this.overtaking);
+      const overtakenSpeed = overtaken?.v ?? 0;
+      const alongside = rel !== null && rel > -8 && rel < 8;
       const oncomingCar = typeof traffic.oncoming === 'function'
         ? traffic.oncoming(car.z, dir, laneOther, 700)
         : null;
       const oncomingClosing = Math.max(1, v + (oncomingCar?.speed || 0));
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
       const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 1.9 : 3.2);
-      const behindHome = traffic.laneClear(car.z, dir, home, furious ? 25 : 45);
-      if (rel === null || rel < (furious ? -12 : -18)) {
+      const behindHome = traffic.laneClear(car.z, dir, home, 10);
+      // Furioso acelera para pasar de verdad, incluso si el de delante va a la misma velocidad.
+      if (furious) speed = Math.max(speed, Math.min(car.vmax, overtakenSpeed + 25));
+      if (rel === null || rel < -8) {
         if (behindHome || !oncomingSafe) this.overtaking = null;
       }
       if (!oncomingSafe) {
-        this.overtaking = null;
-        // Aborta el adelantamiento y frena solo lo justo para volver al carril.
-        const targetSpeed = Math.max(0, oncomingCar.gap / (furious ? 1.9 : 3.2) - (oncomingCar.speed || 0));
-        speed = Math.min(speed, furious ? targetSpeed : Math.min(22, targetSpeed));
+        if (!alongside) {
+          this.overtaking = null;
+          // Aborta el adelantamiento y frena solo lo justo para volver al carril.
+          const targetSpeed = Math.max(0, oncomingCar.gap / (furious ? 1.9 : 3.2) - (oncomingCar.speed || 0));
+          speed = Math.min(speed, furious ? targetSpeed : Math.min(22, targetSpeed));
+        } else {
+          // No puede volver al carril mientras está en paralelo: frena para caer detrás.
+          speed = Math.min(speed, Math.max(0, overtakenSpeed - 10));
+        }
       }
       const targetLeader = traffic.leader(car.z, dir, laneOther, this.overtaking, 360);
       if (targetLeader) {
