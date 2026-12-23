@@ -394,7 +394,7 @@ export class Driver {
     const targetOff = this.overtaking ? laneOther : home;
 
     // ---------------------------------------------------------- lane + steering
-    const laneLimit = furious ? ROAD_HALF - car.spec.dims.width / 2 - 0.22 : LANE;
+    const laneLimit = LANE;
     let laneRate = furious ? clamp(4.2 + v * 0.035, 4.2, 7.0) : clamp(3.0 + v * 0.03, 3.0, 5.2);
     if (furious && !this.overtaking && Math.abs(this.laneOff - home) > 0.5) laneRate = Math.max(laneRate, 9);
     this.laneOff += clamp(targetOff - this.laneOff, -laneRate * dt, laneRate * dt);
