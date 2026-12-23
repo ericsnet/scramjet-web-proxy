@@ -440,6 +440,7 @@ function appSidebar(user) {
 		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
 	}
 	if (isStaff) {
+		admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.inbox));
 		admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
 		admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.calendar));
 		admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
@@ -7852,8 +7853,29 @@ export function quarantinePage({ settings, user = null } = {}) {
 	return shell("Cuarentena · Proxy Web", body);
 }
 
-export function blockedPage({ title = "Cuenta bloqueada", message = "", user = null } = {}) {
+export function blockedPage({ title = "Cuenta bloqueada", message = "", user = null, token = "", username = "", appeals = [], sent = false, error = "" } = {}) {
 	const actions = `${user ? '<form method="post" action="/logout" class="inline-form"><button class="small" type="submit">Cerrar sesión</button></form>' : '<a class="small primary-small" href="/login">Volver al login</a>'}`;
+	const thread = Array.isArray(appeals) && appeals.length
+		? appeals.map((appeal) => `
+<div class="card" style="margin-top:12px">
+  <p class="muted">Estado: ${esc(appeal.status || "open")}</p>
+  ${(appeal.messages || []).map((item) => `<p><strong>${esc(item.by)}</strong>: ${esc(item.text)}</p>`).join("")}
+  ${(appeal.replies || []).map((item) => `<p><strong>Staff (${esc(item.by)})</strong>: ${esc(item.text)}</p>`).join("")}
+</div>`).join("")
+		: "";
+	const appealForm = token && username
+		? `<div class="card" style="margin-top:16px">
+  <h2>Hablar con el staff</h2>
+  <p class="muted">Explica tu caso a moderadores, administradores o al creador.</p>
+  ${sent ? '<p class="msg ok">Mensaje enviado al staff.</p>' : ""}
+  ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+  <form method="post" action="/api/appeal">
+    <input type="hidden" name="token" value="${esc(token)}">
+    <textarea name="message" rows="4" maxlength="2000" placeholder="Cuéntanos qué ha pasado…" required></textarea>
+    <button class="primary" type="submit">Enviar al staff</button>
+  </form>
+</div>`
+		: "";
 	const body = statusScreen({
 		code: 403,
 		family: "Permisos",
@@ -7861,8 +7883,33 @@ export function blockedPage({ title = "Cuenta bloqueada", message = "", user = n
 		message: message || "Esta cuenta está bloqueada. Contacta con el administrador.",
 		actions,
 		hint: "Si crees que es un error, habla con el administrador del centro.",
-	});
+	}) + appealForm + thread;
 	return shell(`${esc(title)} · Proxy Web`, body);
+}
+
+export function appealsAdminPage({ user, appeals = [] } = {}) {
+	const rows = appeals.map((appeal) => `
+<div class="card">
+  <h2>${esc(appeal.username)} <span class="badge">${esc(appeal.status || "open")}</span></h2>
+  <p class="muted">${esc(appeal.createdAt || "")}</p>
+  ${(appeal.messages || []).map((item) => `<p><strong>${esc(item.by)}</strong>: ${esc(item.text)}</p>`).join("")}
+  ${(appeal.replies || []).map((item) => `<p><strong>Staff (${esc(item.by)})</strong>: ${esc(item.text)}</p>`).join("")}
+  <form method="post" action="/api/admin/appeals/${esc(appeal.id)}/reply">
+    <textarea name="text" rows="2" placeholder="Responder al usuario…" required></textarea>
+    <button class="small primary" type="submit">Responder</button>
+  </form>
+  <form method="post" action="/api/admin/appeals/${esc(appeal.id)}/status" style="margin-top:6px">
+    <input type="hidden" name="status" value="${appeal.status === "open" ? "closed" : "open"}">
+    <button class="small" type="submit">${appeal.status === "open" ? "Cerrar" : "Reabrir"}</button>
+  </form>
+</div>`).join("");
+	const body = `
+<div class="card">
+  <h1>Apelaciones de cuentas bloqueadas</h1>
+  <p class="muted">Mensajes de usuarios bloqueados para recuperar su cuenta.</p>
+</div>
+${rows || '<p class="muted">No hay apelaciones.</p>'}`;
+	return shell("Apelaciones · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
 // Localify se sirve como la app en sí: se inyectan el cristal de la isla y

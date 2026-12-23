@@ -128,6 +128,7 @@ import {
 	shopPage,
 	shopAdminPage,
 	shopManagePage,
+	appealsAdminPage,
 	minecraftPage,
 	settingsPage,
 	auditPage,
@@ -412,6 +413,14 @@ import {
 	flushFriends,
 } from "./friends.js";
 import { isPrivateDestination } from "./net-guard.js";
+import {
+	listAppeals,
+	getAppeal,
+	listAppealsForUser,
+	createAppeal,
+	addReply as addAppealReply,
+	setAppealStatus,
+} from "./appeals.js";
 import {
 	listProducts,
 	getProduct,
@@ -1688,6 +1697,7 @@ function requireAuth(req, res, next) {
 		destroySession(session.token, "banned");
 		const token = createBlockFlash(
 			"Tu cuenta está bloqueada por seguridad. Contacta con un administrador.",
+			session.username,
 		);
 		if (req.path.startsWith("/api/")) {
 			return res.status(403).json({ error: "user_banned" });
@@ -1698,6 +1708,7 @@ function requireAuth(req, res, next) {
 		destroySession(session.token, "device-banned");
 		const token = createBlockFlash(
 			"Este dispositivo está bloqueado por seguridad. Contacta con un administrador.",
+			session.username,
 		);
 		if (req.path.startsWith("/api/")) {
 			return res.status(403).json({ error: "device_banned" });
@@ -2074,11 +2085,12 @@ function sameSiteRequest(req, res, next) {
 
 const blockFlashes = new Map(); // token -> { message, expires }
 
-function createBlockFlash(message) {
+function createBlockFlash(message, username = "") {
 	const token = crypto.randomBytes(18).toString("hex");
 	blockFlashes.set(token, {
 		message: String(message || "").slice(0, 500),
-		expires: Date.now() + 10 * 60 * 1000,
+		username: String(username || "").slice(0, 64),
+		expires: Date.now() + 24 * 60 * 60 * 1000,
 	});
 	return token;
 }
@@ -3216,10 +3228,28 @@ app.get("/blocked", (req, res) => {
 		blockFlashes.delete(token);
 		return res.redirect(303, "/login?error=blocked");
 	}
-	blockFlashes.delete(token);
+	const appeals = entry.username ? listAppealsForUser(entry.username) : [];
 	res.status(403).set("Cache-Control", "no-store").type("html").send(
-		blockedPage({ message: entry.message }),
+		blockedPage({
+			message: entry.message,
+			token,
+			username: entry.username,
+			appeals,
+			sent: req.query.sent === "1",
+			error: req.query.error === "1" ? "No se pudo enviar el mensaje." : "",
+		}),
 	);
+});
+
+app.post("/api/appeal", sameOrigin, (req, res) => {
+	const token = String(req.body?.token || "");
+	const entry = blockFlashes.get(token);
+	if (!entry || entry.expires < Date.now() || !entry.username) {
+		return res.redirect(303, "/login?error=blocked");
+	}
+	const result = createAppeal(entry.username, req.body?.message);
+	if (result.error) return res.redirect(303, `/blocked?t=${encodeURIComponent(token)}&error=1`);
+	res.redirect(303, `/blocked?t=${encodeURIComponent(token)}&sent=1`);
 });
 
 app.get("/denied", (req, res) => {
@@ -3370,6 +3400,7 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 		});
 		const token = createBlockFlash(
 			"Tu cuenta está bloqueada por seguridad. Contacta con un administrador.",
+			user.username,
 		);
 		return res.redirect(303, `/blocked?t=${token}`);
 	}
@@ -3386,7 +3417,7 @@ app.post("/api/login", sameOrigin, async (req, res) => {
 			(user.blockedUntil
 				? "Esta cuenta está bloqueada temporalmente."
 				: "Esta cuenta está bloqueada.");
-		const token = createBlockFlash(message);
+		const token = createBlockFlash(message, user.username);
 		return res.redirect(303, `/blocked?t=${token}`);
 	}
 	if (settings.quarantineMode && !isAdminRole(user.role)) {
@@ -9862,6 +9893,23 @@ app.post("/api/shop/products/:id/comments", requireAuth, sameOrigin, (req, res) 
 app.get("/admin/shop", requireAdmin, (req, res) => {
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(shopAdminPage({ user: req.user, products: listProducts({ includeInactive: true }), purchases: listPurchases(req.user.username) }));
+});
+
+app.get("/admin/appeals", requireStaff, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(appealsAdminPage({ user: req.user, appeals: listAppeals() }));
+});
+
+app.post("/api/admin/appeals/:id/reply", requireStaff, sameOrigin, (req, res) => {
+	const result = addAppealReply(req.params.id, req.user.username, req.body?.text);
+	if (result.error) return res.redirect(303, "/admin/appeals?error=1");
+	res.redirect(303, "/admin/appeals?ok=replied");
+});
+
+app.post("/api/admin/appeals/:id/status", requireStaff, sameOrigin, (req, res) => {
+	const result = setAppealStatus(req.params.id, String(req.body?.status || ""));
+	if (result.error) return res.redirect(303, "/admin/appeals?error=1");
+	res.redirect(303, "/admin/appeals?ok=status");
 });
 
 app.get("/admin/security", requireAdmin, async (req, res) => {
