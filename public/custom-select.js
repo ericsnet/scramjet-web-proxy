@@ -162,7 +162,9 @@
 
 		function close() {
 			wrapper.classList.remove("is-open", "drop-up");
+			menu.style.display = "";
 			menu.removeAttribute("style");
+			if (menu.parentNode !== wrapper) wrapper.appendChild(menu);
 			button.setAttribute("aria-expanded", "false");
 			button.removeAttribute("aria-activedescendant");
 			activeIndex = -1;
@@ -173,7 +175,7 @@
 		}
 
 		function outside(event) {
-			if (!wrapper.contains(event.target)) close();
+			if (!wrapper.contains(event.target) && !menu.contains(event.target)) close();
 		}
 
 		function open() {
@@ -181,6 +183,8 @@
 			if (openInstance && openInstance !== instance) openInstance.close();
 			openInstance = instance;
 			rebuild();
+			document.body.appendChild(menu);
+			menu.style.display = "block";
 			wrapper.classList.add("is-open");
 			button.setAttribute("aria-expanded", "true");
 			const selected = [...select.options].findIndex((option) => option.selected && !option.disabled);
