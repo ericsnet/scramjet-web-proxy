@@ -9711,6 +9711,9 @@ app.get("/shop/manage", requireAuth, (req, res) => {
 
 app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
 	const seller = String(req.body?.seller || req.user.username).trim();
+	if (req.body?.type === "service" && req.files?.file?.[0]?.path) {
+		try { fs.rmSync(req.files.file[0].path, { force: true }); } catch {}
+	}
 	const result = createProduct(
 		{
 			title: req.body?.title,
@@ -9854,6 +9857,9 @@ app.get("/api/shop/download/:token", requireAuth, (req, res) => {
 });
 
 app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
+	if (req.body?.type === "service" && req.files?.file?.[0]?.path) {
+		try { fs.rmSync(req.files.file[0].path, { force: true }); } catch {}
+	}
 	const result = createProduct(
 		{
 			title: req.body?.title,

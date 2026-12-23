@@ -9099,10 +9099,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       </div>
       <input type="hidden" name="seller" class="shop-seller-value" required>
     </div>
-    <label>Archivo (si es tipo archivo)</label>
-    <input type="file" name="file">
-    <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
-    <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
+    <label for="shop-file">Archivo del producto (cualquier tipo, también de prueba)</label>
+    <input id="shop-file" class="shop-file-input" type="file" name="file">
+    <label for="shop-image">Imagen del producto (PNG, JPG, GIF o WebP)</label>
+    <input id="shop-image" class="shop-file-input" type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
@@ -9144,6 +9144,19 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") setOpen(false);
     });
+    const typeSelect = form.querySelector('select[name="type"]');
+    const fileInput = form.querySelector('input[name="file"]');
+    const fileLabel = form.querySelector('label[for="shop-file"]');
+    const syncFileField = () => {
+      if (!typeSelect || !fileInput) return;
+      const isService = typeSelect.value === "service";
+      fileInput.disabled = isService;
+      fileInput.required = !isService;
+      if (isService) fileInput.value = "";
+      if (fileLabel) fileLabel.style.opacity = isService ? "0.5" : "";
+    };
+    typeSelect?.addEventListener("change", syncFileField);
+    syncFileField();
     form.addEventListener("submit", (event) => {
       if (!value.value) {
         event.preventDefault();
@@ -9229,10 +9242,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       </div>
       <input type="hidden" name="seller" class="shop-seller-value" required>
     </div>
-    <label>Archivo (si es tipo archivo)</label>
-    <input type="file" name="file">
-    <label>Imagen del producto (PNG, JPG, GIF o WebP)</label>
-    <input type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
+    <label for="shop-file">Archivo del producto (cualquier tipo, también de prueba)</label>
+    <input id="shop-file" class="shop-file-input" type="file" name="file">
+    <label for="shop-image">Imagen del producto (PNG, JPG, GIF o WebP)</label>
+    <input id="shop-image" class="shop-file-input" type="file" name="image" accept="image/png,image/jpeg,image/gif,image/webp">
     <label class="check"><input type="checkbox" name="active" checked> Activo</label>
     <button class="primary" type="submit">Crear producto</button>
   </form>
@@ -9274,6 +9287,19 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") setOpen(false);
     });
+    const typeSelect = form.querySelector('select[name="type"]');
+    const fileInput = form.querySelector('input[name="file"]');
+    const fileLabel = form.querySelector('label[for="shop-file"]');
+    const syncFileField = () => {
+      if (!typeSelect || !fileInput) return;
+      const isService = typeSelect.value === "service";
+      fileInput.disabled = isService;
+      fileInput.required = !isService;
+      if (isService) fileInput.value = "";
+      if (fileLabel) fileLabel.style.opacity = isService ? "0.5" : "";
+    };
+    typeSelect?.addEventListener("change", syncFileField);
+    syncFileField();
     form.addEventListener("submit", (event) => {
       if (!value.value) {
         event.preventDefault();
