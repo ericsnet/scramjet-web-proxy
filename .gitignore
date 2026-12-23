@@ -28,3 +28,6 @@ eaglercraft-roles-plugin/libs/*
 __pycache__/
 
 .rcon
+
+# Build de ProxyHub (generado)
+public/games/proxyhub/

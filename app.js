@@ -227,6 +227,13 @@ import {
 	canAccessGame,
 	submitGameScore,
 } from "./games.js";
+import { getGameSave, putGameSave, deleteGameSave } from "./game-saves.js";
+import {
+	PROXYHUB_BUILD_DIR,
+	proxyhubJson,
+	proxyhubCdn,
+	proxyhubDownload,
+} from "./proxyhub.js";
 import {
 	getConcursoState,
 	getConcursoPublicState,
@@ -993,6 +1000,13 @@ app.use("/api/screen/frame", (req, res, next) => {
 	next();
 });
 app.use("/api/screen/frame", express.json({ limit: "4mb" }));
+// Los saves de juegos pueden pesar más que el límite general de 64 KB.
+app.use("/api/games", (req, res, next) => {
+	if (req.method !== "PUT" || !/^\/[^/]+\/save\/?$/.test(req.path)) return next();
+	const session = getSession(req);
+	if (!session) return res.status(401).json({ error: "unauthorized" });
+	return express.json({ limit: "300kb" })(req, res, next);
+});
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
 app.use(formErrorMiddleware());
@@ -4087,6 +4101,52 @@ app.get("/api/public/music/:id/cover", publicMusicLimit, (req, res) => {
 });
 
 app.use(requireAuth);
+
+// ProxyHub: portal de juegos self-hosted con catálogo y assets locales/proxy.
+app.use("/games/proxyhub/api/catalog", requireFeature("games"), proxyhubJson("catalog.json"));
+app.use("/games/proxyhub/api/collections", requireFeature("games"), proxyhubJson("collections.json"));
+app.use("/games/proxyhub/api/porters", requireFeature("games"), proxyhubJson("porters.json"));
+app.get("/games/proxyhub/api/download/:id", requireFeature("games"), proxyhubDownload);
+app.use("/games/proxyhub/api", requireFeature("games"), (req, res) => {
+	res.status(404).json({ error: "notfound" });
+});
+app.use("/games/proxyhub/cdn", requireFeature("games"), proxyhubCdn);
+app.use(
+	"/games/proxyhub",
+	requireFeature("games"),
+	(req, res, next) => {
+		res.setHeader("Cross-Origin-Embedder-Policy", "credentialless");
+		res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+		res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+		res.setHeader("Service-Worker-Allowed", "/games/proxyhub/");
+		next();
+	},
+	express.static(PROXYHUB_BUILD_DIR, {
+		extensions: ["html"],
+		index: "index.html",
+		maxAge: 0,
+		setHeaders(res, filePath) {
+			if (filePath.includes(`${path.sep}_app${path.sep}immutable${path.sep}`)) {
+				res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+			} else if (filePath.includes(`${path.sep}rt${path.sep}`) || filePath.includes(`${path.sep}assets${path.sep}`)) {
+				res.setHeader("Cache-Control", "public, max-age=2592000");
+			}
+			if (/service-worker\.js$/.test(filePath)) {
+				res.setHeader("Cache-Control", "no-cache");
+			}
+		},
+	}),
+	(req, res, next) => {
+		if (req.method !== "GET" && req.method !== "HEAD") return next();
+		const p = req.path || "/";
+		const blocked = ["/_app/", "/rt/", "/assets/", "/cdn/", "/api/"];
+		if (blocked.some((prefix) => p.startsWith(prefix)) || /\.[a-zA-Z0-9]+$/.test(p)) {
+			return next();
+		}
+		res.set("Cache-Control", "no-store");
+		res.sendFile(path.join(PROXYHUB_BUILD_DIR, "index.html"));
+	},
+);
 
 // Contenido privado del creador: ni la página ni sus archivos estáticos
 // deben ser accesibles para otras cuentas (incluidas las de prueba).
@@ -8712,6 +8772,53 @@ app.post("/api/announcements/seen", sameOrigin, (req, res) => {
 	const result = markAnnouncementsSeen(req.user.username, req.body?.ids);
 	if (result.error) return res.status(400).json({ error: result.error });
 	res.json({ ok: true });
+});
+
+app.get("/api/games/:id/save", requireFeature("games"), (req, res) => {
+	const game = getGame(req.params.id);
+	if (!game || !canAccessGame(game, req.user)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Cache-Control", "no-store");
+	res.json(getGameSave(req.user.username, game.id));
+});
+
+app.put("/api/games/:id/save", sameOrigin, requireFeature("games"), (req, res) => {
+	const game = getGame(req.params.id);
+	if (!game || !canAccessGame(game, req.user)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	res.set("Cache-Control", "no-store");
+	const result = putGameSave({
+		username: req.user.username,
+		gameId: game.id,
+		data: req.body?.data,
+		baseVersion: req.body?.baseVersion,
+		userAgent: req.headers["user-agent"] || "",
+	});
+	if (result.error === "conflict") {
+		return res.status(409).json({ error: "conflict", save: result.current });
+	}
+	if (result.error === "too-large") {
+		return res.status(413).json({ error: "too-large" });
+	}
+	if (result.error) {
+		return res.status(400).json({ error: result.error });
+	}
+	res.json(result);
+});
+
+app.delete("/api/games/:id/save", sameOrigin, requireFeature("games"), (req, res) => {
+	const game = getGame(req.params.id);
+	if (!game || !canAccessGame(game, req.user)) {
+		return res.status(404).json({ error: "notfound" });
+	}
+	const result = deleteGameSave(req.user.username, game.id, req.body?.baseVersion);
+	if (result.error === "conflict") {
+		return res.status(409).json({ error: "conflict", save: result.current });
+	}
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.json(result);
 });
 
 app.post("/api/games/:id/score", sameOrigin, requireFeature("games"), (req, res) => {

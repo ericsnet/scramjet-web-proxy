@@ -1,0 +1,23 @@
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+  Cross-Origin-Resource-Policy: cross-origin
+
+/assets/*
+  Cache-Control: public, max-age=86400
+
+/cdn/assets/assets/*
+  Cache-Control: public, max-age=86400
+
+/rt/e/*
+  Cache-Control: public, max-age=86400
+
+/rt/r/*
+  Cache-Control: public, max-age=86400
+
+/service-worker.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/sw-cache.js
+  Cache-Control: no-cache, no-store, must-revalidate
+  Service-Worker-Allowed: /

@@ -1,0 +1,62 @@
+{
+  "name": "proxyhub",
+  "author": "Nebelung",
+  "description": "An u‍nblocked games website with full web ports, preserved Flash titles, and retro console emulators. Your save data and playtime are stored locally.",
+  "version": "3.1.1",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev",
+    "local": "vite dev --mode offline --open",
+    "preview": "vite preview",
+    "build": "vite build",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p src/service-worker",
+    "build-assets": "node build-ruffle.ts && node build-emulatorjs.ts",
+    "sync-art": "rclone sync files:files/assets static/cdn/assets/assets --include \"*.webp\" --checksum --fast-list",
+    "deploy": "pnpm run sync-art && pnpm run build && cf deploy --prebuilt",
+    "translate": "node scripts/translate.ts",
+    "format": "prettier --write .",
+    "lint": "prettier --check ."
+  },
+  "devDependencies": {
+    "7zip-min": "^3.0.3",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@inlang/cli": "^3.9.1",
+    "@sveltejs/adapter-cloudflare": "^10.0.1",
+    "@sveltejs/adapter-static": "^4.0.2",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/ts-content-mapper": "^0.2.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "cf": "^1.2.0",
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^4.2.0",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "wawoff2": "^2.0.1"
+  },
+  "dependencies": {
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/view": "^6.44.3",
+    "@icons-pack/svelte-simple-icons": "^7.2.0",
+    "@lezer/highlight": "^1.2.5",
+    "@ruffle-rs/ruffle": "0.8.0",
+    "@uiw/codemirror-extensions-color": "^4.25.14",
+    "hairline-icons": "github:Hairline-UI/hairline-icons",
+    "jszip": "^3.10.2",
+    "mathjs": "^15.3.0",
+    "svelte-codemirror-editor": "^2.1.0",
+    "svelte-sonner": "^1.2.3",
+    "tailwind-variants": "^4.1.0",
+    "vite-plugin-mkcert": "^2.1.0"
+  },
+  "imports": {
+    "#lib": "./src/lib/index.js",
+    "#lib/*": "./src/lib/*"
+  }
+}

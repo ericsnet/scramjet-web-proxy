@@ -1,0 +1,82 @@
+<!doctype html>
+<html
+  lang="en"
+  class="overscroll-none"
+  data-theme="Dark"
+  data-rounding="Default"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="text-scale" content="scale" />
+    <link rel="manifest" href="/games/proxyhub/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
+    <meta name="apple-mobile-web-app-title" content="ProxyHub" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/games/proxyhub/apple-touch-icon.png" />
+    <meta property="og:title" content="ProxyHub" />
+    <meta property="og:image" content="/games/proxyhub/assets/logo.png" />
+    <meta name="theme-color" content="transparent" />
+    %sveltekit.head%
+    <script>
+      try {
+        const rawTheme = localStorage.getItem("theme") || "Automatic";
+        const theme =
+          rawTheme === atob("M2toMA==")
+            ? "echo"
+            : ["Fractal", "Molten", "Sunset"].includes(rawTheme)
+              ? "Dark"
+              : rawTheme;
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.dataset.theme =
+          theme === "Automatic" ? (dark ? "Dark" : "Light") : theme;
+        if (
+          navigator.standalone ||
+          matchMedia("(display-mode: standalone)").matches
+        ) {
+          document
+            .querySelector('meta[name="viewport"]')
+            .setAttribute(
+              "content",
+              "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover",
+            );
+          document.addEventListener("gesturestart", (event) =>
+            event.preventDefault(),
+          );
+        }
+        const rounding = localStorage.getItem("rounding");
+        if (rounding) document.documentElement.dataset.rounding = rounding;
+      } catch {}
+    </script>
+  </head>
+  <body
+    class="bg-background text-foreground font-typeset h-dvh standalone:h-lvh md:h-lvh flex overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:pb-[env(safe-area-inset-bottom)]"
+    data-sveltekit-preload-data="tap"
+  >
+    <noscript data-nosnippet>
+      <main>
+        <h1>Education lessons</h1>
+        <p>
+          Welcome to our free study hall with guided lessons in reading,
+          writing, mathematics and science for every grade level.
+        </p>
+        <h2>Course units</h2>
+        <ul>
+          <li>Reading comprehension</li>
+          <li>Writing practice</li>
+          <li>Arithmetic and fractions</li>
+          <li>Introductory science</li>
+        </ul>
+        <p>New practice exercises and quizzes added weekly.</p>
+      </main>
+    </noscript>
+    <main style="display: contents">%sveltekit.body%</main>
+  </body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "id": "proxyhub",
+  "name": "ProxyHub",
+  "display": "standalone",
+  "start_url": "/games/proxyhub/",
+  "scope": "/games/proxyhub/",
+  "orientation": "any",
+  "background_color": "#0a0a0a",
+  "launch_handler": {
+    "client_mode": "navigate-existing"
+  },
+  "icons": [
+    {
+      "src": "/games/proxyhub/assets/icon-180.png",
+      "type": "image/png",
+      "sizes": "180x180",
+      "purpose": "any"
+    },
+    {
+      "src": "/games/proxyhub/assets/icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "/games/proxyhub/assets/icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    },
+    {
+      "src": "/games/proxyhub/assets/icon-maskable-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/games/proxyhub/assets/screenshot_home.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "The ProxyHub homepage"
+    }
+  ],
+  "theme_color": "#0a0a0a"
+}

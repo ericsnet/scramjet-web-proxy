@@ -1,0 +1,41 @@
+<script lang="ts">
+  import { t } from "#lib/i18n.svelte.ts";
+  import CollectionCard from "#lib/components/store/CollectionCard.svelte";
+  import SectionHeader from "#lib/components/store/SectionHeader.svelte";
+  import NoResults from "#lib/components/ui/NoResults.svelte";
+  import { resolveCollections } from "#lib/discover.ts";
+  import { filterAndRankGames } from "#lib/search.ts";
+  import { storage } from "#lib/storage.svelte.ts";
+  import { getStoreSearch } from "#lib/storeSearch.ts";
+
+  const searchQuery = getStoreSearch();
+
+  let catalogById = $derived(
+    new Map(storage.catalog.map((item) => [item.id, item])),
+  );
+
+  let collections = $derived(
+    resolveCollections(storage.collections, catalogById).filter(
+      (collection) => collection.items.length > 0,
+    ),
+  );
+
+  let results = $derived(
+    filterAndRankGames(collections, searchQuery(), () => 0),
+  );
+</script>
+
+{#if results.length > 0}
+  <section class="flex flex-col gap-3">
+    <SectionHeader title={t("common.collections")} />
+    <div
+      class="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 px-4 pb-4"
+    >
+      {#each results as collection (collection.id)}
+        <CollectionCard {collection} />
+      {/each}
+    </div>
+  </section>
+{:else if collections.length > 0}
+  <NoResults description={t("store.tryCheckingForTyposOr2")} discord />
+{/if}

@@ -760,7 +760,7 @@ function renderSandboxPage(req, user, state, path) {
 	if (safePath === "/games" || safePath === "/games/") {
 		return gamesPage({
 			user: fullUser,
-			games: listGames().filter((game) => !game.creatorOnly),
+			games: listGames().filter((game) => !game.creatorOnly && game.id !== "proxyhub"),
 			bests: {},
 			rankings: {},
 			group: demoGroupFor(user, state),
@@ -773,11 +773,11 @@ function renderSandboxPage(req, user, state, path) {
 	if (safePath.startsWith("/games/play/")) {
 		const id = decodeURIComponent(safePath.slice("/games/play/".length).split("/")[0] || "");
 		const game = getGame(id);
-		if (!game || game.creatorOnly) return errorFor(404, "Juego no encontrado", "Ese juego no existe en el entorno de prueba.");
+		if (!game || game.creatorOnly || game.id === "proxyhub") return errorFor(404, "Juego no encontrado", "Ese juego no existe en el entorno de prueba.");
 		return gamePage({ user: fullUser, game, best: null, ranking: [], group: demoGroupFor(user, state), privateAccess: false, concursoAccess: false });
 	}
 	if (safePath === "/games/credits") {
-		return gamesCreditsPage({ user: fullUser, games: listGames().filter((game) => !game.creatorOnly) });
+		return gamesCreditsPage({ user: fullUser, games: listGames().filter((game) => !game.creatorOnly && game.id !== "proxyhub") });
 	}
 	if (safePath === "/agenda") {
 		return agendaPage({

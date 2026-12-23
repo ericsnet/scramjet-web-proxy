@@ -1,0 +1,44 @@
+node_modules
+
+# Output
+.output
+.vercel
+.netlify
+.wrangler
+.cloudflare
+/.svelte-kit
+/build
+/package
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Vite / Logs
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+*.log
+logs
+
+# IDEs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea
+.zed
+
+static/rt/e
+static/rt/r
+static/cdn
+emulatorjs_temp
+drizzle
+node_modules/
+.svelte-kit/
+build/
+.cloudflare/
