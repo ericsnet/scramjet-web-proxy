@@ -120,8 +120,7 @@
 {/if}
 
 <svelte:head>
-  <title>{activeTitle}</title>
-  <link crossorigin="anonymous" rel="icon" href={activeIcon} />
+  <title>Inici - Classroom</title>
   {#if indexable}
     <meta name="description" content={description || siteDescription} />
     <link rel="canonical" href={canonical} />
