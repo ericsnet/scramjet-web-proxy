@@ -327,10 +327,10 @@ export class Driver {
         ? traffic.oncoming(car.z, dir, laneOther, Math.max(600, oncomingGap))
         : null;
       const overtakeSeconds = (Math.min(gap, 420) + 14) / Math.max(6, v - (leader?.speed || 0));
-      const requiredGap = Math.max(furious ? 60 : 200, v * (furious ? 0.6 : 1.6) + (furious ? 40 : 110) + (oncomingCar?.speed || 0) * (furious ? 0.35 : 0.9));
+      const requiredGap = Math.max(furious ? 35 : 200, v * (furious ? 0.25 : 1.6) + (furious ? 20 : 110) + (oncomingCar?.speed || 0) * (furious ? 0.15 : 0.9));
       const oncomingClosing = Math.max(1, v + (oncomingCar?.speed || 0));
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
-      const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, oncomingGap) && oncomingTtc > (furious ? 2.6 : 4.5));
+      const oncomingClear = !oncomingCar || (oncomingCar.gap > Math.max(requiredGap, furious ? Math.min(oncomingGap, 35) : oncomingGap) && oncomingTtc > (furious ? 1.2 : 4.5));
       // Furioso adelanta antes y también si el coche de delante es lento.
       const slowBlocked = furious && leader && gap < 60 && leader.speed < cruiseSpeed - 1;
       if ((v > 8 || slowBlocked) && leader && gap < need && gap >= minOvertakeGap
@@ -352,7 +352,7 @@ export class Driver {
         : null;
       const oncomingClosing = Math.max(1, v + (oncomingCar?.speed || 0));
       const oncomingTtc = oncomingCar ? oncomingCar.gap / oncomingClosing : Infinity;
-      const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 1.9 : 3.2);
+      const oncomingSafe = !oncomingCar || oncomingTtc > (furious ? 0.9 : 3.2);
       const behindHome = traffic.laneClear(car.z, dir, home, 10);
       // Solo acelera cuando ya está lateralmente despejado; si aún cambia de carril, no se come al de delante.
       if (furious && lateralClear) {
@@ -367,7 +367,7 @@ export class Driver {
         if (!alongside) {
           this.overtaking = null;
           // Aborta el adelantamiento y frena solo lo justo para volver al carril.
-          const targetSpeed = Math.max(0, oncomingCar.gap / (furious ? 1.9 : 3.2) - (oncomingCar.speed || 0));
+          const targetSpeed = Math.max(0, oncomingCar.gap / (furious ? 1.1 : 3.2) - (oncomingCar.speed || 0));
           speed = Math.min(speed, furious ? targetSpeed : Math.min(22, targetSpeed));
         } else {
           // No puede volver al carril mientras está en paralelo: frena para caer detrás.
