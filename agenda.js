@@ -496,7 +496,12 @@ export function agendaTypes(groupId, viewer = "") {
 }
 
 export function listAgendaSubjects() {
-	return [...new Set((db.subjects || []).map((item) => String(item || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+	const subjects = new Set((db.subjects || []).map((item) => String(item || "").trim()).filter(Boolean));
+	for (const entry of db.entries) {
+		const subject = String(entry.subject || "").trim();
+		if (subject) subjects.add(subject);
+	}
+	return [...subjects].sort((a, b) => a.localeCompare(b, "es"));
 }
 
 export function addAgendaSubject(name) {
@@ -514,10 +519,12 @@ export function renameAgendaSubject(oldName, newName) {
 	const to = cleanText(newName, 40);
 	if (!from || !to) return { error: "empty" };
 	db.subjects = Array.isArray(db.subjects) ? db.subjects : [];
+	const existsInEntries = db.entries.some((entry) => String(entry.subject || "").toLowerCase() === from.toLowerCase());
 	const index = db.subjects.findIndex((item) => item.toLowerCase() === from.toLowerCase());
-	if (index < 0) return { error: "notfound" };
+	if (index < 0 && !existsInEntries) return { error: "notfound" };
 	if (db.subjects.some((item, i) => i !== index && item.toLowerCase() === to.toLowerCase())) return { error: "exists" };
-	db.subjects[index] = to;
+	if (index >= 0) db.subjects[index] = to;
+	else db.subjects.push(to);
 	for (const entry of db.entries) {
 		if (String(entry.subject || "").toLowerCase() === from.toLowerCase()) entry.subject = to;
 	}
@@ -531,7 +538,8 @@ export function deleteAgendaSubject(name) {
 	db.subjects = Array.isArray(db.subjects) ? db.subjects : [];
 	const before = db.subjects.length;
 	db.subjects = db.subjects.filter((item) => item.toLowerCase() !== target.toLowerCase());
-	if (db.subjects.length === before) return { error: "notfound" };
+	const existsInEntries = db.entries.some((entry) => String(entry.subject || "").toLowerCase() === target.toLowerCase());
+	if (db.subjects.length === before && !existsInEntries) return { error: "notfound" };
 	for (const entry of db.entries) {
 		if (String(entry.subject || "").toLowerCase() === target.toLowerCase()) entry.subject = "General";
 	}
