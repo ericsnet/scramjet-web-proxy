@@ -91,10 +91,14 @@ export const DEFAULTS = Object.freeze({
 	metricsToken: "",
 	allowUserHistoryClear: false,
 	proxyAllowStaffBrowsing: false,
+	shopEnabled: true,
+	shopMaxFileSize: 50,
 	adsEnabled: true,
 	adsEveryNPages: 10,
 	adsenseClient: "",
 	adsenseSlot: "",
+	shopEnabled: true,
+	shopMaxFileSize: 50,
 	revision: "",
 });
 
@@ -123,6 +127,8 @@ const LIMITS = {
 	proxyMaxConnectionsPerUser: [1, 10],
 	proxyWispBufferMB: [1, 32],
 	adsEveryNPages: [1, 50],
+	shopMaxFileSize: [1, 200],
+	shopMaxFileSize: [1, 200],
 };
 
 let settings = { ...DEFAULTS, quickLinks: DEFAULTS.quickLinks.map((l) => ({ ...l })) };
@@ -277,6 +283,10 @@ function normalize(input, silent = false) {
 			input.proxyAllowStaffBrowsing === true ||
 			input.proxyAllowStaffBrowsing === "1" ||
 			input.proxyAllowStaffBrowsing === "on";
+	}
+	if (input.shopEnabled !== undefined) {
+		next.shopEnabled =
+			input.shopEnabled === true || input.shopEnabled === "1" || input.shopEnabled === "on";
 	}
 	if (input.blockAds !== undefined) {
 		next.blockAds =

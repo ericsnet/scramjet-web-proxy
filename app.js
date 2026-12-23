@@ -125,6 +125,8 @@ import {
 	userReviewPage,
 	trafficPage,
 	monitorPage,
+	shopPage,
+	shopAdminPage,
 	minecraftPage,
 	settingsPage,
 	auditPage,
@@ -409,6 +411,21 @@ import {
 	flushFriends,
 } from "./friends.js";
 import { isPrivateDestination } from "./net-guard.js";
+import {
+	listProducts,
+	getProduct,
+	createProduct,
+	updateProduct,
+	deleteProduct,
+	addComment,
+	createPurchase,
+	getPurchase,
+	listPurchases,
+	markPaid,
+	deliverPurchase,
+	getDownload,
+	formatPrice,
+} from "./shop.js";
 import { recordHttp, trafficSnapshot, wispOpen, wispClose, wispBytes } from "./traffic.js";
 import {
 	isAdminRole,
@@ -584,6 +601,24 @@ const localifyUpload = multer({
 		fileSize: LOCALIFY_MAX_FILE,
 		files: 1,
 		fields: 12,
+		fieldSize: 4 * 1024 * 1024,
+	},
+});
+
+const SHOP_INCOMING_DIR = path.join(__dirname, "data", "shop-incoming");
+try {
+	fs.mkdirSync(SHOP_INCOMING_DIR, { recursive: true, mode: 0o700 });
+} catch {}
+const shopUpload = multer({
+	storage: multer.diskStorage({
+		destination: (req, file, callback) => callback(null, SHOP_INCOMING_DIR),
+		filename: (req, file, callback) =>
+			callback(null, `${Date.now()}-${crypto.randomBytes(6).toString("hex")}`),
+	}),
+	limits: {
+		fileSize: 50 * 1024 * 1024,
+		files: 1,
+		fields: 20,
 		fieldSize: 4 * 1024 * 1024,
 	},
 });
@@ -9620,6 +9655,142 @@ app.get("/api/admin/minecraft/data", requireCreator, async (req, res) => {
 	res.json({ status, users, user, blocks, chat, commands, sessions, containers });
 });
 
+app.get("/shop", requireAuth, (req, res) => {
+	const settings = getSettings();
+	if (settings.shopEnabled === false) return res.redirect(303, "/");
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopPage({ user: req.user, products: listProducts(), purchases: listPurchases(req.user.username) }));
+});
+
+app.get("/admin/shop", requireAdmin, (req, res) => {
+	const settings = getSettings();
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopAdminPage({ user: req.user, products: listProducts({ includeInactive: true }), purchases: listPurchases(req.user.username) }));
+});
+
+app.get("/api/shop/products", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({ products: listProducts(), purchases: listPurchases(req.user.username) });
+});
+
+app.get("/api/shop/products/:id", requireAuth, (req, res) => {
+	const product = getProduct(req.params.id);
+	if (!product || product.active === false) return res.status(404).json({ error: "notfound" });
+	res.set("Cache-Control", "no-store");
+	res.json({ product });
+});
+
+app.get("/api/shop/purchases", requireAuth, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({ purchases: listPurchases(req.user.username) });
+});
+
+app.get("/api/shop/purchases/:id", requireAuth, (req, res) => {
+	const purchase = getPurchase(req.params.id);
+	if (!purchase) return res.status(404).json({ error: "notfound" });
+	if (String(purchase.buyer).toLowerCase() !== String(req.user.username).toLowerCase() && String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const product = getProduct(purchase.productId);
+	res.set("Cache-Control", "no-store");
+	res.json({ purchase: { ...purchase, product } });
+});
+
+app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
+	const productId = String(req.body?.productId || "").trim();
+	const result = createPurchase(productId, req.user.username);
+	if (result.error) return res.status(400).json({ error: result.error });
+	const purchase = result.purchase;
+	const product = getProduct(productId);
+	const seller = product?.seller || purchase.seller;
+	const dm = getOrCreateDmChannel(req.user.username, seller);
+	if (dm.error) return res.status(400).json({ error: dm.error });
+	const channel = dm.channel;
+	// guardar canal en la compra (mutación directa del objeto devuelto)
+	purchase.channelId = channel.id;
+	const initialText = `Hola, quiero comprar "${product?.title || purchase.productTitle}" por ${Number(purchase.price || 0).toFixed(2)} €. [[shop:${purchase.id}]]`;
+	postChatMessage(req.user.username, initialText, { channelId: channel.id });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true, purchase, channelId: channel.id });
+});
+
+app.post("/api/shop/purchases/:id/pay", requireAuth, sameOrigin, (req, res) => {
+	const purchase = getPurchase(req.params.id);
+	if (!purchase) return res.status(404).json({ error: "notfound" });
+	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const result = markPaid(req.params.id, req.user.username);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true, purchase: result.purchase });
+});
+
+app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) => {
+	const purchase = getPurchase(req.params.id);
+	if (!purchase) return res.status(404).json({ error: "notfound" });
+	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const result = deliverPurchase(req.params.id, req.user.username, String(req.body?.message || ""));
+	if (result.error) return res.status(400).json({ error: result.error });
+	const channel = getOrCreateDmChannel(purchase.buyer, purchase.seller).channel;
+	const deliveryText = result.downloadToken
+		? `Entrega: [[shop-download:${result.downloadToken}]] (${result.deliveryMessage})`
+		: `Entrega: ${result.deliveryMessage}`;
+	postChatMessage(req.user.username, deliveryText, { channelId: channel.id });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true, purchase: result.purchase, downloadToken: result.downloadToken, deliveryMessage: result.deliveryMessage });
+});
+
+app.get("/api/shop/download/:token", requireAuth, (req, res) => {
+	const entry = getDownload(req.params.token);
+	if (entry.error) return res.status(404).json({ error: entry.error });
+	res.set("Cache-Control", "no-store");
+	res.download(entry.filePath, entry.fileName);
+});
+
+app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.single("file"), (req, res) => {
+	const result = createProduct(
+		{
+			title: req.body?.title,
+			description: req.body?.description,
+			price: req.body?.price,
+			category: req.body?.category,
+			type: req.body?.type,
+			seller: req.body?.seller,
+			createdBy: req.user.username,
+			active: req.body?.active,
+		},
+		req.file || null,
+	);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.redirect(303, "/admin/shop?ok=created");
+});
+
+app.post("/api/admin/shop/products/:id/toggle", requireAdmin, sameOrigin, (req, res) => {
+	const product = getProduct(req.params.id);
+	if (!product) return res.redirect(303, "/admin/shop?error=notfound");
+	updateProduct(req.params.id, { active: product.active ? "0" : "1" });
+	res.redirect(303, "/admin/shop?ok=toggled");
+});
+
+app.post("/api/admin/shop/products/:id/delete", requireAdmin, sameOrigin, (req, res) => {
+	deleteProduct(req.params.id);
+	res.redirect(303, "/admin/shop?ok=deleted");
+});
+
+app.post("/api/shop/products/:id/comments", requireAuth, sameOrigin, (req, res) => {
+	const result = addComment(req.params.id, req.user.username, req.body?.text);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.redirect(303, "/shop");
+});
+
+app.get("/admin/shop", requireAdmin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopAdminPage({ user: req.user, products: listProducts({ includeInactive: true }), purchases: listPurchases(req.user.username) }));
+});
+
 app.get("/admin/security", requireAdmin, async (req, res) => {
 	const includeDismissed = req.query.all === "1";
 	const notices = {
@@ -10725,6 +10896,7 @@ app.post("/api/admin/settings", requireAdmin, sameOrigin, async (req, res) => {
 		proxyWispBufferMB: req.body.proxyWispBufferMB,
 		adsEnabled: flag("adsEnabled"),
 		blockAds: flag("blockAds"),
+		shopEnabled: flag("shopEnabled"),
 		adsEveryNPages: req.body.adsEveryNPages,
 		adsenseClient: req.body.adsenseClient,
 		adsenseSlot: req.body.adsenseSlot,

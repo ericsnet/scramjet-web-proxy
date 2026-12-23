@@ -543,6 +543,68 @@
 		return card;
 	}
 
+	function makeShopPurchaseCard(purchaseId) {
+		const card = document.createElement("div");
+		card.className = "chat-shop-card";
+		card.innerHTML = `<p class="chat-link-preview-title">Cargando compra…</p>`;
+		request(`/api/shop/purchases/${encodeURIComponent(purchaseId)}`)
+			.then((data) => {
+				const purchase = data?.purchase;
+				if (!purchase) {
+					card.textContent = "Compra no disponible.";
+					return;
+				}
+				const isSeller = String(purchase.seller || "").toLowerCase() === String(currentUser || "").toLowerCase();
+				const isBuyer = String(purchase.buyer || "").toLowerCase() === String(currentUser || "").toLowerCase();
+				card.innerHTML = `
+					<div class="chat-link-preview-body">
+						<strong>${escapeHtml(purchase.productTitle || "Producto")}</strong>
+						<p class="chat-link-preview-desc">Precio: ${escapeHtml(Number(purchase.price || 0).toFixed(2))} € · Estado: ${escapeHtml(purchase.status || "pending")}</p>
+						<p class="chat-link-preview-desc">Comprador: ${escapeHtml(purchase.buyer)} · Responsable: ${escapeHtml(purchase.seller)}</p>
+						${isSeller && purchase.status === "pending" ? '<button type="button" class="small" data-shop-pay>Marcar pagado</button>' : ""}
+						${isSeller && (purchase.status === "paid" || purchase.status === "pending") ? '<button type="button" class="small primary" data-shop-deliver>Dar</button>' : ""}
+					</div>`;
+				const payButton = card.querySelector("[data-shop-pay]");
+				if (payButton) {
+					payButton.addEventListener("click", async () => {
+						try {
+							await request(`/api/shop/purchases/${encodeURIComponent(purchaseId)}/pay`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+							alert("Marcado como pagado.");
+						} catch (error) {
+							alert(error.message || "No se pudo marcar como pagado.");
+						}
+					});
+				}
+				const deliverButton = card.querySelector("[data-shop-deliver]");
+				if (deliverButton) {
+					deliverButton.addEventListener("click", async () => {
+						const message = window.prompt("Mensaje de entrega (opcional):") || "";
+						try {
+							const result = await request(`/api/shop/purchases/${encodeURIComponent(purchaseId)}/deliver`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message }) });
+							if (result.downloadToken) {
+								alert("Entrega enviada con enlace de descarga.");
+							} else {
+								alert("Entrega enviada.");
+							}
+						} catch (error) {
+							alert(error.message || "No se pudo entregar.");
+						}
+					});
+				}
+			})
+			.catch(() => {
+				card.textContent = "No se pudo cargar la compra.";
+			});
+		return card;
+	}
+
+	function makeShopDownloadCard(token) {
+		const card = document.createElement("div");
+		card.className = "chat-shop-card";
+		card.innerHTML = `<a class="chat-link-preview-open" href="/api/shop/download/${encodeURIComponent(token)}">Descargar archivo</a>`;
+		return card;
+	}
+
 	function escapeHtml(value) {
 		return String(value || "")
 			.replaceAll("&", "&amp;")
@@ -563,6 +625,24 @@
 		const uniqueLocalify = [...new Set(localifyIds)];
 		for (const trackId of uniqueLocalify.slice(0, 3)) {
 			bubble.appendChild(makeLocalifyCard(trackId));
+		}
+
+		const shopPurchaseRegex = new RegExp("\\[\\[shop:([a-f0-9]+)\\]\\]", "g");
+		const shopPurchaseIds = [];
+		let shopPurchaseMatch;
+		while ((shopPurchaseMatch = shopPurchaseRegex.exec(String(text || ""))) !== null) shopPurchaseIds.push(shopPurchaseMatch[1]);
+		const uniqueShopPurchases = [...new Set(shopPurchaseIds)];
+		for (const purchaseId of uniqueShopPurchases.slice(0, 3)) {
+			bubble.appendChild(makeShopPurchaseCard(purchaseId));
+		}
+
+		const shopDownloadRegex = new RegExp("\\[\\[shop-download:([A-Za-z0-9_-]+)\\]\\]", "g");
+		const shopDownloadTokens = [];
+		let shopDownloadMatch;
+		while ((shopDownloadMatch = shopDownloadRegex.exec(String(text || ""))) !== null) shopDownloadTokens.push(shopDownloadMatch[1]);
+		const uniqueShopDownloads = [...new Set(shopDownloadTokens)];
+		for (const token of uniqueShopDownloads.slice(0, 3)) {
+			bubble.appendChild(makeShopDownloadCard(token));
 		}
 	}
 

@@ -4941,3 +4941,19 @@ body.chat-body .chat-staff-context-dialog {
 	color: var(--muted);
 	font-size: 12px;
 }
+
+/* ---------------- Chat · tienda ---------------- */
+.chat-shop-card {
+	display: grid;
+	gap: 6px;
+	margin: 8px 0 4px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-md);
+	background: var(--surface-2);
+	max-width: 420px;
+}
+
+.chat-shop-card .chat-link-preview-desc {
+	margin: 0;
+}

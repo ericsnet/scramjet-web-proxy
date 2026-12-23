@@ -1,0 +1,301 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { getUser } from "./auth.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.join(__dirname, "data");
+const SHOP_DIR = path.join(DATA_DIR, "shop");
+const PRODUCTS_FILE = path.join(DATA_DIR, "shop-products.json");
+const PURCHASES_FILE = path.join(DATA_DIR, "shop-purchases.json");
+const DOWNLOADS_FILE = path.join(DATA_DIR, "shop-downloads.json");
+
+fs.mkdirSync(SHOP_DIR, { recursive: true, mode: 0o700 });
+
+let productsDb = { products: [] };
+let purchasesDb = { purchases: [] };
+let downloadsDb = { downloads: {} };
+
+function loadJson(file, fallback) {
+	try {
+		if (!fs.existsSync(file)) return fallback;
+		const data = JSON.parse(fs.readFileSync(file, "utf8"));
+		return data && typeof data === "object" ? data : fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+function saveJson(file, data) {
+	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+	const tmp = `${file}.tmp`;
+	fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
+	fs.renameSync(tmp, file);
+}
+
+function load() {
+	productsDb = loadJson(PRODUCTS_FILE, { products: [] });
+	purchasesDb = loadJson(PURCHASES_FILE, { purchases: [] });
+	downloadsDb = loadJson(DOWNLOADS_FILE, { downloads: {} });
+	if (!Array.isArray(productsDb.products)) productsDb.products = [];
+	if (!Array.isArray(purchasesDb.purchases)) purchasesDb.purchases = [];
+	if (!downloadsDb.downloads || typeof downloadsDb.downloads !== "object") downloadsDb.downloads = {};
+}
+
+function saveProducts() { saveJson(PRODUCTS_FILE, productsDb); }
+function savePurchases() { saveJson(PURCHASES_FILE, purchasesDb); }
+function saveDownloads() { saveJson(DOWNLOADS_FILE, downloadsDb); }
+
+function clean(value, max = 200) {
+	return String(value ?? "").trim().slice(0, max);
+}
+
+function safeFileName(name) {
+	return String(name || "archivo")
+		.replace(/[^\w.\- ()]/g, "")
+		.trim()
+		.slice(0, 120) || "archivo";
+}
+
+export function listProducts({ includeInactive = false } = {}) {
+	return productsDb.products
+		.filter((product) => includeInactive || product.active !== false)
+		.map((product) => ({ ...product }));
+}
+
+export function getProduct(id) {
+	return productsDb.products.find((product) => product.id === String(id || "")) || null;
+}
+
+export function createProduct(input = {}, file = null) {
+	const title = clean(input.title, 120);
+	if (!title) return { error: "invalid-title" };
+	const type = input.type === "file" ? "file" : "service";
+	const seller = clean(input.seller || input.createdBy, 64);
+	if (!seller || !getUser(seller)) return { error: "invalid-seller" };
+	const createdBy = clean(input.createdBy, 64);
+	if (!createdBy || !getUser(createdBy)) return { error: "invalid-creator" };
+	const price = Math.max(0, Number(input.price) || 0);
+	const description = clean(input.description, 2000);
+	const category = clean(input.category, 60) || "general";
+	const now = new Date().toISOString();
+	const id = crypto.randomBytes(8).toString("hex");
+
+	let fileName = "";
+	let filePath = "";
+	let fileSize = 0;
+	if (type === "file") {
+		if (!file?.path) return { error: "file-required" };
+		const ext = path.extname(String(file.originalname || "")).replace(/[^a-z0-9.]/gi, "").slice(0, 10);
+		const storedName = `${crypto.randomUUID()}${ext || ""}`;
+		const target = path.join(SHOP_DIR, storedName);
+		try {
+			fs.renameSync(file.path, target);
+		} catch {
+			try {
+				fs.copyFileSync(file.path, target);
+				fs.rmSync(file.path, { force: true });
+			} catch {
+				return { error: "store" };
+			}
+		}
+		fileName = safeFileName(file.originalname || storedName);
+		filePath = storedName;
+		fileSize = Number(file.size) || 0;
+	}
+
+	const product = {
+		id,
+		title,
+		description,
+		price,
+		category,
+		type,
+		fileName,
+		filePath,
+		fileSize,
+		seller,
+		createdBy,
+		active: input.active !== false && input.active !== "0" && input.active !== "false",
+		comments: [],
+		createdAt: now,
+		updatedAt: now,
+	};
+	productsDb.products.unshift(product);
+	saveProducts();
+	return { product: { ...product } };
+}
+
+export function updateProduct(id, patch = {}) {
+	const product = getProduct(id);
+	if (!product) return { error: "notfound" };
+	if (patch.title !== undefined) {
+		const title = clean(patch.title, 120);
+		if (!title) return { error: "invalid-title" };
+		product.title = title;
+	}
+	if (patch.description !== undefined) product.description = clean(patch.description, 2000);
+	if (patch.price !== undefined) product.price = Math.max(0, Number(patch.price) || 0);
+	if (patch.category !== undefined) product.category = clean(patch.category, 60) || "general";
+	if (patch.active !== undefined) {
+		product.active = patch.active === true || patch.active === "1" || patch.active === "on";
+	}
+	if (patch.seller !== undefined) {
+		const seller = clean(patch.seller, 64);
+		if (!seller || !getUser(seller)) return { error: "invalid-seller" };
+		product.seller = seller;
+	}
+	product.updatedAt = new Date().toISOString();
+	saveProducts();
+	return { product: { ...product } };
+}
+
+export function deleteProduct(id) {
+	const index = productsDb.products.findIndex((product) => product.id === String(id || ""));
+	if (index < 0) return { error: "notfound" };
+	const [removed] = productsDb.products.splice(index, 1);
+	if (removed.filePath) {
+		try {
+			fs.rmSync(path.join(SHOP_DIR, removed.filePath), { force: true });
+		} catch {}
+	}
+	saveProducts();
+	return { ok: true };
+}
+
+export function addComment(productId, username, text) {
+	const product = getProduct(productId);
+	if (!product) return { error: "notfound" };
+	const cleanText = clean(text, 1000);
+	if (!cleanText) return { error: "empty" };
+	const comment = {
+		id: crypto.randomBytes(6).toString("hex"),
+		username: String(username || "").slice(0, 64),
+		text: cleanText,
+		at: new Date().toISOString(),
+	};
+	product.comments = Array.isArray(product.comments) ? product.comments : [];
+	product.comments.push(comment);
+	product.updatedAt = new Date().toISOString();
+	saveProducts();
+	return { comment };
+}
+
+export function createPurchase(productId, buyer) {
+	const product = getProduct(productId);
+	if (!product || product.active === false) return { error: "notfound" };
+	const cleanBuyer = String(buyer || "").slice(0, 64);
+	if (!cleanBuyer || !getUser(cleanBuyer)) return { error: "invalid-buyer" };
+	if (cleanBuyer === String(product.seller || "").toLowerCase()) return { error: "self" };
+	const now = new Date().toISOString();
+	const purchase = {
+		id: crypto.randomBytes(8).toString("hex"),
+		productId: product.id,
+		productTitle: product.title,
+		price: product.price,
+		type: product.type,
+		buyer: cleanBuyer,
+		seller: product.seller,
+		status: "pending",
+		createdAt: now,
+		paidAt: null,
+		deliveredAt: null,
+		downloadToken: null,
+		deliveryMessage: "",
+	};
+	purchasesDb.purchases.unshift(purchase);
+	savePurchases();
+	return { purchase: { ...purchase } };
+}
+
+export function getPurchase(id) {
+	return purchasesDb.purchases.find((purchase) => purchase.id === String(id || "")) || null;
+}
+
+export function listPurchases(username) {
+	const wanted = String(username || "").toLowerCase();
+	return purchasesDb.purchases
+		.filter((purchase) => String(purchase.buyer || "").toLowerCase() === wanted || String(purchase.seller || "").toLowerCase() === wanted)
+		.map((purchase) => ({ ...purchase }));
+}
+
+export function markPaid(purchaseId, actor) {
+	const purchase = getPurchase(purchaseId);
+	if (!purchase) return { error: "notfound" };
+	const actorName = String(actor || "").toLowerCase();
+	if (actorName !== String(purchase.seller || "").toLowerCase()) return { error: "forbidden" };
+	if (purchase.status === "delivered") return { error: "already" };
+	purchase.status = "paid";
+	purchase.paidAt = new Date().toISOString();
+	savePurchases();
+	return { purchase: { ...purchase } };
+}
+
+export function deliverPurchase(purchaseId, actor, message = "") {
+	const purchase = getPurchase(purchaseId);
+	if (!purchase) return { error: "notfound" };
+	const actorName = String(actor || "").toLowerCase();
+	if (actorName !== String(purchase.seller || "").toLowerCase()) return { error: "forbidden" };
+	if (purchase.status === "pending") {
+		purchase.status = "paid";
+		purchase.paidAt = new Date().toISOString();
+	}
+	const product = getProduct(purchase.productId);
+	let downloadToken = null;
+	let deliveryMessage = clean(message, 1000);
+	if (product?.type === "file" && product.filePath) {
+		downloadToken = crypto.randomBytes(24).toString("base64url");
+		downloadsDb.downloads[downloadToken] = {
+			purchaseId: purchase.id,
+			filePath: product.filePath,
+			fileName: product.fileName,
+			createdAt: new Date().toISOString(),
+			expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+			used: false,
+		};
+		saveDownloads();
+		deliveryMessage = deliveryMessage || `Archivo listo: ${product.fileName}`;
+	}
+	purchase.status = "delivered";
+	purchase.deliveredAt = new Date().toISOString();
+	purchase.downloadToken = downloadToken;
+	purchase.deliveryMessage = deliveryMessage;
+	savePurchases();
+	return { purchase: { ...purchase }, downloadToken, deliveryMessage };
+}
+
+export function getDownload(token) {
+	const entry = downloadsDb.downloads[String(token || "")];
+	if (!entry) return { error: "notfound" };
+	if (entry.used) return { error: "used" };
+	if (new Date(entry.expiresAt).getTime() <= Date.now()) return { error: "expired" };
+	const filePath = path.join(SHOP_DIR, entry.filePath);
+	if (!fs.existsSync(filePath)) return { error: "missing" };
+	entry.used = true;
+	saveDownloads();
+	return {
+		filePath,
+		fileName: entry.fileName,
+		purchaseId: entry.purchaseId,
+	};
+}
+
+export function formatPrice(value) {
+	const n = Number(value) || 0;
+	return n === 0 ? "Gratis" : `${n.toFixed(2)} €`;
+}
+
+load();
+setInterval(() => {
+	let changed = false;
+	const now = Date.now();
+	for (const [token, entry] of Object.entries(downloadsDb.downloads)) {
+		if (entry.used) continue;
+		if (new Date(entry.expiresAt).getTime() <= now) {
+			delete downloadsDb.downloads[token];
+			changed = true;
+		}
+	}
+	if (changed) saveDownloads();
+}, 60 * 60 * 1000).unref();

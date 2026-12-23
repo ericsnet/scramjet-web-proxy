@@ -8950,3 +8950,102 @@ export function minecraftPage({ user } = {}) {
 <script src="/minecraft-admin.js" defer></script>`;
 	return shell("Minecraft · Administración", body, { user, topbar: topbar(user), wide: true });
 }
+
+export function shopPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+	const rows = products.map((product) => `
+<div class="card">
+  <h2>${esc(product.title)}</h2>
+  <p class="muted">${esc(product.description || "")}</p>
+  <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
+  <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
+  <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
+  <form method="post" action="/api/shop/buy">
+    <input type="hidden" name="productId" value="${esc(product.id)}">
+    <button class="primary" type="submit">Comprar</button>
+  </form>
+  ${Array.isArray(product.comments) && product.comments.length
+		? `<div style="margin-top:10px"><strong>Comentarios</strong>${product.comments
+				.map((comment) => `<p><strong>${esc(comment.username)}</strong>: ${esc(comment.text)}</p>`)
+				.join("")}</div>`
+		: ""}
+  <form method="post" action="/api/shop/products/${esc(product.id)}/comments" style="margin-top:8px">
+    <textarea name="text" rows="2" placeholder="Comentario público"></textarea>
+    <button class="small" type="submit">Comentar</button>
+  </form>
+</div>`).join("");
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <h1>Tienda</h1>
+  <p class="muted">Productos y servicios digitales. Sin pagos online: contacta con el responsable.</p>
+</div>
+${rows || '<p class="muted">No hay productos disponibles.</p>'}`;
+	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function shopAdminPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+	const rows = products.map((product) => `
+<div class="card">
+  <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
+  <p class="muted">${esc(product.description || "")}</p>
+  <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)} · <strong>Tipo:</strong> ${esc(product.type)} · <strong>Responsable:</strong> ${esc(product.seller)}</p>
+  <form method="post" action="/api/admin/shop/products/${esc(product.id)}/toggle" style="display:inline">
+    <button class="small" type="submit">${product.active ? "Desactivar" : "Activar"}</button>
+  </form>
+  <form method="post" action="/api/admin/shop/products/${esc(product.id)}/delete" style="display:inline" onsubmit="return confirm('¿Eliminar este producto?')">
+    <button class="small danger" type="submit">Eliminar</button>
+  </form>
+</div>`).join("");
+	const purchaseRows = purchases.map((purchase) => `
+<tr>
+  <td>${esc(purchase.productTitle)}</td>
+  <td>${esc(purchase.buyer)}</td>
+  <td>${esc(purchase.seller)}</td>
+  <td>${esc(purchase.status)}</td>
+  <td>${esc(purchase.createdAt)}</td>
+</tr>`).join("");
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="card">
+  <h1>Administración de tienda</h1>
+  <p class="muted">Crea productos, sube archivos y gestiona ventas.</p>
+</div>
+
+<div class="card">
+  <h2>Nuevo producto</h2>
+  <form method="post" action="/api/admin/shop/products" enctype="multipart/form-data">
+    <label>Título</label>
+    <input name="title" required>
+    <label>Descripción</label>
+    <textarea name="description" rows="3"></textarea>
+    <label>Precio</label>
+    <input name="price" type="number" step="0.01" min="0" value="0">
+    <label>Categoría</label>
+    <input name="category" value="general">
+    <label>Tipo</label>
+    <select name="type">
+      <option value="file">Archivo</option>
+      <option value="service">Servicio personalizado</option>
+    </select>
+    <label>Responsable de ventas</label>
+    <input name="seller" required>
+    <label>Archivo (si es tipo archivo)</label>
+    <input type="file" name="file">
+    <label class="check"><input type="checkbox" name="active" checked> Activo</label>
+    <button class="primary" type="submit">Crear producto</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Productos</h2>
+  ${rows || '<p class="muted">No hay productos.</p>'}
+</div>
+
+<div class="card">
+  <h2>Compras</h2>
+  <div class="scroll"><table><thead><tr><th>Producto</th><th>Comprador</th><th>Responsable</th><th>Estado</th><th>Fecha</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>
+</div>`;
+	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
+}
