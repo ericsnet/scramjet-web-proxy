@@ -44,7 +44,7 @@ export const CAR_MODELS = [
   },
   {
     id: 'hypersonic', name: 'Hypersonic X', blurb: 'A 600 km/h prototype built for the long straight. Fast, silly, and the sensible choice next to the 3000.',
-    stats: { topSpeed: 600, accel: 26, brake: 48, steer: 0.62, grip: 2.2 },
+    stats: { topSpeed: 600, accel: 26, brake: 96, steer: 0.62, grip: 2.2 },
     engine: { cylinders: 12, idle: 1100, redline: 16000, gears: 8, character: 'buzzy', volume: 1.0 },
     dims: { length: 5.0, width: 2.02, height: 1.08, wheelbase: 3.05, wheelRadius: 0.35, rideHeight: 0.11 },
     paints: ['#00e5ff', '#ffffff', '#0b0b10', '#ff2d55', '#7c4dff', '#ff9f1c', '#c0c5cc'],
