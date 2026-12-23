@@ -298,10 +298,13 @@ export class Driver {
     const followLimit = (other) => {
       if (!other) return car.vmax;
       const closing = Math.max(0, v - other.speed);
-      // Furioso esquiva con márgenes mínimos: no frena por miedo.
-      const safe = (furious ? 1.5 : 10) + v * (furious ? 0.18 : 1.15) + closing * (furious ? 0.18 : 1.1);
+      // Distancia física de frenada: Furioso frena tarde, pero no se come al coche de delante.
+      const brakeDecel = Math.max(4, S.brake * (furious ? 1.0 : 0.9));
+      const stopDist = v > other.speed ? (v * v - other.speed * other.speed) / (2 * brakeDecel) : 0;
+      const reaction = furious ? 0.16 : 0.7;
+      const safe = (furious ? 3 : 8) + closing * reaction + stopDist;
       if (other.gap >= safe) return car.vmax;
-      return Math.max(0, other.speed - (safe - other.gap) * (furious ? 0.15 : 0.8));
+      return Math.max(0, other.speed - (safe - other.gap) * (furious ? 1.1 : 0.8));
     };
 
     const cruiseSpeed = speed;
