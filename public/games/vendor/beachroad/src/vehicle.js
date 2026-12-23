@@ -292,6 +292,7 @@ export class Driver {
     }
     speed = Math.max(10, speed);
 
+    const wasOvertaking = this.overtaking !== null;
     // ------------------------------------------------------- traffic plan
     const laneNow = this.overtaking ? laneOther : home;
     const leader = traffic.leader(car.z, dir, laneNow, this.overtaking, 360);
@@ -403,8 +404,8 @@ export class Driver {
       speed = car.vmax;
     }
 
-    // En Furioso, al terminar/abortar un adelantamiento vuelve al carril derecho al instante.
-    if (furious && !this.overtaking) this.laneOff = home;
+    // En Furioso, justo al terminar/abortar un adelantamiento vuelve al carril derecho al instante.
+    if (furious && wasOvertaking && !this.overtaking) this.laneOff = home;
     const targetOff = this.overtaking ? laneOther : home;
 
     // ---------------------------------------------------------- lane + steering
