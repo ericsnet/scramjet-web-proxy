@@ -14,7 +14,7 @@ import { buildAssets, buildClouds, MAX_CLOUDS } from './assets.js';
 import { CAR_MODELS, buildCarModel } from './cars.js';
 import { createSky, createWater, createRain, neonTerrainMaterial, PainterlyShader, FinishShader } from './shaders.js';
 import { AudioEngine, STATIONS } from './music.js';
-import { Vehicle, Driver, MODES } from './vehicle.js';
+import { Vehicle, Driver, MODES } from './vehicle.js?v=5';
 import { Traffic, DENSITY, setLights } from './traffic.js';
 import { CameraRig, CAMERAS } from './camera.js';
 import { Input } from './input.js';

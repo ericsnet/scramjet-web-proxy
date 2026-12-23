@@ -403,6 +403,8 @@ export class Driver {
       speed = car.vmax;
     }
 
+    // En Furioso, al terminar/abortar un adelantamiento vuelve al carril derecho al instante.
+    if (furious && !this.overtaking) this.laneOff = home;
     const targetOff = this.overtaking ? laneOther : home;
 
     // ---------------------------------------------------------- lane + steering
