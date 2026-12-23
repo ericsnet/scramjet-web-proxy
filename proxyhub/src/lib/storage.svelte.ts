@@ -495,6 +495,7 @@ class StorageManager {
       "selectedVersions",
       "settings",
       "libraryModeDismissed",
+      "proxyhub:game-state",
     ];
   }
 
@@ -526,10 +527,31 @@ class StorageManager {
 
   collectServerSave() {
     const data: Record<string, string> = {};
+    const internal = new Set(this.serverSaveKeys());
+    internal.add("proxyhub:server-save-version");
+    internal.add("proxyhub:home-art-ids");
+    internal.add("proxyhub:recent-emulators");
+    internal.add("proxyhub:offline-status");
+    internal.add("proxyhub:missing-art");
     for (const key of this.serverSaveKeys()) {
+      if (key === "proxyhub:game-state") continue;
       try {
         const value = localStorage.getItem(key);
         if (value != null) data[key] = value;
+      } catch {}
+    }
+    const gameState: Record<string, string> = {};
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || internal.has(key)) continue;
+        const value = localStorage.getItem(key);
+        if (value != null) gameState[key] = value;
+      }
+    } catch {}
+    if (Object.keys(gameState).length > 0) {
+      try {
+        data["proxyhub:game-state"] = JSON.stringify(gameState);
       } catch {}
     }
     return data;
@@ -543,6 +565,18 @@ class StorageManager {
         else localStorage.removeItem(key);
       } catch {}
     }
+    try {
+      const raw = incoming["proxyhub:game-state"];
+      if (typeof raw === "string") {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          for (const [key, value] of Object.entries(parsed)) {
+            if (typeof value === "string") localStorage.setItem(key, value);
+          }
+        }
+      }
+      localStorage.removeItem("proxyhub:game-state");
+    } catch {}
   }
 
   async pullServerSave() {

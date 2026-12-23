@@ -1005,7 +1005,7 @@ app.use("/api/games", (req, res, next) => {
 	if (req.method !== "PUT" || !/^\/[^/]+\/save\/?$/.test(req.path)) return next();
 	const session = getSession(req);
 	if (!session) return res.status(401).json({ error: "unauthorized" });
-	return express.json({ limit: "300kb" })(req, res, next);
+	return express.json({ limit: "1.1mb" })(req, res, next);
 });
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
 const SAVES_DIR = path.join(DATA_DIR, "game-saves");
-export const MAX_SAVE_BYTES = 256 * 1024;
+export const MAX_SAVE_BYTES = 1024 * 1024;
 
 fs.mkdirSync(SAVES_DIR, { recursive: true, mode: 0o700 });
 
