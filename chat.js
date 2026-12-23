@@ -2022,6 +2022,16 @@ export function getChatMessage(id) {
 	return messages.find((message) => message.id === String(id || "")) || null;
 }
 
+export function deleteDmChannel(channelId) {
+	const channel = channels.find((item) => item.id === String(channelId || "") && item.type === "dm");
+	if (!channel) return { error: "notfound" };
+	removeChannelMessages(channel.id);
+	channels = channels.filter((item) => item.id !== channel.id);
+	dirty = true;
+	saveNow();
+	return { ok: true };
+}
+
 export function deleteChatMessage(id) {
 	const index = messages.findIndex((message) => message.id === String(id || ""));
 	if (index === -1) return null;

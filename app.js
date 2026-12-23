@@ -429,6 +429,7 @@ import {
 	deleteProduct,
 	addComment,
 	createPurchase,
+	cancelPurchase,
 	getPurchase,
 	setPurchaseChannel,
 	listPurchases,
@@ -509,6 +510,7 @@ import {
 	syncClassChannels,
 	getOrCreateDmChannel,
 	createPurchaseDmChannel,
+	deleteDmChannel,
 	saveChatUpload,
 	getChatAttachment,
 	getChatAttachmentMessage,
@@ -9816,7 +9818,7 @@ app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
 	const channel = dm.channel;
 	setPurchaseChannel(purchase.id, channel.id);
 	purchase.channelId = channel.id;
-	const initialText = `Hola, quiero comprar "${product?.title || purchase.productTitle}" por ${Number(purchase.price || 0).toFixed(2)} €. [[shop:${purchase.id}]]`;
+	const initialText = `Hola, me gustaría comprar «${product?.title || purchase.productTitle}» por ${Number(purchase.price || 0).toFixed(2)} €. ¿Me lo puedes preparar? [[shop:${purchase.id}]]`;
 	postChatMessage(req.user.username, initialText, { channelId: channel.id });
 	res.set("Cache-Control", "no-store");
 	const wantsJson =
@@ -9838,6 +9840,19 @@ app.post("/api/shop/purchases/:id/pay", requireAuth, sameOrigin, (req, res) => {
 	if (result.error) return res.status(400).json({ error: result.error });
 	res.set("Cache-Control", "no-store");
 	res.json({ ok: true, purchase: result.purchase });
+});
+
+app.post("/api/shop/purchases/:id/cancel", requireAuth, sameOrigin, (req, res) => {
+	const purchase = getPurchase(req.params.id);
+	if (!purchase) return res.status(404).json({ error: "notfound" });
+	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const result = cancelPurchase(req.params.id, req.user.username);
+	if (result.error) return res.status(400).json({ error: result.error });
+	if (purchase.channelId) deleteDmChannel(purchase.channelId);
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true });
 });
 
 app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) => {

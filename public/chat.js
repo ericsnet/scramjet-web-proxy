@@ -563,6 +563,7 @@
 						<p class="chat-link-preview-desc">Comprador: ${escapeHtml(purchase.buyer)} · Responsable: ${escapeHtml(purchase.seller)}</p>
 						${isSeller && purchase.status === "pending" ? '<button type="button" class="small" data-shop-pay>Marcar pagado</button>' : ""}
 						${isSeller && (purchase.status === "paid" || purchase.status === "pending") ? '<button type="button" class="small primary" data-shop-deliver>Dar</button>' : ""}
+						${isSeller && purchase.status !== "delivered" ? '<button type="button" class="small danger" data-shop-cancel>Cerrar sin comprar</button>' : ""}
 					</div>`;
 				const payButton = card.querySelector("[data-shop-pay]");
 				if (payButton) {
@@ -572,6 +573,18 @@
 							alert("Marcado como pagado.");
 						} catch (error) {
 							alert(error.message || "No se pudo marcar como pagado.");
+						}
+					});
+				}
+				const cancelButton = card.querySelector("[data-shop-cancel]");
+				if (cancelButton) {
+					cancelButton.addEventListener("click", async () => {
+						if (!confirm("¿Cerrar este chat sin completar la compra? Se eliminará la conversación.")) return;
+						try {
+							await request(`/api/shop/purchases/${encodeURIComponent(purchaseId)}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) });
+							location.href = "/chat";
+						} catch (error) {
+							alert(error.message || "No se pudo cerrar la compra.");
 						}
 					});
 				}
@@ -2123,20 +2136,26 @@
 		}
 		bubble.appendChild(meta);
 		if (message.text && !message.ticket) {
-			const text = document.createElement("p");
-			text.className = "chat-text";
-			for (const part of String(message.text).split(/(@[A-Za-z0-9._-]{3,32})/g)) {
-				if (!part) continue;
-				if (/^@[A-Za-z0-9._-]{3,32}$/.test(part)) {
-					const mention = document.createElement("span");
-					mention.className = "chat-mention";
-					mention.textContent = part;
-					text.appendChild(mention);
-				} else {
-					text.appendChild(document.createTextNode(part));
+			const displayText = String(message.text)
+				.replace(/\[\[(?:shop|shop-download|localify):[^\]]+\]\]/g, "")
+				.replace(/\s+/g, " ")
+				.trim();
+			if (displayText) {
+				const text = document.createElement("p");
+				text.className = "chat-text";
+				for (const part of displayText.split(/(@[A-Za-z0-9._-]{3,32})/g)) {
+					if (!part) continue;
+					if (/^@[A-Za-z0-9._-]{3,32}$/.test(part)) {
+						const mention = document.createElement("span");
+						mention.className = "chat-mention";
+						mention.textContent = part;
+						text.appendChild(mention);
+					} else {
+						text.appendChild(document.createTextNode(part));
+					}
 				}
+				bubble.appendChild(text);
 			}
-			bubble.appendChild(text);
 			enhanceMessageContent(bubble, message.text);
 		}
 		const staffReply = makeStaffReply(message);

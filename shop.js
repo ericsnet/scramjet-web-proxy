@@ -286,6 +286,20 @@ export function listPurchases(username) {
 		.map((purchase) => ({ ...purchase }));
 }
 
+export function cancelPurchase(purchaseId, actor) {
+	const purchase = getPurchase(purchaseId);
+	if (!purchase) return { error: "notfound" };
+	const actorName = String(actor || "").toLowerCase();
+	if (actorName !== String(purchase.seller || "").toLowerCase()) return { error: "forbidden" };
+	purchasesDb.purchases = purchasesDb.purchases.filter((item) => item.id !== purchase.id);
+	for (const [token, entry] of Object.entries(downloadsDb.downloads)) {
+		if (entry.purchaseId === purchase.id) delete downloadsDb.downloads[token];
+	}
+	savePurchases();
+	saveDownloads();
+	return { ok: true, purchase: { ...purchase } };
+}
+
 export function markPaid(purchaseId, actor) {
 	const purchase = getPurchase(purchaseId);
 	if (!purchase) return { error: "notfound" };
