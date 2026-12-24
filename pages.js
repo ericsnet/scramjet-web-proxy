@@ -9122,7 +9122,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <select name="type">
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
+      <option value="feature">Función activable</option>
     </select>
+    <label>Clave de función (solo si es función)</label>
+    <input name="featureKey" placeholder="terbium">
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
@@ -9265,7 +9268,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <select name="type">
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
+      <option value="feature">Función activable</option>
     </select>
+    <label>Clave de función (solo si es función)</label>
+    <input name="featureKey" placeholder="terbium">
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">

@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { getUser } from "./auth.js";
+import { grantFeature, revokeFeature } from "./features.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -120,6 +121,7 @@ export function createProduct(input = {}, file = null, image = null) {
 	const price = Math.max(0, Number(input.price) || 0);
 	const description = clean(input.description, 2000);
 	const category = clean(input.category, 60) || "general";
+	const featureKey = clean(input.featureKey, 60);
 	const now = new Date().toISOString();
 	const id = crypto.randomBytes(8).toString("hex");
 
@@ -180,6 +182,7 @@ export function createProduct(input = {}, file = null, image = null) {
 		description,
 		price,
 		category,
+		featureKey,
 		type,
 		fileName,
 		filePath,
@@ -209,6 +212,7 @@ export function updateProduct(id, patch = {}) {
 	if (patch.description !== undefined) product.description = clean(patch.description, 2000);
 	if (patch.price !== undefined) product.price = Math.max(0, Number(patch.price) || 0);
 	if (patch.category !== undefined) product.category = clean(patch.category, 60) || "general";
+	if (patch.featureKey !== undefined) product.featureKey = clean(patch.featureKey, 60);
 	if (patch.active !== undefined) {
 		product.active = patch.active === true || patch.active === "1" || patch.active === "on";
 	}
@@ -311,12 +315,18 @@ export function cancelPurchase(purchaseId, actor) {
 	const isBuyer = actorName === String(purchase.buyer || "").toLowerCase();
 	const isSeller = actorName === String(purchase.seller || "").toLowerCase();
 	if (!isBuyer && !isSeller) return { error: "forbidden" };
+	const product = getProduct(purchase.productId);
+	const featureKey = product?.featureKey;
 	purchasesDb.purchases = purchasesDb.purchases.filter((item) => item.id !== purchase.id);
 	for (const [token, entry] of Object.entries(downloadsDb.downloads)) {
 		if (entry.purchaseId === purchase.id) delete downloadsDb.downloads[token];
 	}
 	savePurchases();
 	saveDownloads();
+	if (featureKey) {
+		const stillHas = purchasesDb.purchases.some((item) => item.buyer === purchase.buyer && item.productId === purchase.productId && item.status === "delivered");
+		if (!stillHas) revokeFeature(purchase.buyer, featureKey, actor);
+	}
 	return { ok: true, purchase: { ...purchase } };
 }
 
@@ -329,6 +339,8 @@ export function markPaid(purchaseId, actor) {
 	purchase.status = "paid";
 	purchase.paidAt = new Date().toISOString();
 	savePurchases();
+	const featureProduct = getProduct(purchase.productId);
+	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
 	return { purchase: { ...purchase } };
 }
 
@@ -362,6 +374,8 @@ export function deliverPurchase(purchaseId, actor, message = "") {
 	purchase.downloadToken = downloadToken;
 	purchase.deliveryMessage = deliveryMessage;
 	savePurchases();
+	const featureProduct = getProduct(purchase.productId);
+	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
 	return { purchase: { ...purchase }, downloadToken, deliveryMessage };
 }
 

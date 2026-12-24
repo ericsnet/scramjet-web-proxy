@@ -228,6 +228,7 @@ import {
 	submitGameScore,
 } from "./games.js";
 import { getGameSave, putGameSave, deleteGameSave } from "./game-saves.js";
+import { terbiumHttpProxy, terbiumAccess, terbiumUpgrade } from "./terbium.js";
 import {
 	PROXYHUB_BUILD_DIR,
 	proxyhubJson,
@@ -457,6 +458,16 @@ import {
 	formatPrice,
 	productImagePath,
 } from "./shop.js";
+import {
+	hasFeature,
+	grantFeature,
+	revokeFeature,
+	requestTrial,
+	trialUntil,
+	hasUsedTrial,
+	listFeatureUsers,
+	listTrialUsers,
+} from "./features.js";
 import { recordHttp, trafficSnapshot, wispOpen, wispClose, wispBytes } from "./traffic.js";
 import {
 	isAdminRole,
@@ -4139,6 +4150,52 @@ app.use("/games/proxyhub", (req, res, next) => {
 });
 
 app.use(requireAuth);
+
+// TerbiumOS como función independiente, activada por feature o prueba.
+app.use("/terbium", (req, res, next) => {
+	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
+		return res.status(403).type("text/plain").send("Terbium no está activado para esta cuenta.");
+	}
+	terbiumHttpProxy(req, res);
+});
+
+app.get("/api/terbium/status", (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({
+		hasAccess: req.user.role === "creator" || req.user.role === "admin" || hasFeature(req.user.username, "terbium"),
+		trialUsed: hasUsedTrial(req.user.username, "terbium"),
+		trialUntil: trialUntil(req.user.username, "terbium"),
+	});
+});
+
+app.post("/api/terbium/trial", sameOrigin, (req, res) => {
+	const result = requestTrial(req.user.username, "terbium", 48);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true, until: result.until });
+});
+
+app.get("/api/admin/features", requireAdmin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({
+		features: listFeatureUsers("terbium"),
+		trials: listTrialUsers("terbium"),
+	});
+});
+
+app.post("/api/admin/features/grant", requireAdmin, sameOrigin, (req, res) => {
+	const result = grantFeature(req.body?.username, req.body?.key || "terbium", req.user.username);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true });
+});
+
+app.post("/api/admin/features/revoke", requireAdmin, sameOrigin, (req, res) => {
+	const result = revokeFeature(req.body?.username, req.body?.key || "terbium", req.user.username);
+	if (result.error) return res.status(400).json({ error: result.error });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true });
+});
 
 // ProxyHub: portal de juegos self-hosted con catálogo y assets locales/proxy.
 app.use("/games/proxyhub/api/catalog", requireFeature("games"), proxyhubJson("catalog.json"));
@@ -9903,6 +9960,7 @@ app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields
 			price: req.body?.price,
 			category: req.body?.category,
 			type: req.body?.type,
+			featureKey: req.body?.featureKey,
 			seller,
 			createdBy: req.user.username,
 			active: req.body?.active,
@@ -10089,6 +10147,7 @@ app.post("/api/admin/shop/products", requireAdmin, sameOrigin, shopUpload.fields
 			price: req.body?.price,
 			category: req.body?.category,
 			type: req.body?.type,
+			featureKey: req.body?.featureKey,
 			seller: req.body?.seller,
 			createdBy: req.user.username,
 			active: req.body?.active,
@@ -13135,6 +13194,10 @@ function handleEaglerUpgrade(req, socket, head, options = {}) {
 
 server.on("upgrade", (req, socket, head) => {
 	req.ip = clientIp(req);
+	if (req.url && req.url.startsWith("/terbium/")) {
+		terbiumUpgrade(req, socket, head);
+		return;
+	}
 	if (req.url && req.url.startsWith("/eagler-private/")) {
 		handleEaglerUpgrade(req, socket, head, {
 			private: true,
