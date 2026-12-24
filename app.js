@@ -10000,6 +10000,8 @@ app.get("/admin/shop", requireAdmin, (req, res) => {
 		products: listProducts({ includeInactive: true }),
 		purchases: listPurchases(req.user.username),
 		users: listUsers(),
+		features: listFeatureUsers("terbium"),
+		trials: listTrialUsers("terbium"),
 		notice: req.query.ok === "created" ? "Producto creado." : "",
 		error: errors[req.query.error] || "",
 	}));
