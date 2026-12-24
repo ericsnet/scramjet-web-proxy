@@ -25,6 +25,7 @@ import {
 	concursoIsPublic,
 } from "./concurso.js";
 import { getGame } from "./games.js";
+import { hasFeature } from "./features.js";
 import { USER_REVIEW_LABELS } from "./user-review.js";
 
 export function esc(value) {
@@ -409,6 +410,7 @@ function appSidebar(user) {
 	if (concursoIsPublic(user)) principal.push(navLink("/concurso", "Torneo Pvp", NAV_ICON.trophy));
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (getSettings().shopEnabled !== false) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
+	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terminal));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
