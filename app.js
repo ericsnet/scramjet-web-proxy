@@ -4149,9 +4149,37 @@ app.use("/games/proxyhub", (req, res, next) => {
 	proxyhubStatic(req, res, next);
 });
 
+// Assets estáticos de Terbium que el navegador puede pedir sin cookies
+// (service worker, runtimes y assets). La app y la API siguen requiriendo sesión.
+const TERBIUM_PUBLIC_FILES = new Set([
+	"/anura-sw.js",
+	"/manifest.json",
+	"/favicon.ico",
+	"/favicon.png",
+	"/apple-touch-icon.png",
+]);
+app.use("/terbium", (req, res, next) => {
+	const p = req.path || "/";
+	const isPublic =
+		TERBIUM_PUBLIC_FILES.has(p) ||
+		p.startsWith("/assets/") ||
+		p.startsWith("/tfs/") ||
+		p.startsWith("/scram/") ||
+		p.startsWith("/sj-control/") ||
+		p.startsWith("/lib/");
+	if (!isPublic) return next();
+	terbiumHttpProxy(req, res);
+});
+
 app.use(requireAuth);
 
 // TerbiumOS como función independiente, activada por feature o prueba.
+app.get("/terbium", (req, res) => {
+	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
+		return res.status(403).type("text/plain").send("Terbium no está activado para esta cuenta.");
+	}
+	res.redirect(302, "/terbium/?boot=true");
+});
 app.use("/terbium", (req, res, next) => {
 	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
 		return res.status(403).type("text/plain").send("Terbium no está activado para esta cuenta.");
