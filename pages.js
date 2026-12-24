@@ -9221,20 +9221,6 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   <h2>Compras</h2>
   <div class="scroll"><table><thead><tr><th>Producto</th><th>Comprador</th><th>Responsable</th><th>Estado</th><th>Fecha</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>
 </div>`;
-const featureRows = features.map((entry) => `<tr><td>${esc(entry.username)}</td><td>${esc(entry.grantedAt || "")}</td><td><form method="post" action="/api/admin/features/revoke" style="display:inline"><input type="hidden" name="username" value="${esc(entry.username)}"><input type="hidden" name="key" value="terbium"><button class="small danger" type="submit">Revocar</button></form></td></tr>`).join("");
-const trialRows = trials.map((entry) => `<tr><td>${esc(entry.username)}</td><td>${esc(entry.until || "")}</td><td>${new Date(entry.until || 0).getTime() > Date.now() ? "Activa" : "Expirada"}</td></tr>`).join("");
-const featuresCard = `<div class="card">
-  <h2>Funciones activadas (Terbium)</h2>
-  <form method="post" action="/api/admin/features/grant" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
-    <div><label>Usuario</label><input name="username" required></div>
-    <div><label>Clave</label><input name="key" value="terbium" required></div>
-    <button class="small primary" type="submit">Otorgar</button>
-  </form>
-  <div class="scroll"><table><thead><tr><th>Usuario</th><th>Activada</th><th></th></tr></thead><tbody>${featureRows || '<tr><td colspan="3" class="muted">Nadie tiene la función.</td></tr>'}</tbody></table></div>
-  <h3 style="margin-top:16px">Pruebas de 48 h</h3>
-  <div class="scroll"><table><thead><tr><th>Usuario</th><th>Expira</th><th>Estado</th></tr></thead><tbody>${trialRows || '<tr><td colspan="3" class="muted">Nadie ha usado la prueba.</td></tr>'}</tbody></table></div>
-</div>`;
-body = featuresCard + body;
 	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 export function shopAdminPage({ user, products = [], purchases = [], users = [], features = [], trials = [], notice = "", error = "" } = {}) {
@@ -9381,5 +9367,19 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   <h2>Compras</h2>
   <div class="scroll"><table><thead><tr><th>Producto</th><th>Comprador</th><th>Responsable</th><th>Estado</th><th>Fecha</th></tr></thead><tbody>${purchaseRows}</tbody></table></div>
 </div>`;
+const featureRows = features.map((entry) => `<tr><td>${esc(entry.username)}</td><td>${esc(entry.grantedAt || "")}</td><td><form method="post" action="/api/admin/features/revoke" style="display:inline"><input type="hidden" name="username" value="${esc(entry.username)}"><input type="hidden" name="key" value="terbium"><button class="small danger" type="submit">Revocar</button></form></td></tr>`).join("");
+const trialRows = trials.map((entry) => `<tr><td>${esc(entry.username)}</td><td>${esc(entry.until || "")}</td><td>${new Date(entry.until || 0).getTime() > Date.now() ? "Activa" : "Expirada"}</td></tr>`).join("");
+const featuresCard = `<div class="card">
+  <h2>Funciones activadas (Terbium)</h2>
+  <form method="post" action="/api/admin/features/grant" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
+    <div><label>Usuario</label><input name="username" required></div>
+    <div><label>Clave</label><input name="key" value="terbium" required></div>
+    <button class="small primary" type="submit">Otorgar</button>
+  </form>
+  <div class="scroll"><table><thead><tr><th>Usuario</th><th>Activada</th><th></th></tr></thead><tbody>${featureRows || '<tr><td colspan="3" class="muted">Nadie tiene la función.</td></tr>'}</tbody></table></div>
+  <h3 style="margin-top:16px">Pruebas de 48 h</h3>
+  <div class="scroll"><table><thead><tr><th>Usuario</th><th>Expira</th><th>Estado</th></tr></thead><tbody>${trialRows || '<tr><td colspan="3" class="muted">Nadie ha usado la prueba.</td></tr>'}</tbody></table></div>
+</div>`;
+body = featuresCard + body;
 	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
 }
