@@ -4174,12 +4174,6 @@ app.use("/terbium", (req, res, next) => {
 app.use(requireAuth);
 
 // TerbiumOS como función independiente, activada por feature o prueba.
-app.get("/terbium", (req, res) => {
-	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
-		return res.status(403).type("text/plain").send("Terbium no está activado para esta cuenta.");
-	}
-	res.redirect(302, "/terbium/?boot=true");
-});
 app.use("/terbium", (req, res, next) => {
 	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
 		return res.status(403).type("text/plain").send("Terbium no está activado para esta cuenta.");
