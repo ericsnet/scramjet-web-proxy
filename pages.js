@@ -9080,6 +9080,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 }
 
 export function shopManagePage({ user, products = [], purchases = [], users = [], notice = "", error = "" } = {}) {
+	const isCreator = user?.role === "creator" || (Array.isArray(user?.roles) && user.roles.includes("creator"));
 	const rows = products.map((product) => `
 <div class="card">
   <h2>${esc(product.title)} ${product.active ? "" : "(inactivo)"}</h2>
@@ -9124,10 +9125,13 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <select name="type">
       <option value="file">Archivo</option>
       <option value="service">Servicio personalizado</option>
-      <option value="feature">Función activable</option>
+      ${isCreator ? '<option value="feature">Función activable</option>' : ""}
     </select>
-    <label>Clave de función (solo si es función)</label>
-    <input name="featureKey" placeholder="terbium">
+    ${isCreator ? `<label>Clave de función (solo si es función)</label>
+    <input name="featureKey" placeholder="terbium" list="shop-feature-keys">
+    <datalist id="shop-feature-keys">
+      ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
+    </datalist>` : ""}
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
@@ -9196,7 +9200,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     const fileLabel = form.querySelector('label[for="shop-file"]');
     const syncFileField = () => {
       if (!typeSelect || !fileInput) return;
-      const isService = typeSelect.value === "service";
+      const isService = typeSelect.value === "service" || typeSelect.value === "feature";
       fileInput.disabled = isService;
       fileInput.required = !isService;
       if (isService) fileInput.value = "";
@@ -9273,7 +9277,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="feature">Función activable</option>
     </select>
     <label>Clave de función (solo si es función)</label>
-    <input name="featureKey" placeholder="terbium">
+    <input name="featureKey" placeholder="terbium" list="admin-feature-keys">
+    <datalist id="admin-feature-keys">
+      ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
+    </datalist>
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
@@ -9342,7 +9349,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     const fileLabel = form.querySelector('label[for="shop-file"]');
     const syncFileField = () => {
       if (!typeSelect || !fileInput) return;
-      const isService = typeSelect.value === "service";
+      const isService = typeSelect.value === "service" || typeSelect.value === "feature";
       fileInput.disabled = isService;
       fileInput.required = !isService;
       if (isService) fileInput.value = "";

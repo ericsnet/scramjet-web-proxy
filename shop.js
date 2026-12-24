@@ -121,7 +121,13 @@ export function createProduct(input = {}, file = null, image = null) {
 	const price = Math.max(0, Number(input.price) || 0);
 	const description = clean(input.description, 2000);
 	const category = clean(input.category, 60) || "general";
-	const featureKey = clean(input.featureKey, 60);
+	let featureKey = clean(input.featureKey, 60);
+	const creator = getUser(createdBy);
+	const isCreator = creator?.role === "creator" || (Array.isArray(creator?.roles) && creator.roles.includes("creator")) || creator?.role === "admin";
+	if (!isCreator) {
+		featureKey = "";
+		if (input.type === "feature") input.type = "service";
+	}
 	const now = new Date().toISOString();
 	const id = crypto.randomBytes(8).toString("hex");
 
