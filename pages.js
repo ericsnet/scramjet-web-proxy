@@ -175,6 +175,21 @@ const NAV_ICON = {
 	megaphone: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-6v14L3 13Z"/><path d="M11.5 16.8a3 3 0 0 1-5.7-1.6"/></svg>`,
 	pen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 	check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>`,
+	tokens: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M17 12v3M20 12v2"/></svg>`,
+	appeals: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 4 6 6M9 9l6 6M5 19h6M7 17l10-10M4 9l4-4M16 21l4-4"/></svg>`,
+	requests: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M9 10h6M9 14h6M9 18h4"/></svg>`,
+	stats: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`,
+	usage: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9l6 4"/><circle cx="12" cy="12" r="9"/></svg>`,
+	minecraft: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg>`,
+	system: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/></svg>`,
+	logs: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l3 3v15H6Z"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>`,
+	pentest: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6V4a4 4 0 0 1 8 0v2M6 9h12v5a6 6 0 0 1-12 0Z"/><path d="M12 9v6M8 12h8M4 11h2M18 11h2M5 18l2-2M19 18l-2-2"/></svg>`,
+	qa: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6Z"/><path d="m9 12 2 2 4-4"/></svg>`,
+	design: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 0 1 0 18h-1a2 2 0 0 1-1.5-3.3c.8-1 .2-2.7-1.2-2.7H6a2 2 0 0 1-2-2 9 9 0 0 1 8-10Z"/><circle cx="8" cy="10" r="1"/><circle cx="11" cy="7" r="1"/><circle cx="15" cy="8" r="1"/></svg>`,
+	adminAgenda: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4Z"/><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h5"/></svg>`,
+	schedules: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M12 14v3l2 1"/></svg>`,
+	terbium: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h4M7 12h7"/></svg>`,
+	myReports: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6Z"/><path d="M9 8h6M9 12h6M9 16h3"/><path d="m15 17 1.5 1.5L20 15"/></svg>`,
 };
 
 
@@ -410,7 +425,7 @@ function appSidebar(user) {
 	if (concursoIsPublic(user)) principal.push(navLink("/concurso", "Torneo Pvp", NAV_ICON.trophy));
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (getSettings().shopEnabled !== false) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
-	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terminal));
+	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terbium));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
@@ -435,44 +450,44 @@ function appSidebar(user) {
 	}
 	if (isAdmin) {
 		admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
-		admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.shield));
+		admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.tokens));
 		admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
 		admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
-		if (isCreator) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.cpu));
+		if (isCreator) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.minecraft));
 		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
 	}
 	if (isStaff) {
-		admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.inbox));
+		admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.appeals));
 		admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
-		admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.calendar));
+		admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.adminAgenda));
 		admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
-		admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.inbox));
+		admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.requests));
 	}
 	if (isCreator) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
-	if (isStaff) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.chart));
-	if (isAdmin) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.chart));
+	if (isStaff) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.stats));
+	if (isAdmin) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.usage));
 
 	const system = [];
-	if (isCreator) system.push(navLink("/admin/system", "Sistema", NAV_ICON.cpu));
+	if (isCreator) system.push(navLink("/admin/system", "Sistema", NAV_ICON.system));
 	if (isAdmin) {
 		system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
-		system.push(navLink("/admin/logs", "Logs", NAV_ICON.terminal));
+		system.push(navLink("/admin/logs", "Logs", NAV_ICON.logs));
 		system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
-		system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.calendar));
+		system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.schedules));
 	}
 
 	const tools = [];
 	if (isCreator) {
 		tools.push(navLink("/design", "Herramientas", NAV_ICON.pen));
 	} else {
-		if (roles.includes("designer")) tools.push(navLink("/design", "Diseño", NAV_ICON.pen));
-		if (roles.includes("pentester")) tools.push(navLink("/pentest", "Pentest", NAV_ICON.terminal));
-		if (roles.includes("qa")) tools.push(navLink("/qa", "QA", NAV_ICON.check));
+		if (roles.includes("designer")) tools.push(navLink("/design", "Diseño", NAV_ICON.design));
+		if (roles.includes("pentester")) tools.push(navLink("/pentest", "Pentest", NAV_ICON.pentest));
+		if (roles.includes("qa")) tools.push(navLink("/qa", "QA", NAV_ICON.qa));
 		if (
 			features.featureReports !== false &&
 			roles.some((role) => ["designer", "pentester", "qa"].includes(role))
 		) {
-			tools.push(navLink("/reports", "Mis informes", NAV_ICON.flag));
+			tools.push(navLink("/reports", "Mis informes", NAV_ICON.myReports));
 		}
 	}
 
