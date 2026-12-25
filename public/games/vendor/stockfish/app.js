@@ -123,6 +123,14 @@ const pgnInput = document.getElementById('pgn-input');
 const analysisEl = document.getElementById('analysis');
 const graphEl = document.getElementById('graph');
 const summaryEl = document.getElementById('analysis-summary');
+const accWhiteEl = document.getElementById('acc-white');
+const accBlackEl = document.getElementById('acc-black');
+const moveGradeEl = document.getElementById('move-grade');
+
+// --- Live accuracy (per move + running averages) ---------------------------
+const liveEvals = new Map(); // fen -> { score, frac, label }
+const pendingEvalPromises = new Map(); // fen -> Promise
+let liveGrades = [];
 
 // --- Eval bar -----------------------------------------------------------------
 
@@ -158,11 +166,7 @@ function setEvalTerminal() {
 
 // quick full-strength eval of the current position (start of games/puzzles)
 async function evalCurrent() {
-  const fenAtRequest = chess.fen();
-  const { score } = await engine.search(fenAtRequest, 300, { full: true });
-  if (chess.fen() === fenAtRequest && !chess.isGameOver()) {
-    setEval(score, fenAtRequest.split(' ')[1]);
-  }
+  await evaluateFen(chess.fen(), 300, true);
 }
 
 // --- Post-game analysis graph -------------------------------------------------
@@ -195,6 +199,97 @@ function scoreLabel(score, stm) {
   if (score.kind === 'mate') return `#${Math.abs(score.val)}`;
   const cp = sign * score.val;
   return (cp >= 0 ? '+' : '−') + Math.abs(cp / 100).toFixed(1);
+}
+
+function evaluateFen(fen, ms = 180, updateBar = false) {
+  if (!fen) return Promise.resolve(null);
+  const existing = liveEvals.get(fen);
+  if (existing) {
+    if (updateBar && chess.fen() === fen && !chess.isGameOver()) {
+      setEval(existing.score, fen.split(' ')[1]);
+    }
+    return Promise.resolve(existing);
+  }
+  let promise = pendingEvalPromises.get(fen);
+  if (!promise) {
+    promise = (async () => {
+      try {
+        const { score } = await engine.search(fen, ms, { full: true });
+        if (!score) return null;
+        const stm = fen.split(' ')[1];
+        const record = { score, frac: whiteWinFrac(score, stm), label: scoreLabel(score, stm) };
+        liveEvals.set(fen, record);
+        return record;
+      } catch {
+        return null;
+      } finally {
+        pendingEvalPromises.delete(fen);
+      }
+    })();
+    pendingEvalPromises.set(fen, promise);
+  }
+  return promise.then((record) => {
+    if (record) {
+      if (updateBar && chess.fen() === fen && !chess.isGameOver()) {
+        setEval(record.score, fen.split(' ')[1]);
+      }
+      recomputeLiveAccuracy();
+    }
+    return record;
+  });
+}
+
+function gradeFromLoss(loss) {
+  const acc = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss * 100) - 3.1669));
+  let grade;
+  if (loss < 0.02) grade = { kind: 'best', label: 'Best', glyph: '', color: '#6ee7a0' };
+  else if (loss < 0.05) grade = { kind: 'excellent', label: 'Excellent', glyph: '', color: '#63c77a' };
+  else if (loss < 0.10) grade = { kind: 'good', label: 'Good', glyph: '', color: '#7fb7ff' };
+  else if (loss < 0.20) grade = { kind: 'inaccuracy', label: 'Inaccuracy', glyph: '?!', color: '#56b4e9' };
+  else if (loss < 0.30) grade = { kind: 'mistake', label: 'Mistake', glyph: '?', color: '#e69f00' };
+  else grade = { kind: 'blunder', label: 'Blunder', glyph: '??', color: '#df5353' };
+  return { ...grade, acc, loss };
+}
+
+function recomputeLiveAccuracy() {
+  const history = chess.history({ verbose: true });
+  liveGrades = history.map((m) => {
+    const before = liveEvals.get(m.before);
+    const after = liveEvals.get(m.after);
+    if (!before || !after) return null;
+    const loss = m.color === 'w'
+      ? Math.max(0, before.frac - after.frac)
+      : Math.max(0, after.frac - before.frac);
+    return gradeFromLoss(loss);
+  });
+  renderLiveAccuracy();
+  if (!analysis) renderMoves();
+}
+
+function renderLiveAccuracy() {
+  const history = chess.history({ verbose: true });
+  let wSum = 0, wN = 0, bSum = 0, bN = 0;
+  history.forEach((m, i) => {
+    const g = liveGrades[i];
+    if (!g) return;
+    if (m.color === 'w') { wSum += g.acc; wN++; }
+    else { bSum += g.acc; bN++; }
+  });
+  accWhiteEl.textContent = wN ? `${(wSum / wN).toFixed(1)}%` : '—';
+  accBlackEl.textContent = bN ? `${(bSum / bN).toFixed(1)}%` : '—';
+  const lastIdx = history.length - 1;
+  const lastMove = history[lastIdx];
+  const lastGrade = liveGrades[lastIdx];
+  if (!lastMove) {
+    moveGradeEl.textContent = 'Make a move to see its accuracy.';
+    moveGradeEl.style.color = '';
+  } else if (!lastGrade) {
+    moveGradeEl.textContent = `${lastMove.san} · evaluating…`;
+    moveGradeEl.style.color = '';
+  } else {
+    moveGradeEl.innerHTML = `${lastMove.san} · <strong>${lastGrade.label}</strong> · ${lastGrade.acc.toFixed(0)}%`;
+    moveGradeEl.style.color = lastGrade.color;
+  }
 }
 
 async function analyseGame() {
@@ -433,6 +528,7 @@ function sync(lastMove) {
     },
   });
   renderMoves();
+  renderLiveAccuracy();
   renderStatus();
   if (chess.isGameOver()) {
     setEvalTerminal();
@@ -462,8 +558,13 @@ function renderMoves() {
       s.className = 'san';
       s.dataset.ply = j + 1;
       const mark = analysis && analysis.marks[j];
-      s.textContent = mark ? san + mark.glyph : san;
+      const live = !analysis && liveGrades[j];
+      s.textContent = mark ? san + mark.glyph : (live && live.glyph ? san + live.glyph : san);
       if (mark) s.style.color = mark.color;
+      else if (live) {
+        s.style.color = live.color;
+        s.title = `${live.label} · ${live.acc.toFixed(0)}%`;
+      }
       if (analysis && analysis.viewPly === j + 1) s.classList.add('current');
       li.appendChild(s);
     }
@@ -583,8 +684,9 @@ function applyUserMove(orig, dest, promotion) {
   soundForMove(move);
   sync([orig, dest]);
   if (chess.isGameOver()) return;
-  if (twoPlayer) evalCurrent(); // the other human replies; keep the bar honest
-  else engineMove();
+  evaluateFen(chess.fen(), 180, true);
+  if (twoPlayer) return; // the other human replies; keep the bar honest
+  engineMove();
 }
 
 async function engineMove() {
@@ -605,6 +707,7 @@ async function engineMove() {
   soundForMove(move);
   sync([move.from, move.to]);
   ground.playPremove();
+  if (!chess.isGameOver()) evaluateFen(chess.fen(), 180, true);
 }
 
 const PROMO_GLYPHS = {
@@ -675,6 +778,10 @@ function loadGameFromPgn(text) {
   searchId++;
   thinking = false;
   clearAnalysis();
+  liveEvals.clear();
+  pendingEvalPromises.clear();
+  liveGrades = [];
+  renderLiveAccuracy();
   engine.newGame();
   engine.setElo(Number(eloInput.value));
   chess.loadPgn(loaded.pgn());
@@ -776,6 +883,10 @@ function begin() {
   searchId++;
   thinking = false;
   clearAnalysis();
+  liveEvals.clear();
+  pendingEvalPromises.clear();
+  liveGrades = [];
+  renderLiveAccuracy();
   engine.newGame();
   engine.setElo(Number(eloInput.value));
   ground.set({ orientation: playerColor, lastMove: undefined });
@@ -785,8 +896,10 @@ function begin() {
   const engineFirst = !twoPlayer && fullColor(chess.turn()) !== playerColor;
   minHistoryForUndo = twoPlayer ? 1 : (engineFirst ? 1 : 0) + 2;
   sync();
-  if (engineFirst) engineMove();
-  else evalCurrent();
+  if (engineFirst) {
+    evaluateFen(chess.fen(), 180, false);
+    engineMove();
+  } else evalCurrent();
 }
 
 // in trainer / position-link mode "New game" retries the current position
@@ -840,6 +953,7 @@ function undo() {
   }
   const last = chess.history({ verbose: true }).at(-1);
   sync(last ? [last.from, last.to] : undefined);
+  recomputeLiveAccuracy();
   evalCurrent();
 }
 
