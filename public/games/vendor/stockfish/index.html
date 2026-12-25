@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stockfish Chess</title>
+  <meta name="description" content="Play chess against Stockfish and analyse any game — everything runs locally in your browser.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>♞</text></svg>">
+  <link rel="stylesheet" href="vendor/chessground.base.css">
+  <link rel="stylesheet" href="vendor/chessground.brown.css">
+  <link rel="stylesheet" href="vendor/chessground.cburnett.css">
+  <link rel="stylesheet" href="kit.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <section class="play-area">
+      <div class="eval-col">
+        <div id="eval-bar" aria-label="Evaluation bar"><div id="eval-white"></div></div>
+        <div id="eval-num">0.0</div>
+      </div>
+
+      <div class="board-col">
+        <div class="board-shell">
+          <div id="board" class="cg-wrap"></div>
+          <div id="promo-overlay" class="hidden">
+            <div class="promo-box">
+              <button data-piece="q" aria-label="Queen">♛</button>
+              <button data-piece="r" aria-label="Rook">♜</button>
+              <button data-piece="b" aria-label="Bishop">♝</button>
+              <button data-piece="n" aria-label="Knight">♞</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="buttons board-actions">
+          <button id="hint" disabled>Get a hint</button>
+          <button id="undo" disabled>Undo move</button>
+        </div>
+
+        <div id="analysis" class="hidden">
+          <svg id="graph" viewBox="0 0 560 90" preserveAspectRatio="none"></svg>
+          <p id="analysis-summary"></p>
+        </div>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <header class="brand">
+        <span class="brand-mark" aria-hidden="true">♞</span>
+        <div>
+          <h1>Stockfish Chess</h1>
+          <p class="brand-sub">Play &amp; analyse locally</p>
+        </div>
+      </header>
+
+      <p id="status">Loading engine…</p>
+
+      <div class="controls">
+        <label>
+          <span>Endgame trainer</span>
+          <select id="trainer-select">
+            <option value="">— free play —</option>
+          </select>
+        </label>
+        <label>
+          <span>Play as</span>
+          <select id="color-select">
+            <option value="white" selected>White</option>
+            <option value="black">Black</option>
+            <option value="random">Random</option>
+            <option value="both">Both — pass &amp; play</option>
+          </select>
+        </label>
+        <label id="strength-control">
+          <span>Strength <strong id="elo-label">1600</strong> Elo</span>
+          <input id="elo" type="range" min="1320" max="3190" step="10" value="1600">
+        </label>
+        <div class="buttons">
+          <button id="new-game" class="primary" disabled>New game</button>
+          <button id="flip">Flip board</button>
+          <button id="mute" class="icon-btn" title="Toggle sound" aria-label="Toggle sound">🔊</button>
+        </div>
+      </div>
+
+      <div class="moves-card">
+        <div class="moves-head">
+          <span>Moves</span>
+          <span class="moves-hint">click to review</span>
+        </div>
+        <ol id="moves"></ol>
+      </div>
+
+      <input id="pgn-input" type="text" placeholder="Paste a game (PGN), press Enter" spellcheck="false" autocomplete="off">
+      <div class="buttons">
+        <button id="save-pos" title="Put this position in the URL — bookmark or share it, and play it again later">Copy position link</button>
+      </div>
+      <p class="panel-links"><a href="openings.html">Opening book →</a></p>
+      <p class="engine-note">Stockfish 18 · runs entirely in your browser</p>
+    </aside>
+  </main>
+  <script src="kit.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
