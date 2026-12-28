@@ -9066,7 +9066,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:360px;border-radius:16px;object-fit:cover" loading="lazy">` : ""}
   <h1>${esc(product.title)}</h1>
   ${movieTitle ? `<p class="mono">Película: ${esc(movieTitle)}</p>` : ""}
-  <p class="muted">${esc(product.description || "")}</p>
+  <p class="muted" style="white-space:pre-line">${esc(product.description || "")}</p>
   <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
   <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
   <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
