@@ -230,6 +230,7 @@ import {
 } from "./games.js";
 import { getGameSave, putGameSave, deleteGameSave } from "./game-saves.js";
 import { terbiumHttpProxy, terbiumAccess, terbiumUpgrade } from "./terbium.js";
+import { proxyhdHttpProxy } from "./proxyhd.js";
 import {
 	PROXYHUB_BUILD_DIR,
 	proxyhubJson,
@@ -4229,6 +4230,20 @@ app.use("/terbium", (req, res, next) => {
 });
 
 app.use(requireAuth);
+
+// ProxyHD: frontend de películas en /peliculas, solo para el creador por ahora.
+app.use("/peliculas", (req, res, next) => {
+	if (req.user?.role !== "creator") {
+		return sendHttpError(
+			req,
+			res,
+			403,
+			"Acceso restringido",
+			"ProxyHD está disponible solo para el creador mientras se depura.",
+		);
+	}
+	return proxyhdHttpProxy(req, res);
+});
 
 app.use("/api/chat", (req, res, next) => {
 	if (hasCapability(req.user, "chat.access")) return next();
