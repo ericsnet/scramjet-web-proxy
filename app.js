@@ -4253,12 +4253,21 @@ app.use("/terbium", (req, res, next) => {
 	terbiumHttpProxy(req, res);
 });
 
-app.use(requireAuth);
-
-// ProxyHD: frontend de películas en /peliculas para usuarios autenticados.
+// ProxyHD es público: no exige sesión. Si hay sesión válida se pasan usuario
+// y rol para conservar lista, progreso, historial y permisos.
 app.use("/peliculas", (req, res, next) => {
-	return proxyhdHttpProxy(req, res, req.user?.username || "", req.user?.role || "");
+	const session = getSession(req);
+	if (session?.testUser) return next();
+	const allowed = Boolean(session && !isUserBanned(session.username));
+	return proxyhdHttpProxy(
+		req,
+		res,
+		allowed ? session.username : "",
+		allowed ? session.role || "" : "",
+	);
 });
+
+app.use(requireAuth);
 
 app.use("/api/chat", (req, res, next) => {
 	if (hasCapability(req.user, "chat.access")) return next();
