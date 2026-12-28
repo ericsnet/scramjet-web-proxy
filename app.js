@@ -4242,7 +4242,7 @@ app.use("/peliculas", (req, res, next) => {
 			"ProxyHD está disponible solo para el creador mientras se depura.",
 		);
 	}
-	return proxyhdHttpProxy(req, res);
+	return proxyhdHttpProxy(req, res, req.user?.username || "");
 });
 
 app.use("/api/chat", (req, res, next) => {
