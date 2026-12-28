@@ -9439,13 +9439,39 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <form method="post" action="/api/admin/permissions">
   <div class="card">
     <p class="hint">El <strong>creador</strong> siempre tiene todos los permisos y no se puede quitar. Marca o desmarca los permisos del resto de roles y pulsa guardar.</p>
-    <button class="primary" type="submit">Guardar cambios</button>
+    <label for="perm-search" class="muted">Buscar permiso</label>
+    <input id="perm-search" type="search" placeholder="Buscar por acción, descripción o grupo…" autocomplete="off" style="width:100%;max-width:520px">
+    <div style="margin-top:10px"><button class="primary" type="submit">Guardar cambios</button></div>
   </div>
   ${groups}
   <div class="card"><button class="primary" type="submit">Guardar cambios</button></div>
 </form>
 <form method="post" action="/api/admin/permissions/reset" onsubmit="return confirm('¿Restaurar todos los permisos por defecto?')">
   <div class="card"><button class="small danger" type="submit">Restaurar permisos por defecto</button></div>
-</form>`;
+</form>
+<script>
+(() => {
+  const input = document.getElementById("perm-search");
+  if (!input) return;
+  const cards = [...document.querySelectorAll(".perm-table")].map((table) => ({
+    table,
+    card: table.closest(".card"),
+    rows: [...table.querySelectorAll("tbody tr")],
+  }));
+  const apply = () => {
+    const q = input.value.trim().toLowerCase();
+    for (const group of cards) {
+      let visible = 0;
+      for (const row of group.rows) {
+        const match = !q || row.textContent.toLowerCase().includes(q);
+        row.hidden = !match;
+        if (match) visible += 1;
+      }
+      if (group.card) group.card.hidden = visible === 0;
+    }
+  };
+  input.addEventListener("input", apply);
+})();
+</script>`;
 	return shell("Permisos · Administración", body, { user, topbar: topbar(user), wide: true });
 }
