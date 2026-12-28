@@ -402,7 +402,7 @@ function appSidebar(user) {
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (getSettings().shopEnabled !== false && hasCapability(user, "shop.buy")) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
 	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terbium));
-	if (roles.includes("creator")) principal.push(navLink("/peliculas", "ProxyHD", NAV_ICON.proxyhd));
+	principal.push(navLink("/peliculas", "ProxyHD", NAV_ICON.proxyhd));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
