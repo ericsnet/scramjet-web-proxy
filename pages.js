@@ -190,6 +190,7 @@ const NAV_ICON = {
 	adminAgenda: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v15H4Z"/><path d="M8 3v4M16 3v4M4 10h16M8 14h3M8 17h5"/></svg>`,
 	schedules: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M12 14v3l2 1"/></svg>`,
 	terbium: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4M7 9h4M7 12h7"/></svg>`,
+	proxyhd: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z"/><path d="m4 9 2.2-4.5L20 7.2 19 9"/><path d="m8.6 5.2.8 3.8M12.7 6l.8 3M16.8 6.8l.7 2.2"/><path d="M10.2 12.2v4.2l3.8-2.1Z" fill="currentColor" stroke="none"/></svg>`,
 	myReports: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6Z"/><path d="M9 8h6M9 12h6M9 16h3"/><path d="m15 17 1.5 1.5L20 15"/></svg>`,
 };
 
@@ -401,7 +402,7 @@ function appSidebar(user) {
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
 	if (getSettings().shopEnabled !== false && hasCapability(user, "shop.buy")) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
 	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terbium));
-	if (roles.includes("creator")) principal.push(navLink("/peliculas", "ProxyHD", NAV_ICON.terbium));
+	if (roles.includes("creator")) principal.push(navLink("/peliculas", "ProxyHD", NAV_ICON.proxyhd));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
 	if (features.featureVault !== false) principal.push(navLink("/vault", "Bóveda", NAV_ICON.lock));
