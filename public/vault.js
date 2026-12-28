@@ -2,6 +2,12 @@
 	const app = document.getElementById("vault-app");
 	if (!app) return;
 
+	function withBusy(label, detail, fn) {
+		const busy = window.IniciBusy;
+		if (busy && typeof busy.task === "function") return busy.task(label, detail, fn);
+		return fn();
+	}
+
 	const els = {
 		loading: document.getElementById("vault-loading"),
 		setup: document.getElementById("vault-setup"),
@@ -207,7 +213,7 @@
 		try {
 			const saltBytes = crypto.getRandomValues(new Uint8Array(16));
 			salt = b64(saltBytes);
-			key = await deriveKey(password, salt);
+			key = await withBusy("Creando bóveda segura…", "Bóveda", () => deriveKey(password, salt));
 			const check = await encrypt(key, CHECK);
 			await api("/api/vault/init", {
 				method: "POST",
@@ -239,7 +245,9 @@
 		if (!password) return showError(els.unlockError, "Escribe tu contraseña maestra.");
 		els.unlockBtn.disabled = true;
 		try {
-			const candidate = await deriveKey(password, salt);
+			const candidate = await withBusy("Desbloqueando bóveda…", "Bóveda", () =>
+				deriveKey(password, salt),
+			);
 			const info = await api("/api/vault");
 			const check = await decrypt(candidate, info.check.iv, info.check.ciphertext);
 			if (check !== CHECK) throw new Error("Contraseña maestra incorrecta.");

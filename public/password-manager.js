@@ -3,6 +3,12 @@
 	const frame = document.getElementById("sj-frame");
 	if (!toolbarButton || !frame) return;
 
+	function withBusy(label, detail, fn) {
+		const busy = window.IniciBusy;
+		if (busy && typeof busy.task === "function") return busy.task(label, detail, fn);
+		return fn();
+	}
+
 	const CHECK = "inici-vault-check-v1";
 	const ITERATIONS = 310000;
 	let key = null;
@@ -196,7 +202,9 @@
 				error.hidden = false;
 				return;
 			}
-			const candidate = await deriveKey(password, vaultInfo.salt);
+			const candidate = await withBusy("Desbloqueando bóveda…", "Bóveda de contraseñas", () =>
+				deriveKey(password, vaultInfo.salt),
+			);
 			const check = await decrypt(candidate, vaultInfo.check.iv, vaultInfo.check.ciphertext);
 			if (check !== CHECK) throw new Error("bad");
 			key = candidate;

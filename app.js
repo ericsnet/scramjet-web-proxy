@@ -4034,6 +4034,10 @@ app.get("/theme.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/theme.js"));
 });
+app.get("/busy.js", (req, res) => {
+	res.set("Cache-Control", "no-cache");
+	res.type("application/javascript").sendFile(path.join(__dirname, "public/busy.js"));
+});
 app.get("/custom-select.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/custom-select.js"));

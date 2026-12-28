@@ -243,18 +243,51 @@ let frame;
 let currentUrl = "";
 let loadingActive = false;
 let loadingTimer = null;
+let loadingBusyId = 0;
+let frameLoadingTimer = 0;
 
 function startLoading() {
 	loadingActive = true;
-	if (pageProgress) pageProgress.hidden = false;
-	if (frameLoading) frameLoading.hidden = false;
 	if (loadingTimer) clearTimeout(loadingTimer);
 	loadingTimer = setTimeout(stopLoading, 15000);
+	if (window.IniciBusy) {
+		if (loadingBusyId) window.IniciBusy.end(loadingBusyId);
+		const target = String(frameAddress?.value || address?.value || "")
+			.trim()
+			.replace(/^https?:\/\//i, "")
+			.slice(0, 60);
+		loadingBusyId = window.IniciBusy.begin({
+			label: "Cargando página web…",
+			detail: target ? `Abriendo ${target}` : "Proxy Web",
+			kind: "proxy",
+			timeout: 30000,
+		});
+	} else if (pageProgress) {
+		pageProgress.hidden = false;
+	}
+	if (frameLoading) {
+		if (frameLoadingTimer) clearTimeout(frameLoadingTimer);
+		frameLoadingTimer = setTimeout(() => {
+			frameLoadingTimer = 0;
+			if (loadingActive && frameLoading) frameLoading.hidden = false;
+		}, 150);
+	}
 }
 
 function stopLoading() {
 	loadingActive = false;
-	if (pageProgress) pageProgress.hidden = true;
+	if (window.IniciBusy) {
+		if (loadingBusyId) {
+			window.IniciBusy.end(loadingBusyId);
+			loadingBusyId = 0;
+		}
+	} else if (pageProgress) {
+		pageProgress.hidden = true;
+	}
+	if (frameLoadingTimer) {
+		clearTimeout(frameLoadingTimer);
+		frameLoadingTimer = 0;
+	}
 	if (frameLoading) frameLoading.hidden = true;
 	if (loadingTimer) {
 		clearTimeout(loadingTimer);
@@ -264,6 +297,7 @@ function stopLoading() {
 
 function pulseProgress() {
 	if (loadingActive || !pageProgress) return;
+	if (window.IniciBusy) return;
 	pageProgress.hidden = false;
 	if (loadingTimer) clearTimeout(loadingTimer);
 	loadingTimer = setTimeout(() => {

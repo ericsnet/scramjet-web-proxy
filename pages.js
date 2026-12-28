@@ -285,10 +285,12 @@ ${THEME_HEAD}
 <link rel="stylesheet" href="${asset("css/base.css")}">
 <link rel="stylesheet" href="${asset("css/form-errors.css")}">
 <link rel="stylesheet" href="${asset("css/app.css")}">
+<link rel="stylesheet" href="${asset("css/busy.css")}">
 <link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
 ${topbar ? `<link rel="stylesheet" href="${asset("css/screen-share.css")}">` : ""}
+<script src="/busy.js"></script>
 <script type="module" src="${asset("island/boot.js")}"></script>
 <script>
 (() => { const title = "Inici - Classroom", icon = "/favicon.png?v=20261130b"; const keep = () => { if (document.title !== title) document.title = title; const links = [...document.querySelectorAll('link[rel~="icon"]')]; let primary = links.shift(); if (!primary) { primary = document.createElement("link"); primary.rel = "icon"; document.head.appendChild(primary); } primary.type = "image/png"; if (primary.getAttribute("href") !== icon) primary.href = icon; links.forEach((link) => link.remove()); }; keep(); setInterval(keep, 2000); })();
@@ -327,34 +329,6 @@ ${topbar ? '<form method="post" action="/api/panic" class="panic-button-form" da
 ${topbar && chatFab && getSettings().chatEnabled !== false ? `<a class="chat-fab" href="/chat" data-zone="fab" aria-label="Abrir chat" title="Abrir chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.9 8.9 0 0 1-3.6-.8L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5Z"/></svg></a><script src="${asset("chat-notify.js")}" defer></script>` : ""}
 <script>
 (() => {
-  const bar = document.getElementById("page-progress");
-  if (bar) {
-    let timer = null;
-    const show = () => {
-      bar.hidden = false;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { bar.hidden = true; timer = null; }, 15000);
-    };
-    const hide = () => { bar.hidden = true; if (timer) { clearTimeout(timer); timer = null; } };
-    window.addEventListener("pageshow", hide);
-    document.addEventListener("submit", (event) => {
-      if (!(event.target instanceof HTMLFormElement)) return;
-      const action = event.target.getAttribute("action") || "";
-      if (action.includes("/backup/download")) return;
-      show();
-    }, true);
-    document.addEventListener("click", (event) => {
-      const link = event.target.closest && event.target.closest("a[href]");
-      if (!link) return;
-      if (link.target && link.target !== "_self") return;
-      if (link.hasAttribute("download")) return;
-      const href = link.getAttribute("href") || "";
-      if (!href || href.startsWith("#") || href.startsWith("javascript:")) return;
-      if (href.endsWith(".csv") || href.includes("/api/admin/backup/download")) return;
-      try { if (new URL(link.href, location.href).origin === location.origin) show(); } catch {}
-    }, true);
-  }
-
   const toggle = document.getElementById("nav-toggle");
   const backdrop = document.getElementById("nav-backdrop");
   const setNav = (open) => {
@@ -8032,6 +8006,10 @@ export function localifyPage(user = null) {
   <button type="submit">Pánico</button>
 </form>`;
 	let html = source
+		.replace(
+			"<head>",
+			`<head><link rel="stylesheet" href="${asset("css/busy.css")}"><script src="/busy.js"></script>`,
+		)
 		.replace("</head>", `${head}</head>`)
 		.replace("<body>", '<body class="localify-page">')
 		.replace(
