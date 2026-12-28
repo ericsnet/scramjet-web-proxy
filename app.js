@@ -1000,7 +1000,7 @@ app.use("/api/eaglercraft/snapshot", express.json({ limit: "64mb" }));
 app.use("/api/admin/announcements", (req, res, next) => {
 	if (req.method === "POST") {
 		const session = getSession(req);
-		if (!session || !isAdminRole(session.role)) {
+		if (!session || !hasCapability(session, "admin.announcements.manage")) {
 			return res.status(403).json({ error: "forbidden" });
 		}
 	}
@@ -1028,6 +1028,13 @@ app.use("/api/games", (req, res, next) => {
 	const session = getSession(req);
 	if (!session) return res.status(401).json({ error: "unauthorized" });
 	return express.json({ limit: "1.1mb" })(req, res, next);
+});
+// La matriz de permisos envía muchas casillas y puede superar 64 KB.
+app.use((req, res, next) => {
+	if (req.method === "POST" && req.path === "/api/admin/permissions") {
+		return express.urlencoded({ extended: false, limit: "512kb" })(req, res, next);
+	}
+	next();
 });
 app.use(express.urlencoded({ extended: false, limit: "64kb" }));
 app.use(express.json({ limit: "64kb" }));
@@ -1893,6 +1900,15 @@ function requireAdmin(req, res, next) {
 	next();
 }
 
+function requireCapability(key, message = "No tienes permiso para esta acción.") {
+	return (req, res, next) => {
+		if (!req.user || !hasCapability(req.user, key)) {
+			return sendHttpError(req, res, 403, "Acceso restringido", message);
+		}
+		next();
+	};
+}
+
 function requireInviter(req, res, next) {
 	if (!canCreateInvites(req.user)) {
 		return sendHttpError(
@@ -2005,7 +2021,7 @@ const FRIEND_ERRORS = {
 };
 
 function isChatModerator(user) {
-	return !!user && isStaffRole(user.role);
+	return !!user && hasCapability(user, "chat.moderate");
 }
 
 function chatOnlineCount() {
@@ -2075,12 +2091,12 @@ function enrichChatMessage(message, user, meta) {
 		bot,
 		canDelete:
 			!bot &&
-			(isAdminRole(user?.role) ||
-				(!isStaffRole(user?.role) &&
+			(hasCapability(user, "chat.delete.any") ||
+				(own &&
 					!!getSettings().chatAllowUserDelete &&
-					own)),
-		canEdit: !bot && ownAndRecent,
-		canPin: !bot && moderator,
+					hasCapability(user, "chat.delete.own"))),
+		canEdit: !bot && ownAndRecent && hasCapability(user, "chat.edit.own"),
+		canPin: !bot && hasCapability(user, "chat.pin"),
 		seen: bot ? null : getChatSeen(message, user?.username),
 	};
 }
@@ -2461,9 +2477,11 @@ const screenPresence = new Map();
 
 function canModerateScreens(user) {
 	if (!user) return false;
-	const roles =
-		Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role || "user"];
-	return roles.some((role) => ["creator", "admin", "moderator"].includes(String(role)));
+	return (
+		hasCapability(user, "screen.view") ||
+		hasCapability(user, "screen.watch") ||
+		hasCapability(user, "screen.control")
+	);
 }
 
 function screenRank(user) {
@@ -2495,8 +2513,11 @@ function stopScreenWatchesForUser(username, reason = "revoked") {
 }
 
 function canModerateScreenRequest(req) {
-	const user = req.user ? getUser(req.user.username) : null;
-	return canModerateScreens(user || req.user);
+	const user = req.user ? getUser(req.user.username) || req.user : null;
+	if (!user) return false;
+	const key = capabilityForRequest(req.method, req.path);
+	if (key && key.startsWith("screen.")) return hasCapability(user, key);
+	return canModerateScreens(user);
 }
 
 const SCREEN_PRESENCE_MAX_TABS = 16;
@@ -4205,6 +4226,11 @@ app.use("/terbium", (req, res, next) => {
 
 app.use(requireAuth);
 
+app.use("/api/chat", (req, res, next) => {
+	if (hasCapability(req.user, "chat.access")) return next();
+	return sendHttpError(req, res, 403, "Acceso restringido", "No tienes permiso para usar el chat.");
+});
+
 // TerbiumOS como función independiente, activada por feature o prueba.
 app.use("/terbium", (req, res, next) => {
 	if (req.user.role !== "creator" && req.user.role !== "admin" && !hasFeature(req.user.username, "terbium")) {
@@ -4436,7 +4462,7 @@ function stripLocation(rows) {
 	});
 }
 
-app.get("/api/chat/link-preview", requireAuth, async (req, res) => {
+app.get("/api/chat/link-preview", requireAuth, requireCapability("chat.link_preview"), async (req, res) => {
 	const raw = String(req.query.url || "").trim();
 	let parsed;
 	try {
@@ -4498,7 +4524,7 @@ app.get("/api/chat/link-preview", requireAuth, async (req, res) => {
 	}
 });
 
-app.get("/api/chat/presence", (req, res) => {
+app.get("/api/chat/presence", requireCapability("chat.presence"), (req, res) => {
 	// getSession actualiza lastActiveAt solo con actividad real, no con el
 	// polling periódico del chat.
 	markChatOpen(req.user.username);
@@ -5439,7 +5465,7 @@ async function notifyChatMessage(message, sender) {
 	}
 }
 
-app.get(["/chat/soporte", "/chat/support"], requireFeature("chat"), (req, res) => {
+app.get(["/chat/soporte", "/chat/support"], requireFeature("chat"), requireCapability("chat.access"), (req, res) => {
 	const channel = startSupportChat(req.user.username);
 	const closed = req.query.closed
 		? req.query.discarded
@@ -5449,7 +5475,7 @@ app.get(["/chat/soporte", "/chat/support"], requireFeature("chat"), (req, res) =
 	res.redirect(303, `/chat?channel=${encodeURIComponent(channel.id)}${closed}`);
 });
 
-app.get("/chat", requireFeature("chat"), (req, res) => {
+app.get("/chat", requireFeature("chat"), requireCapability("chat.access"), (req, res) => {
 	const settings = getSettings();
 	const canModerate = isChatModerator(req.user);
 	const friendNotices = {
@@ -5550,7 +5576,7 @@ app.get("/chat", requireFeature("chat"), (req, res) => {
 			outgoingRequests: friendState.outgoing,
 			requestableUsers,
 			canModerate,
-			canDelete: isAdminRole(req.user.role),
+			canDelete: hasCapability(req.user, "chat.delete.any"),
 			notice,
 			error,
 		}),
@@ -5588,7 +5614,7 @@ app.post("/api/chat/channels/dm", sameOrigin, (req, res) => {
 			message: "Solo puedes abrir un chat privado con amigos.",
 		});
 	}
-	if (req.user.role !== "creator" && !areFriends(req.user.username, target.username)) {
+	if (!hasCapability(req.user, "chat.dm.anyone") && !areFriends(req.user.username, target.username)) {
 		return res.status(403).json({
 			error: "not_friends",
 			message: "Solo puedes abrir un chat privado con amigos.",
@@ -5599,12 +5625,12 @@ app.post("/api/chat/channels/dm", sameOrigin, (req, res) => {
 	res.status(201).json({ channel: decorateChatChannels([result.channel])[0] });
 });
 
-app.post("/api/chat/channels/group", sameOrigin, (req, res) => {
+app.post("/api/chat/channels/group", sameOrigin, requireCapability("chat.group.create"), (req, res) => {
 	const known = new Set(listUsers().map((entry) => entry.username.toLowerCase()));
 	const members = (Array.isArray(req.body.members) ? req.body.members : [req.body.members])
 		.map((member) => String(member || "").trim())
 		.filter((member) => member && known.has(member.toLowerCase()));
-	if (req.user.role !== "creator") {
+	if (!hasCapability(req.user, "chat.group.anyone")) {
 		const nonFriend = members.find(
 			(member) =>
 				member.toLowerCase() !== req.user.username.toLowerCase() &&
@@ -5731,7 +5757,7 @@ app.get("/api/chat/messages", (req, res) => {
 	});
 });
 
-app.post("/api/chat/messages", sameOrigin, async (req, res) => {
+app.post("/api/chat/messages", sameOrigin, requireCapability("chat.send"), async (req, res) => {
 	const json = wantsChatJson(req);
 	const includeLyrics = String(req.body.includeLyrics ?? "1") !== "0";
 	const requestedChannel = String(req.body.channel || "").trim();
@@ -5818,11 +5844,9 @@ app.post("/api/chat/messages", sameOrigin, async (req, res) => {
 app.get("/api/chat/tickets/:id", sameOrigin, (req, res) => {
 	const ticket = getSupportTicket(req.params.id);
 	if (!ticket) return res.status(404).json({ error: "notfound" });
-	const role = req.user.role;
 	const allowed =
-		role === "creator" ||
-		role === "admin" ||
-		(role === "moderator" && ticket.area === "mod");
+		hasCapability(req.user, "chat.tickets.all") ||
+		(hasCapability(req.user, "chat.tickets.view") && ticket.area === "mod");
 	if (!allowed) return res.status(403).json({ error: "forbidden" });
 	res.set("Cache-Control", "no-store");
 	res.json({ ticket });
@@ -5833,7 +5857,7 @@ app.get("/api/chat/support/:channelId/ai-context", sameOrigin, (req, res) => {
 	if (!channel || channel.type !== "support") {
 		return res.status(404).json({ error: "notfound" });
 	}
-	if (!isAdminRole(req.user.role) || !isChannelMember(req.user.username, channel.id)) {
+	if (!hasCapability(req.user, "chat.support.ai") || !isChannelMember(req.user.username, channel.id)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	if (!channel.support?.escalatedTo) {
@@ -5868,7 +5892,7 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 	if (!channel || channel.type !== "support") {
 		return res.status(404).json({ error: "notfound" });
 	}
-	if (!isStaffRole(req.user.role) || !isChannelMember(req.user.username, channel.id)) {
+	if (!hasCapability(req.user, "chat.support.context") || !isChannelMember(req.user.username, channel.id)) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	if (!channel.support?.escalatedTo) {
@@ -5990,7 +6014,7 @@ app.get("/api/chat/support/:channelId/context", sameOrigin, (req, res) => {
 	});
 });
 
-app.post("/api/chat/tickets/:id/reply", sameOrigin, (req, res) => {
+app.post("/api/chat/tickets/:id/reply", sameOrigin, requireCapability("chat.tickets.reply"), (req, res) => {
 	const result = staffReplyToSupport(
 		req.params.id,
 		req.user.username,
@@ -6018,7 +6042,7 @@ app.post("/api/chat/tickets/:id/reply", sameOrigin, (req, res) => {
 	});
 });
 
-app.post("/api/chat/tickets/:id/claim", sameOrigin, (req, res) => {
+app.post("/api/chat/tickets/:id/claim", sameOrigin, requireCapability("chat.tickets.claim"), (req, res) => {
 	const result = claimSupportTicket(req.params.id, req.user.username);
 	if (result.error) {
 		return res
@@ -6040,15 +6064,15 @@ function closeTicketRoute(req, res, discard) {
 	res.json({ ok: true, ticket: result.ticket });
 }
 
-app.post("/api/chat/tickets/:id/close", sameOrigin, (req, res) => {
+app.post("/api/chat/tickets/:id/close", sameOrigin, requireCapability("chat.tickets.close"), (req, res) => {
 	closeTicketRoute(req, res, false);
 });
 
-app.post("/api/chat/tickets/:id/discard", sameOrigin, (req, res) => {
+app.post("/api/chat/tickets/:id/discard", sameOrigin, requireCapability("chat.tickets.discard"), (req, res) => {
 	closeTicketRoute(req, res, true);
 });
 
-app.post("/api/chat/support/clear", sameOrigin, (req, res) => {
+app.post("/api/chat/support/clear", sameOrigin, requireCapability("chat.support.clear"), (req, res) => {
 	const result = clearSupportChat(req.user.username);
 	for (const message of result.cardMessages || []) {
 		broadcastChatUpdate(message);
@@ -6059,7 +6083,7 @@ app.post("/api/chat/support/clear", sameOrigin, (req, res) => {
 	res.json({ ok: true, channelId: result.channelId, ticketIds: result.ticketIds || [] });
 });
 
-app.post("/api/chat/messages/:id/edit", sameOrigin, (req, res) => {
+app.post("/api/chat/messages/:id/edit", sameOrigin, requireCapability("chat.edit.own"), (req, res) => {
 	const channelId = chatChannelOf(req);
 	const message = getChatMessage(req.params.id);
 	if (!message || !isChannelMember(req.user.username, message.channelId)) {
@@ -6082,10 +6106,7 @@ app.post("/api/chat/messages/:id/edit", sameOrigin, (req, res) => {
 	res.json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
 });
 
-app.post("/api/chat/messages/:id/pin", sameOrigin, (req, res) => {
-	if (!isChatModerator(req.user)) {
-		return res.status(403).json({ error: "forbidden", message: CHAT_ERRORS.forbidden });
-	}
+app.post("/api/chat/messages/:id/pin", sameOrigin, requireCapability("chat.pin"), (req, res) => {
 	const channelId = chatChannelOf(req);
 	const message = getChatMessage(req.params.id);
 	if (!message || !isChannelMember(req.user.username, message.channelId)) {
@@ -6105,10 +6126,7 @@ app.post("/api/chat/messages/:id/pin", sameOrigin, (req, res) => {
 	});
 });
 
-app.post("/api/chat/messages/:id/unpin", sameOrigin, (req, res) => {
-	if (!isChatModerator(req.user)) {
-		return res.status(403).json({ error: "forbidden", message: CHAT_ERRORS.forbidden });
-	}
+app.post("/api/chat/messages/:id/unpin", sameOrigin, requireCapability("chat.unpin"), (req, res) => {
 	const channelId = chatChannelOf(req);
 	const message = getChatMessage(req.params.id);
 	if (!message || !isChannelMember(req.user.username, message.channelId)) {
@@ -6127,7 +6145,7 @@ app.post("/api/chat/messages/:id/unpin", sameOrigin, (req, res) => {
 	});
 });
 
-app.get("/api/chat/search", (req, res) => {
+app.get("/api/chat/search", requireCapability("chat.search"), (req, res) => {
 	const query = String(req.query.q || "").slice(0, 100);
 	const channelId = String(req.query.channel || "").slice(0, 80);
 	const result = searchChat(req.user.username, { query, channelId });
@@ -6139,7 +6157,7 @@ app.get("/api/chat/search", (req, res) => {
 	});
 });
 
-app.post("/api/chat/alias", sameOrigin, (req, res) => {
+app.post("/api/chat/alias", sameOrigin, requireCapability("chat.alias"), (req, res) => {
 	if (!getSettings().chatEnabled) {
 		return res.status(403).json({ error: "disabled", message: "El chat está desactivado." });
 	}
@@ -6170,7 +6188,7 @@ app.post("/api/chat/alias", sameOrigin, (req, res) => {
 	});
 });
 
-app.post("/api/chat/typing", sameOrigin, (req, res) => {
+app.post("/api/chat/typing", sameOrigin, requireCapability("chat.typing"), (req, res) => {
 	if (!getSettings().chatEnabled) return res.status(403).json({ error: "disabled" });
 	const channelId = chatChannelOf(req);
 	if (!isChannelMember(req.user.username, channelId)) {
@@ -6180,7 +6198,7 @@ app.post("/api/chat/typing", sameOrigin, (req, res) => {
 	res.status(204).end();
 });
 
-app.post("/api/chat/polls", sameOrigin, (req, res) => {
+app.post("/api/chat/polls", sameOrigin, requireCapability("chat.polls"), (req, res) => {
 	const result = postChatPoll(req.user.username, {
 		channelId: chatChannelOf(req),
 		question: req.body.question,
@@ -6209,13 +6227,13 @@ app.post("/api/chat/polls", sameOrigin, (req, res) => {
 	res.status(201).json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
 });
 
-app.post("/api/chat/polls/:id/vote", sameOrigin, (req, res) => {
+app.post("/api/chat/polls/:id/vote", sameOrigin, requireCapability("chat.vote"), (req, res) => {
 	const result = votePoll(req.user.username, req.params.id, req.body.option, chatChannelOf(req));
 	if (result.error) return res.status(400).json({ error: result.error });
 	res.json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
 });
 
-app.post("/api/chat/messages/:id/reaction", sameOrigin, (req, res) => {
+app.post("/api/chat/messages/:id/reaction", sameOrigin, requireCapability("chat.react"), (req, res) => {
 	const result = toggleReaction(req.user.username, req.params.id, req.body.emoji, chatChannelOf(req));
 	if (result.error) return res.status(400).json({ error: result.error });
 	res.json({ message: enrichChatMessage(result.message, req.user, chatUserMeta()) });
@@ -6224,6 +6242,7 @@ app.post("/api/chat/messages/:id/reaction", sameOrigin, (req, res) => {
 app.post(
 	"/api/chat/upload",
 	sameOrigin,
+	requireCapability("chat.upload"),
 	(req, res, next) => {
 		if (!getSettings().chatEnabled) return res.status(403).json({ error: "disabled" });
 		if (!allowChatUpload(req.user.username, clientIp(req))) {
@@ -6271,7 +6290,7 @@ function allowLyricsSearch(username) {
 	return true;
 }
 
-app.get("/api/chat/messages/:id/lyrics", (req, res) => {
+app.get("/api/chat/messages/:id/lyrics", requireCapability("chat.lyrics"), (req, res) => {
 	const message = getChatMessage(req.params.id);
 	if (!message || !isChannelMember(req.user.username, message.channelId)) {
 		return res.status(404).json({ error: "notfound" });
@@ -6283,7 +6302,7 @@ app.get("/api/chat/messages/:id/lyrics", (req, res) => {
 	res.json({ song, lyrics: lyrics && !lyrics.none ? lyrics : null });
 });
 
-app.post("/api/chat/messages/:id/lyrics/search", sameOrigin, async (req, res) => {
+app.post("/api/chat/messages/:id/lyrics/search", sameOrigin, requireCapability("chat.lyrics"), async (req, res) => {
 	const message = getChatMessage(req.params.id);
 	if (!message || !isChannelMember(req.user.username, message.channelId)) {
 		return res.status(404).json({ error: "notfound" });
@@ -6323,7 +6342,7 @@ app.post("/api/chat/messages/:id/lyrics/search", sameOrigin, async (req, res) =>
 	});
 });
 
-app.get("/api/chat/files/:id", (req, res) => {
+app.get("/api/chat/files/:id", requireCapability("chat.files"), (req, res) => {
 	const message = getChatAttachmentMessage(req.params.id);
 	if (!message) return res.status(404).end();
 	const allowed = listChatChannels(req.user.username).some((channel) => channel.id === message.channelId);
@@ -6346,7 +6365,7 @@ app.get("/api/chat/files/:id", (req, res) => {
 	res.sendFile(file.path);
 });
 
-app.post("/api/chat/messages/:id/delete", sameOrigin, (req, res) => {
+app.post("/api/chat/messages/:id/delete", sameOrigin, requireCapability("chat.delete.own", "No tienes permiso para borrar mensajes."), (req, res) => {
 	const json = wantsChatJson(req);
 	const settings = getSettings();
 	if (!settings.chatEnabled) {
@@ -6360,8 +6379,8 @@ app.post("/api/chat/messages/:id/delete", sameOrigin, (req, res) => {
 	}
 	const own = String(message.username).toLowerCase() === String(req.user.username).toLowerCase();
 	const allowed =
-		isAdminRole(req.user.role) ||
-		(!isStaffRole(req.user.role) && !!settings.chatAllowUserDelete && own);
+		hasCapability(req.user, "chat.delete.any") ||
+		(own && !!settings.chatAllowUserDelete && hasCapability(req.user, "chat.delete.own"));
 	if (!allowed) {
 		if (!json) return res.redirect(303, "/chat?error=forbidden");
 		return res.status(403).json({ error: "forbidden", message: CHAT_ERRORS.forbidden });
@@ -7185,7 +7204,7 @@ app.get("/games/play/:id", requireAuth, requireFeature("games"), (req, res) => {
 			group,
 			privateAccess: privateUserAllowed(req.user.username),
 			concursoAccess:
-				isStaffRole(req.user.role) ||
+				hasCapability(req.user, "concurso.staff") ||
 				(getConcursoPublicState(req.user).status === "live" &&
 					concursoIsPublic(req.user)),
 		}),
@@ -7347,6 +7366,7 @@ app.post("/api/localify/tracks/:id/retry", requireAuth, sameOrigin, (req, res) =
 app.post(
 	"/api/localify/upload",
 	requireAuth,
+	requireCapability("localify.upload", "No tienes permiso para subir música."),
 	sameOrigin,
 	(req, res, next) => {
 		const key = String(req.user.username || "").toLowerCase();
@@ -7583,8 +7603,8 @@ app.post("/api/concurso/kit-request", requireAuth, sameOrigin, (req, res) => {
 app.post("/api/concurso/action", sameOrigin, (req, res) => {
 	const action = String(req.body?.action || "");
 	const matchId = String(req.body?.matchId || "");
-	const staff = isStaffRole(req.user.role);
-	const admin = isAdminRole(req.user.role);
+	const staff = hasCapability(req.user, "concurso.staff");
+	const admin = hasCapability(req.user, "concurso.admin");
 	const state = getConcursoState();
 	if (action === "comment") {
 		if (!staff) return concursoBack(res, { error: "forbidden" });
@@ -9742,15 +9762,20 @@ app.get("/admin/permissions", requireAdmin, (req, res) => {
 
 app.post("/api/admin/permissions", requireAdmin, sameOrigin, (req, res) => {
 	const body = req.body || {};
+	let changed = 0;
 	for (const cap of listPermissions()) {
+		// Solo se tocan las capacidades presentes en el formulario; así una
+		// capacidad nueva añadida mientras la página está abierta no se borra.
+		if (!Object.prototype.hasOwnProperty.call(body, `cap|${cap.key}`)) continue;
 		const roles = PERMISSION_ROLES.filter((role) => {
 			if (role === "creator") return false;
 			const value = body[`perm|${cap.key}|${role}`];
 			return value === "1" || value === "on" || value === true;
 		});
 		setCapabilityRoles(cap.key, roles);
+		changed += 1;
 	}
-	audit(req, "permissions.update", "", "Matriz de permisos actualizada");
+	audit(req, "permissions.update", "", `Matriz de permisos actualizada (${changed} capacidades)`);
 	res.redirect(303, "/admin/permissions?ok=saved");
 });
 
@@ -10002,14 +10027,14 @@ app.get("/api/admin/minecraft/data", requireCreator, async (req, res) => {
 	res.json({ status, users, user, blocks, chat, commands, sessions, containers });
 });
 
-app.get("/shop", requireAuth, (req, res) => {
+app.get("/shop", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
 	const settings = getSettings();
 	if (settings.shopEnabled === false) return res.redirect(303, "/");
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(shopPage({ user: req.user, products: listProducts(), purchases: listPurchases(req.user.username) }));
 });
 
-app.get("/shop/p/:token", requireAuth, (req, res) => {
+app.get("/shop/p/:token", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
 	const product = getProductByToken(req.params.token);
 	if (!product || product.active === false) {
 		return res.status(404).type("html").send(errorPage({ status: 404, title: "Producto no encontrado", message: "Ese producto no existe o no está disponible.", user: req.user }));
@@ -10018,7 +10043,7 @@ app.get("/shop/p/:token", requireAuth, (req, res) => {
 	res.type("html").send(shopProductPage({ user: req.user, product, notice: req.query.ok === "comment" ? "Comentario publicado." : "", error: req.query.error === "empty" ? "Escribe un comentario." : "" }));
 });
 
-app.get("/shop/manage", requireAuth, (req, res) => {
+app.get("/shop/manage", requireAuth, requireCapability("shop.sell", "No tienes permiso para vender en la tienda."), (req, res) => {
 	const mine = listProducts({ includeInactive: true }).filter((product) => product.createdBy === req.user.username || product.seller === req.user.username);
 	const errors = { "invalid-seller": "El responsable de ventas no existe." };
 	res.set("Cache-Control", "no-store");
@@ -10032,7 +10057,7 @@ app.get("/shop/manage", requireAuth, (req, res) => {
 	}));
 });
 
-app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
+app.post("/api/shop/manage/products", requireAuth, requireCapability("shop.sell", "No tienes permiso para vender en la tienda."), sameOrigin, shopUpload.fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]), (req, res) => {
 	const seller = String(req.body?.seller || req.user.username).trim();
 	if (req.body?.type === "service" && req.files?.file?.[0]?.path) {
 		try { fs.rmSync(req.files.file[0].path, { force: true }); } catch {}
@@ -10056,20 +10081,20 @@ app.post("/api/shop/manage/products", requireAuth, sameOrigin, shopUpload.fields
 	res.redirect(303, "/shop/manage?ok=created");
 });
 
-app.post("/api/shop/manage/products/:id/toggle", requireAuth, sameOrigin, (req, res) => {
+app.post("/api/shop/manage/products/:id/toggle", requireAuth, requireCapability("shop.sell", "No tienes permiso para vender en la tienda."), sameOrigin, (req, res) => {
 	const product = getProduct(req.params.id);
 	if (!product) return res.redirect(303, "/shop/manage?error=notfound");
-	if (product.createdBy !== req.user.username && !isAdminRole(req.user.role)) {
+	if (product.createdBy !== req.user.username && !hasCapability(req.user, "admin.shop.products.toggle")) {
 		return res.redirect(303, "/shop/manage?error=forbidden");
 	}
 	updateProduct(req.params.id, { active: product.active ? "0" : "1" });
 	res.redirect(303, "/shop/manage?ok=toggled");
 });
 
-app.post("/api/shop/manage/products/:id/delete", requireAuth, sameOrigin, (req, res) => {
+app.post("/api/shop/manage/products/:id/delete", requireAuth, requireCapability("shop.sell", "No tienes permiso para vender en la tienda."), sameOrigin, (req, res) => {
 	const product = getProduct(req.params.id);
 	if (!product) return res.redirect(303, "/shop/manage?error=notfound");
-	if (product.createdBy !== req.user.username && !isAdminRole(req.user.role)) {
+	if (product.createdBy !== req.user.username && !hasCapability(req.user, "admin.shop.products.delete")) {
 		return res.redirect(303, "/shop/manage?error=forbidden");
 	}
 	deleteProduct(req.params.id);
@@ -10120,7 +10145,7 @@ app.get("/api/shop/purchases", requireAuth, (req, res) => {
 app.get("/api/shop/purchases/:id", requireAuth, (req, res) => {
 	const purchase = getPurchase(req.params.id);
 	if (!purchase) return res.status(404).json({ error: "notfound" });
-	if (String(purchase.buyer).toLowerCase() !== String(req.user.username).toLowerCase() && String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+	if (String(purchase.buyer).toLowerCase() !== String(req.user.username).toLowerCase() && String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !hasCapability(req.user, "admin.shop.purchases")) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const product = getProduct(purchase.productId);
@@ -10128,7 +10153,7 @@ app.get("/api/shop/purchases/:id", requireAuth, (req, res) => {
 	res.json({ purchase: { ...purchase, product } });
 });
 
-app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
+app.post("/api/shop/buy", requireAuth, requireCapability("shop.buy", "No tienes permiso para comprar en la tienda."), sameOrigin, (req, res) => {
 	const productId = String(req.body?.productId || "").trim();
 	const result = createPurchase(productId, req.user.username);
 	if (result.error) return res.status(400).json({ error: result.error });
@@ -10155,7 +10180,7 @@ app.post("/api/shop/buy", requireAuth, sameOrigin, (req, res) => {
 app.post("/api/shop/purchases/:id/pay", requireAuth, sameOrigin, (req, res) => {
 	const purchase = getPurchase(req.params.id);
 	if (!purchase) return res.status(404).json({ error: "notfound" });
-	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !hasCapability(req.user, "admin.shop.purchases")) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const result = markPaid(req.params.id, req.user.username);
@@ -10170,7 +10195,7 @@ app.post("/api/shop/purchases/:id/cancel", requireAuth, sameOrigin, (req, res) =
 	const actor = String(req.user.username).toLowerCase();
 	const isBuyer = String(purchase.buyer).toLowerCase() === actor;
 	const isSeller = String(purchase.seller).toLowerCase() === actor;
-	if (!isBuyer && !isSeller && !isAdminRole(req.user.role)) {
+	if (!isBuyer && !isSeller && !hasCapability(req.user, "admin.shop.purchases")) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const result = cancelPurchase(req.params.id, req.user.username);
@@ -10183,7 +10208,7 @@ app.post("/api/shop/purchases/:id/cancel", requireAuth, sameOrigin, (req, res) =
 app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) => {
 	const purchase = getPurchase(req.params.id);
 	if (!purchase) return res.status(404).json({ error: "notfound" });
-	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !isAdminRole(req.user.role)) {
+	if (String(purchase.seller).toLowerCase() !== String(req.user.username).toLowerCase() && !hasCapability(req.user, "admin.shop.purchases")) {
 		return res.status(403).json({ error: "forbidden" });
 	}
 	const result = deliverPurchase(req.params.id, req.user.username, String(req.body?.message || ""));
@@ -10199,7 +10224,7 @@ app.post("/api/shop/purchases/:id/deliver", requireAuth, sameOrigin, (req, res) 
 	res.json({ ok: true, purchase: result.purchase, downloadToken: result.downloadToken, deliveryMessage: result.deliveryMessage });
 });
 
-app.get("/api/shop/download/:token", requireAuth, (req, res) => {
+app.get("/api/shop/download/:token", requireAuth, requireCapability("shop.download", "No tienes permiso para descargar compras."), (req, res) => {
 	const entry = getDownload(req.params.token);
 	if (entry.error) {
 		const messages = {
@@ -10257,7 +10282,7 @@ app.post("/api/admin/shop/products/:id/delete", requireAdmin, sameOrigin, (req, 
 	res.redirect(303, "/admin/shop?ok=deleted");
 });
 
-app.post("/api/shop/products/:id/comments", requireAuth, sameOrigin, (req, res) => {
+app.post("/api/shop/products/:id/comments", requireAuth, requireCapability("shop.comment", "No tienes permiso para comentar productos."), sameOrigin, (req, res) => {
 	const product = getProduct(req.params.id);
 	const result = addComment(req.params.id, req.user.username, req.body?.text);
 	if (result.error) return res.redirect(303, product ? `/shop/p/${encodeURIComponent(productToken(product))}?error=empty` : "/shop");
@@ -10803,7 +10828,9 @@ app.get("/admin/requests", requireStaff, (req, res) => {
 			user: req.user,
 			requests: hideCreatorData(req, listRequests({ status }), (r) => r.username),
 			status,
-			canManage: isAdminRole(req.user.role) || req.user.role === "moderator",
+			canManage:
+				hasCapability(req.user, "admin.requests.approve") ||
+				hasCapability(req.user, "admin.requests.deny"),
 		}),
 	);
 });
@@ -10941,7 +10968,9 @@ app.get("/admin/activity", requireStaff, (req, res) => {
 			notice,
 			retention: settings.activityPerUser,
 			activityEnabled: settings.activityEnabled,
-			canManage: isAdminRole(req.user.role),
+			canManage:
+				hasCapability(req.user, "admin.activity.delete") ||
+				hasCapability(req.user, "admin.activity.clear"),
 			protectedHistory:
 				req.user.role === "creator"
 					? []

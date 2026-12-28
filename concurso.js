@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { getSettings } from "./settings.js";
 import { sharedDataReadOnly } from "./data-guard.js";
 import { isAdminRole, isStaffRole } from "./roles.js";
+import { hasCapability } from "./permissions.js";
 import {
 	upsertConcursoAgendaEntry,
 	deleteConcursoAgendaEntries,
@@ -417,11 +418,11 @@ function canParticipate(role) {
 }
 
 function isStaff(user) {
-	return Boolean(user && isStaffRole(user.role || user));
+	return Boolean(user && hasCapability(user, "concurso.staff"));
 }
 
 function isAdmin(user) {
-	return Boolean(user && isAdminRole(user.role || user));
+	return Boolean(user && hasCapability(user, "concurso.admin"));
 }
 
 const KIT_REQUEST_STATUS = Object.freeze({
@@ -2543,7 +2544,7 @@ export function concursoDecidePrize(status, by) {
 }
 
 export function concursoAccessKind(username, role) {
-	const staff = isStaffRole(role);
+	const staff = hasCapability(role, "concurso.staff");
 	if (!staff && !isPublicVisible(null)) return "blocked";
 	if (!staff && db.status !== "live") return "blocked";
 	if (!staff && !isParticipant(username)) return "spectator";

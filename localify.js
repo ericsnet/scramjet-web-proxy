@@ -8,6 +8,7 @@ import { getUser } from "./auth.js";
 import { areFriends, getFriendState } from "./friends.js";
 import { listGroups, getGroup } from "./groups.js";
 import { getSettings } from "./settings.js";
+import { hasCapability } from "./permissions.js";
 
 const execFileAsync = promisify(execFile);
 const DATA_DIR = process.env.LOCALIFY_DATA_DIR || "/srv/webproxy-data/localify";
@@ -384,7 +385,7 @@ export function queueStatus() {
 }
 
 export function quota(user) {
-	const exempt = isCreator(user);
+	const exempt = hasCapability(user, "localify.quota.exempt");
 	const used = exempt ? 0 : usedBytes(user?.username);
 	return {
 		used,
@@ -465,7 +466,7 @@ export function createTrack(user, input = {}, file = {}) {
 	}
 	// La duración del cliente no se usa para la cuota: se mide en servidor.
 	const duration = probeDuration(file.path);
-	if (!isCreator(user)) {
+	if (!hasCapability(user, "localify.quota.exempt")) {
 		const estimate = estimateSize(duration) || Math.min(2 * 1024 * 1024, Number(file.size) || 0);
 		if (usedBytes(username) + estimate > LIMIT_BYTES) {
 			try { fs.rmSync(file.path, { force: true }); } catch {}
@@ -542,7 +543,7 @@ export function updateTrack(id, user, patch = {}) {
 	const mine = String(track.owner || "").toLowerCase() === String(user?.username || "").toLowerCase();
 	const wantsDisablePublic = patch.public === false || patch.public === "0" || patch.public === "false";
 	if (!mine) {
-		if (isAdminLike(user) && wantsDisablePublic) {
+		if (hasCapability(user, "localify.moderate") && wantsDisablePublic) {
 			track.public = false;
 			track.publicToken = "";
 			track.publicSince = "";
@@ -662,7 +663,7 @@ export function deleteTrack(id, user) {
 	const track = tracks[String(id || "")];
 	if (!track) return { error: "notfound" };
 	const mine = String(track.owner || "").toLowerCase() === String(user?.username || "").toLowerCase();
-	if (!mine && !(isCreator(user) && isShared(track))) {
+	if (!mine && !(hasCapability(user, "localify.delete.any") && isShared(track))) {
 		return { error: "forbidden" };
 	}
 	if (track.incomingFile) {

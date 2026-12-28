@@ -420,12 +420,12 @@ function appSidebar(user) {
 	const alertCount = isAdmin ? countOpenAlerts() : 0;
 	const features = getSettings();
 	const principal = [navLink("/", "Inicio", NAV_ICON.home)];
-	if (features.chatEnabled !== false) principal.push(navLink("/chat", "Chat", NAV_ICON.chat));
+	if (features.chatEnabled !== false && hasCapability(user, "chat.access")) principal.push(navLink("/chat", "Chat", NAV_ICON.chat));
 	if (features.featureAgenda !== false) principal.push(navLink("/agenda", "Agenda", NAV_ICON.calendar));
 	if (features.featureGames !== false) principal.push(navLink("/games", "Juegos", NAV_ICON.gamepad));
 	if (concursoIsPublic(user)) principal.push(navLink("/concurso", "Torneo Pvp", NAV_ICON.trophy));
 	principal.push(navLink("/localify/", "Música", NAV_ICON.music));
-	if (getSettings().shopEnabled !== false) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
+	if (getSettings().shopEnabled !== false && hasCapability(user, "shop.buy")) principal.push(navLink("/shop", "Tienda", NAV_ICON.basket));
 	if (hasFeature(user.username, "terbium") || isAdmin) principal.push(navLink("/terbium", "Terbium", NAV_ICON.terbium));
 	if (features.featureBookmarks !== false) principal.push(navLink("/bookmarks", "Favoritos", NAV_ICON.star));
 	if (features.featureHistory !== false) principal.push(navLink("/history", "Historial", NAV_ICON.clock));
@@ -444,31 +444,31 @@ function appSidebar(user) {
 	const admin = [];
 	if (hasCapability(user, "admin.overview")) admin.push(navLink("/admin/overview", "Resumen", NAV_ICON.grid));
 	if (hasCapability(user, "admin.users.view")) admin.push(navLink("/admin", "Usuarios", NAV_ICON.users));
-	if (hasCapability(user, "admin.sessions")) admin.push(navLink("/admin/sessions", "Sesiones", NAV_ICON.monitor));
-	if (hasCapability(user, "admin.security")) admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
-	if (hasCapability(user, "admin.tokens")) admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.tokens));
-	if (hasCapability(user, "admin.traffic")) admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
-	if (hasCapability(user, "admin.monitor")) admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
-	if (hasCapability(user, "admin.minecraft")) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.minecraft));
-	if (hasCapability(user, "admin.announcements")) admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
-	if (hasCapability(user, "admin.appeals")) admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.appeals));
-	if (hasCapability(user, "admin.activity")) admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
-	if (hasCapability(user, "admin.agenda")) admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.adminAgenda));
-	if (hasCapability(user, "admin.audit")) admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
-	if (hasCapability(user, "admin.requests")) admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.requests));
-	if (hasCapability(user, "admin.reports")) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
+	if (hasCapability(user, "admin.sessions.view")) admin.push(navLink("/admin/sessions", "Sesiones", NAV_ICON.monitor));
+	if (hasCapability(user, "admin.security.view")) admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
+	if (hasCapability(user, "admin.tokens.view")) admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.tokens));
+	if (hasCapability(user, "admin.traffic.view")) admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
+	if (hasCapability(user, "admin.monitor.view")) admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
+	if (hasCapability(user, "admin.minecraft.view")) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.minecraft));
+	if (hasCapability(user, "admin.announcements.view")) admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
+	if (hasCapability(user, "admin.appeals.view")) admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.appeals));
+	if (hasCapability(user, "admin.activity.view")) admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
+	if (hasCapability(user, "admin.agenda.view")) admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.adminAgenda));
+	if (hasCapability(user, "admin.audit.view")) admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
+	if (hasCapability(user, "admin.requests.view")) admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.requests));
+	if (hasCapability(user, "admin.reports.view")) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
 	if (hasCapability(user, "admin.stats")) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.stats));
 	if (hasCapability(user, "admin.usage")) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.usage));
-	if (hasCapability(user, "admin.shop")) admin.push(navLink("/admin/shop", "Tienda", NAV_ICON.basket));
-	if (hasCapability(user, "admin.features")) admin.push(navLink("/admin/shop", "Funciones", NAV_ICON.tokens));
+	if (hasCapability(user, "admin.shop.view")) admin.push(navLink("/admin/shop", "Tienda", NAV_ICON.basket));
+	if (hasCapability(user, "admin.features.view")) admin.push(navLink("/admin/shop", "Funciones", NAV_ICON.tokens));
 
 	const system = [];
-	if (hasCapability(user, "admin.system")) system.push(navLink("/admin/system", "Sistema", NAV_ICON.system));
-	if (hasCapability(user, "admin.settings")) system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
-	if (hasCapability(user, "admin.logs")) system.push(navLink("/admin/logs", "Logs", NAV_ICON.logs));
-	if (hasCapability(user, "admin.templates")) system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
-	if (hasCapability(user, "admin.schedules")) system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.schedules));
-	if (hasCapability(user, "admin.permissions")) system.push(navLink("/admin/permissions", "Permisos", NAV_ICON.shield));
+	if (hasCapability(user, "admin.system.view")) system.push(navLink("/admin/system", "Sistema", NAV_ICON.system));
+	if (hasCapability(user, "admin.settings.view")) system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
+	if (hasCapability(user, "admin.logs.view")) system.push(navLink("/admin/logs", "Logs", NAV_ICON.logs));
+	if (hasCapability(user, "admin.templates.view")) system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
+	if (hasCapability(user, "admin.schedules.view")) system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.schedules));
+	if (hasCapability(user, "admin.permissions.view")) system.push(navLink("/admin/permissions", "Permisos", NAV_ICON.shield));
 
 	const tools = [];
 	if (isCreator) {
@@ -500,7 +500,10 @@ function appSidebar(user) {
 
 function topbar(user) {
 	const roles = Array.isArray(user?.roles) && user.roles.length ? user.roles : [user?.role];
-	const canModerateScreens = roles.some((role) => ["creator", "admin", "moderator"].includes(String(role)));
+	const canModerateScreens =
+		hasCapability(user, "screen.view") ||
+		hasCapability(user, "screen.watch") ||
+		hasCapability(user, "screen.control");
 	const roleNames = roles.map(roleLabel);
 	const roleText = `${roleNames.slice(0, 2).join(" + ")}${roleNames.length > 2 ? ` +${roleNames.length - 2}` : ""}`;
 	const champion = user ? concursoChampionFor(user.username) : null;
@@ -570,13 +573,11 @@ const ROLE_META = {
 };
 
 function toolTabs(active, user) {
-	const roles = Array.isArray(user?.roles) && user.roles.length ? user.roles : [user?.role];
-	const privileged = roles.includes("creator");
 	const tools = [];
-	if (privileged || roles.includes("designer")) tools.push(["designer", "/design", "Diseño"]);
-	if (privileged || roles.includes("pentester")) tools.push(["pentester", "/pentest", "Pentest"]);
-	if (privileged || roles.includes("qa")) tools.push(["qa", "/qa", "QA"]);
-	if (isReportsRole(roles)) tools.push(["reports", "/reports", "Informes"]);
+	if (hasCapability(user, "tools.design")) tools.push(["designer", "/design", "Diseño"]);
+	if (hasCapability(user, "tools.pentest")) tools.push(["pentester", "/pentest", "Pentest"]);
+	if (hasCapability(user, "tools.qa")) tools.push(["qa", "/qa", "QA"]);
+	if (hasCapability(user, "reports.access")) tools.push(["reports", "/reports", "Informes"]);
 	if (!tools.length) return "";
 	return `<nav class="tabs tool-tabs">${tools
 		.map(
@@ -9412,8 +9413,8 @@ export function permissionsAdminPage({ user, capabilities = [], notice = "", err
 					})
 					.join("");
 				return `<tr>
-<td><strong>${esc(cap.label)}</strong><br><span class="muted">${esc(cap.description || "")}</span></td>
-<td><span class="badge">${esc(PERMISSION_ROLE_LABELS.creator)}</span></td>
+<td><input type="hidden" name="cap|${esc(cap.key)}" value="1"><strong>${esc(cap.label)}</strong> <code class="perm-key">${esc(cap.key)}</code><br><span class="muted">${esc(cap.description || "")}</span></td>
+<td><span class="badge" title="El creador siempre tiene todos los permisos">${esc(PERMISSION_ROLE_LABELS.creator)}</span></td>
 ${cells}
 </tr>`;
 			})

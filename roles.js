@@ -99,20 +99,53 @@ export function canApproveInviteRequests(input) {
 	return hasCapability(input, "invites.approve");
 }
 
+const ADMIN_ACTION_CAPABILITIES = [
+	"admin.users.create",
+	"admin.users.import",
+	"admin.users.delete",
+	"admin.users.role",
+	"admin.users.password",
+	"admin.users.mfa_reset",
+	"admin.users.block",
+	"admin.users.logout",
+	"admin.users.group",
+	"admin.users.notes",
+	"admin.users.block_message",
+	"admin.users.sites",
+	"admin.users.schedule",
+	"admin.users.must_change",
+	"admin.users.export",
+	"admin.sessions.revoke",
+	"admin.tokens.revoke",
+	"admin.security.ban",
+];
+
+function hasAdminAction(actorRole) {
+	return ADMIN_ACTION_CAPABILITIES.some((key) => hasCapability(actorRole, key));
+}
+
 export function canAssignRole(actorRole, role) {
 	const target = String(role || "");
 	if (target === "creator") return false;
 	if (!isKnownRole(target)) return false;
-	if (hasCapability(actorRole, "admin.users.manage")) return true;
-	return false;
+	if (!hasCapability(actorRole, "admin.users.role")) return false;
+	const actor = highestRole(actorRole);
+	if (actor === "creator") return true;
+	return roleLevel(target) < roleLevel(actor);
 }
 
 export function canManageRole(actorRole, targetRole) {
 	const target = String(targetRole || "");
 	if (target === "creator") return false;
-	if (hasCapability(actorRole, "admin.users.manage")) return true;
+	const actor = highestRole(actorRole);
+	if (actor === "creator") return true;
+	if (!isKnownRole(target)) return false;
+	if (hasCapability(actorRole, "admin.users.manage")) {
+		return roleLevel(target) < roleLevel(actor);
+	}
 	if (hasCapability(actorRole, "admin.users.restrict")) return target === "user";
-	return false;
+	if (!hasAdminAction(actorRole)) return false;
+	return roleLevel(target) < roleLevel(actor);
 }
 
 export function canViewRole(actorRole, targetRole) {

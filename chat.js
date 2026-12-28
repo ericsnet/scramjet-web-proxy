@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getSettings } from "./settings.js";
 import { readSongFromBuffer, enrichSongMetadata } from "./songs.js";
 import { getUser } from "./auth.js";
+import { hasCapability } from "./permissions.js";
 import { askSupportAi, classifySupportMessage, reserveSupportAiRateLimit } from "./support-ai.js";
 import { buildDiagnosticUserContext } from "./support-ai-context.js";
 import {
@@ -119,8 +120,19 @@ function scheduleSave() {
 	saveTimer.unref?.();
 }
 
-function roleOf(username) {
-	return getUser(username)?.role || "user";
+function canSeeStaffChannel(username, channel) {
+	const user = getUser(username);
+	if (!user) return false;
+	if (channel.id === STAFF_ADMIN) return hasCapability(user, "chat.channel.admin");
+	if (channel.id === STAFF_MOD) return hasCapability(user, "chat.channel.mod");
+	return (channel.staffRoles || []).some((role) => hasCapability(user, role));
+}
+
+function canHandleArea(username, area) {
+	const user = getUser(username);
+	if (!user) return false;
+	if (hasCapability(user, "chat.tickets.all")) return true;
+	return area === "mod" && hasCapability(user, "chat.tickets.view");
 }
 
 function canSeeChannel(username, channel) {
@@ -128,15 +140,13 @@ function canSeeChannel(username, channel) {
 	const lower = String(username || "").toLowerCase();
 	if (channel.type === "public") return true;
 	if (channel.type === "staff") {
-		return (channel.staffRoles || []).includes(roleOf(username));
+		return canSeeStaffChannel(username, channel);
 	}
 	if (channel.type === "support") {
 		if (String(channel.owner || "").toLowerCase() === lower) return true;
-		const role = roleOf(username);
 		const area = channel.support?.escalatedTo;
 		if (!area) return false;
-		if (role === "creator" || role === "admin") return true;
-		return role === "moderator" && area === "mod";
+		return canHandleArea(username, area);
 	}
 	return (channel.members || []).some(
 		(member) => String(member || "").toLowerCase() === lower,
@@ -149,18 +159,14 @@ function channelFor(username, channelId) {
 	if (!channel) return null;
 	if (channel.type === "public") return channel;
 	if (channel.type === "staff") {
-		return (channel.staffRoles || []).includes(roleOf(username)) ? channel : null;
+		return canSeeStaffChannel(username, channel) ? channel : null;
 	}
 	if (channel.type === "support") {
 		const lower = String(username || "").toLowerCase();
 		if (String(channel.owner || "").toLowerCase() === lower) return channel;
-		const role = roleOf(username);
-		if (!["creator", "admin", "moderator"].includes(role)) return null;
 		const area = channel.support?.escalatedTo;
 		if (!area) return null;
-		if (role === "creator" || role === "admin") return channel;
-		if (role === "moderator" && area === "mod") return channel;
-		return null;
+		return canHandleArea(username, area) ? channel : null;
 	}
 	const lower = String(username || "").toLowerCase();
 	return (channel.members || []).some(
@@ -887,16 +893,18 @@ export function listSupportTickets(username, limit = 10) {
 		.map((ticket) => ({ ...ticket }));
 }
 
-function canHandleTicket(ticket, username) {
-	const role = roleOf(username);
-	if (role === "creator" || role === "admin") return true;
-	return role === "moderator" && ticket.area === "mod";
+function canHandleTicket(ticket, username, key = "chat.tickets.view") {
+	const user = getUser(username);
+	if (!user) return false;
+	if (!hasCapability(user, key)) return false;
+	if (hasCapability(user, "chat.tickets.all")) return true;
+	return ticket.area === "mod" && hasCapability(user, "chat.tickets.view");
 }
 
 export function staffReplyToSupport(ticketId, username, text) {
 	const ticket = tickets[String(ticketId || "")];
 	if (!ticket) return { error: "notfound" };
-	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	if (!canHandleTicket(ticket, username, "chat.tickets.reply")) return { error: "forbidden" };
 	if (ticket.status === "closed" || ticket.status === "discarded") {
 		return { error: "closed" };
 	}
@@ -918,7 +926,7 @@ export function staffReplyToSupport(ticketId, username, text) {
 export function claimSupportTicket(ticketId, username) {
 	const ticket = tickets[String(ticketId || "")];
 	if (!ticket) return { error: "notfound" };
-	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	if (!canHandleTicket(ticket, username, "chat.tickets.claim")) return { error: "forbidden" };
 	if (ticket.status === "closed" || ticket.status === "discarded") {
 		return { error: "closed" };
 	}
@@ -934,7 +942,9 @@ export function claimSupportTicket(ticketId, username) {
 export function closeSupportTicket(ticketId, username, { discard = false } = {}) {
 	const ticket = tickets[String(ticketId || "")];
 	if (!ticket) return { error: "notfound" };
-	if (!canHandleTicket(ticket, username)) return { error: "forbidden" };
+	if (!canHandleTicket(ticket, username, discard ? "chat.tickets.discard" : "chat.tickets.close")) {
+		return { error: "forbidden" };
+	}
 	const channel = channels.find((item) => item.id === ticket.supportChannelId);
 	const status = discard ? "discarded" : "closed";
 	ticket.status = status;
