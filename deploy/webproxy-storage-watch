@@ -145,6 +145,7 @@ sync_mirror() {
 	if command -v rsync >/dev/null 2>&1; then
 		timeout 90 nice -n 19 rsync -a --delete --chown="$RUN_USER:$RUN_GROUP" \
 			--exclude='*.pid' --exclude='*.log' \
+			--exclude='proxyhd/stored/' \
 			"$MOUNT/data/" "$LOCAL_DATA/" || true
 	else
 		timeout 90 cp -a "$MOUNT/data/." "$LOCAL_DATA/" || true
