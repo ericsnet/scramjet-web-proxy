@@ -10064,14 +10064,18 @@ app.get("/api/admin/minecraft/data", requireCreator, async (req, res) => {
 app.get("/shop", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
 	const settings = getSettings();
 	if (settings.shopEnabled === false) return res.redirect(303, "/");
+	const products = listProducts().filter((product) => product.category !== "peliculas");
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(shopPage({ user: req.user, products: listProducts(), purchases: listPurchases(req.user.username) }));
+	res.type("html").send(shopPage({ user: req.user, products, purchases: listPurchases(req.user.username) }));
 });
 
 app.get("/shop/p/:token", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
 	const product = getProductByToken(req.params.token);
 	if (!product || product.active === false) {
 		return res.status(404).type("html").send(errorPage({ status: 404, title: "Producto no encontrado", message: "Ese producto no existe o no está disponible.", user: req.user }));
+	}
+	if (product.category === "peliculas") {
+		return res.redirect(303, `/shop/peliculas/${encodeURIComponent(productToken(product))}`);
 	}
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(shopProductPage({ user: req.user, product, notice: req.query.ok === "comment" ? "Comentario publicado." : "", error: req.query.error === "empty" ? "Escribe un comentario." : "" }));
