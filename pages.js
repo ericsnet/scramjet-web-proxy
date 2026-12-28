@@ -9010,10 +9010,20 @@ export function minecraftPage({ user } = {}) {
 	return shell("Minecraft · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
-export function shopPage({ user, products = [], purchases = [], notice = "", error = "" } = {}) {
+export function shopPage({
+	user,
+	products = [],
+	purchases = [],
+	notice = "",
+	error = "",
+	heading = "Tienda",
+	subtitle = "Productos y servicios digitales. Sin pagos online: contacta con el responsable.",
+	productBase = "/shop/p",
+	showManage = true,
+} = {}) {
 	const cards = products.map((product) => {
 		const token = product.token || product.id;
-		return `<a class="shop-card" href="/shop/p/${encodeURIComponent(token)}">
+		return `<a class="shop-card" href="${esc(productBase)}/${encodeURIComponent(token)}">
   <div class="shop-card-image">
     ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" loading="lazy">` : `<span class="shop-card-placeholder">${esc((product.title || "?").slice(0, 1).toUpperCase())}</span>`}
   </div>
@@ -9027,32 +9037,49 @@ export function shopPage({ user, products = [], purchases = [], notice = "", err
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
-  <h1>Tienda</h1>
-  <p class="muted">Productos y servicios digitales. Sin pagos online: contacta con el responsable.</p>
-  <a class="primary" href="/shop/manage">Subir producto</a>
+  <h1>${esc(heading)}</h1>
+  <p class="muted">${esc(subtitle)}</p>
+  ${showManage ? '<a class="primary" href="/shop/manage">Subir producto</a>' : ""}
+  ${productBase === "/shop/p" ? '<a class="small" href="/shop/peliculas">Películas</a>' : ""}
 </div>
 ${cards ? `<div class="shop-grid">${cards}</div>` : '<p class="muted">No hay productos disponibles.</p>'}`;
 	return shell("Tienda · Proxy Web", body, { user, topbar: topbar(user), wide: true });
 }
 
-export function shopProductPage({ user, product = {}, notice = "", error = "" } = {}) {
+export function shopProductPage({
+	user,
+	product = {},
+	notice = "",
+	error = "",
+	backHref = "/shop",
+	backLabel = "← Volver a la tienda",
+	movieSlug = "",
+	movieTitle = "",
+} = {}) {
 	const token = product.token || product.id;
 	const comments = Array.isArray(product.comments) ? product.comments : [];
 	const body = `
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
-  <p><a class="small" href="/shop">← Volver a la tienda</a></p>
+  <p><a class="small" href="${esc(backHref)}">${esc(backLabel)}</a></p>
   ${product.imagePath ? `<img src="/api/shop/products/${esc(product.id)}/image" alt="${esc(product.title)}" style="max-width:100%;max-height:360px;border-radius:16px;object-fit:cover" loading="lazy">` : ""}
   <h1>${esc(product.title)}</h1>
+  ${movieTitle ? `<p class="mono">Película: ${esc(movieTitle)}</p>` : ""}
   <p class="muted">${esc(product.description || "")}</p>
   <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
   <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
   <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
-  <form method="post" action="/api/shop/buy">
+  ${
+		product.movieIndividual && !movieSlug
+			? '<p class="warn">Para comprar una película individual, pulsa «Descargar» o «Guardar en servidor» en la ficha de la película y se enlazará automáticamente.</p>'
+			: `<form method="post" action="/api/shop/buy">
     <input type="hidden" name="productId" value="${esc(product.id)}">
+    ${movieSlug ? `<input type="hidden" name="movieSlug" value="${esc(movieSlug)}">` : ""}
+    ${movieTitle ? `<input type="hidden" name="movieTitle" value="${esc(movieTitle)}">` : ""}
     <button class="primary" type="submit">Comprar</button>
-  </form>
+  </form>`
+	}
 </div>
 <div class="card">
   <h2>Comentarios</h2>
@@ -9062,7 +9089,7 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <button class="small" type="submit">Comentar</button>
   </form>
 </div>`;
-	return shell(`${esc(product.title)} · Tienda`, body, { user, topbar: topbar(user), wide: true });
+	return shell(`${esc(product.title)} · ${esc(backHref === "/shop/peliculas" ? "Películas" : "Tienda")}`, body, { user, topbar: topbar(user), wide: true });
 }
 
 export function shopManagePage({ user, products = [], purchases = [], users = [], notice = "", error = "" } = {}) {

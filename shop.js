@@ -189,6 +189,7 @@ export function createProduct(input = {}, file = null, image = null) {
 		price,
 		category,
 		featureKey,
+		movieIndividual: Boolean(input.movieIndividual),
 		type,
 		fileName,
 		filePath,
@@ -268,7 +269,7 @@ export function addComment(productId, username, text) {
 	return { comment };
 }
 
-export function createPurchase(productId, buyer) {
+export function createPurchase(productId, buyer, metadata = {}) {
 	const product = getProduct(productId);
 	if (!product || product.active === false) return { error: "notfound" };
 	const cleanBuyer = String(buyer || "").slice(0, 64);
@@ -289,6 +290,8 @@ export function createPurchase(productId, buyer) {
 		deliveredAt: null,
 		downloadToken: null,
 		deliveryMessage: "",
+		movieSlug: clean(metadata.movieSlug || "", 160),
+		movieTitle: clean(metadata.movieTitle || "", 200),
 	};
 	purchasesDb.purchases.unshift(purchase);
 	savePurchases();
@@ -333,7 +336,44 @@ export function cancelPurchase(purchaseId, actor) {
 		const stillHas = purchasesDb.purchases.some((item) => item.buyer === purchase.buyer && item.productId === purchase.productId && item.status === "delivered");
 		if (!stillHas) revokeFeature(purchase.buyer, featureKey, actor);
 	}
+	revokeMoviePurchaseRightsIfUnused(purchase, actor);
 	return { ok: true, purchase: { ...purchase } };
+}
+
+export function findMovieIndividualProduct() {
+	return productsDb.products.find((product) => product.movieIndividual && product.active !== false) || null;
+}
+
+function movieRightKeys(slug) {
+	const cleanSlug = clean(slug, 160);
+	if (!cleanSlug) return [];
+	return [`movie_download:${cleanSlug}`, `movie_store:${cleanSlug}`];
+}
+
+function grantMoviePurchaseRights(purchase, actor) {
+	const product = getProduct(purchase.productId);
+	if (!product?.movieIndividual || !purchase.movieSlug) return;
+	for (const key of movieRightKeys(purchase.movieSlug)) {
+		grantFeature(purchase.buyer, key, actor);
+	}
+}
+
+function revokeMoviePurchaseRightsIfUnused(purchase, actor) {
+	const product = getProduct(purchase.productId);
+	if (!product?.movieIndividual || !purchase.movieSlug) return;
+	const wantedBuyer = String(purchase.buyer || "").toLowerCase();
+	const wantedSlug = String(purchase.movieSlug || "").toLowerCase();
+	const stillHas = purchasesDb.purchases.some(
+		(item) =>
+			item.id !== purchase.id &&
+			String(item.buyer || "").toLowerCase() === wantedBuyer &&
+			String(item.movieSlug || "").toLowerCase() === wantedSlug &&
+			item.status === "delivered",
+	);
+	if (stillHas) return;
+	for (const key of movieRightKeys(purchase.movieSlug)) {
+		revokeFeature(purchase.buyer, key, actor);
+	}
 }
 
 export function markPaid(purchaseId, actor) {
@@ -347,6 +387,7 @@ export function markPaid(purchaseId, actor) {
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
 	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
+	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase } };
 }
 
@@ -382,6 +423,7 @@ export function deliverPurchase(purchaseId, actor, message = "") {
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
 	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
+	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase }, downloadToken, deliveryMessage };
 }
 

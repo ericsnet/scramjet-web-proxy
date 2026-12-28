@@ -449,6 +449,7 @@ import {
 	deleteProduct,
 	addComment,
 	createPurchase,
+	findMovieIndividualProduct,
 	cancelPurchase,
 	getPurchase,
 	setPurchaseChannel,
@@ -4231,18 +4232,9 @@ app.use("/terbium", (req, res, next) => {
 
 app.use(requireAuth);
 
-// ProxyHD: frontend de películas en /peliculas, solo para el creador por ahora.
+// ProxyHD: frontend de películas en /peliculas para usuarios autenticados.
 app.use("/peliculas", (req, res, next) => {
-	if (req.user?.role !== "creator") {
-		return sendHttpError(
-			req,
-			res,
-			403,
-			"Acceso restringido",
-			"ProxyHD está disponible solo para el creador mientras se depura.",
-		);
-	}
-	return proxyhdHttpProxy(req, res, req.user?.username || "");
+	return proxyhdHttpProxy(req, res, req.user?.username || "", req.user?.role || "");
 });
 
 app.use("/api/chat", (req, res, next) => {
@@ -10062,6 +10054,66 @@ app.get("/shop/p/:token", requireAuth, requireCapability("shop.buy", "No tienes 
 	res.type("html").send(shopProductPage({ user: req.user, product, notice: req.query.ok === "comment" ? "Comentario publicado." : "", error: req.query.error === "empty" ? "Escribe un comentario." : "" }));
 });
 
+app.get("/shop/peliculas", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
+	const settings = getSettings();
+	if (settings.shopEnabled === false) return res.redirect(303, "/");
+	const products = listProducts().filter((product) => product.category === "peliculas");
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(
+		shopPage({
+			user: req.user,
+			products,
+			purchases: listPurchases(req.user.username),
+			heading: "Películas",
+			subtitle: "Descarga o guarda películas en el servidor. Elige un plan o compra una película individual.",
+			productBase: "/shop/peliculas",
+			showManage: false,
+		}),
+	);
+});
+
+app.get("/shop/peliculas/:token", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
+	const product = getProductByToken(req.params.token);
+	if (!product || product.active === false || product.category !== "peliculas") {
+		return res.status(404).type("html").send(errorPage({ status: 404, title: "Producto no encontrado", message: "Ese producto no existe o no está disponible.", user: req.user }));
+	}
+	const movieSlug = String(req.query.movie || "").trim().slice(0, 160);
+	const movieTitle = String(req.query.title || "").trim().slice(0, 200);
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(shopProductPage({
+		user: req.user,
+		product,
+		backHref: "/shop/peliculas",
+		backLabel: "← Volver a películas",
+		movieSlug: product.movieIndividual ? movieSlug : "",
+		movieTitle: product.movieIndividual ? movieTitle : "",
+		notice: req.query.ok === "comment" ? "Comentario publicado." : "",
+		error: req.query.error === "empty" ? "Escribe un comentario." : "",
+	}));
+});
+
+app.post("/api/shop/movies/buy", requireAuth, requireCapability("shop.buy", "No tienes permiso para comprar en la tienda."), sameOrigin, (req, res) => {
+	const body = req.body || {};
+	const movieSlug = String(body.movieSlug || "").trim().slice(0, 160);
+	const movieTitle = String(body.movieTitle || "").trim().slice(0, 200);
+	if (!movieSlug || !movieTitle) return res.status(400).json({ error: "missing-movie" });
+	const product = findMovieIndividualProduct();
+	if (!product) return res.status(404).json({ error: "movie_product_missing" });
+	const result = createPurchase(product.id, req.user.username, { movieSlug, movieTitle });
+	if (result.error) return res.status(400).json({ error: result.error });
+	const purchase = result.purchase;
+	const seller = product.seller || purchase.seller;
+	const dm = createPurchaseDmChannel(req.user.username, seller, `Compra · ${movieTitle}`);
+	if (dm.error) return res.status(400).json({ error: dm.error });
+	const channel = dm.channel;
+	setPurchaseChannel(purchase.id, channel.id);
+	purchase.channelId = channel.id;
+	const initialText = `Hola, me gustaría comprar «${movieTitle}» (${Number(purchase.price || 0).toFixed(2)} €). ¿Me lo puedes preparar? [[shop:${purchase.id}]]`;
+	postChatMessage(req.user.username, initialText, { channelId: channel.id });
+	res.set("Cache-Control", "no-store");
+	res.json({ ok: true, purchase, channelId: channel.id, redirect: `/chat?channel=${encodeURIComponent(channel.id)}` });
+});
+
 app.get("/shop/manage", requireAuth, requireCapability("shop.sell", "No tienes permiso para vender en la tienda."), (req, res) => {
 	const mine = listProducts({ includeInactive: true }).filter((product) => product.createdBy === req.user.username || product.seller === req.user.username);
 	const errors = { "invalid-seller": "El responsable de ventas no existe." };
@@ -10174,17 +10226,27 @@ app.get("/api/shop/purchases/:id", requireAuth, (req, res) => {
 
 app.post("/api/shop/buy", requireAuth, requireCapability("shop.buy", "No tienes permiso para comprar en la tienda."), sameOrigin, (req, res) => {
 	const productId = String(req.body?.productId || "").trim();
-	const result = createPurchase(productId, req.user.username);
+	const product = getProduct(productId);
+	if (!product) return res.status(404).json({ error: "notfound" });
+	const metadata = {};
+	if (product.movieIndividual) {
+		metadata.movieSlug = String(req.body?.movieSlug || "").trim().slice(0, 160);
+		metadata.movieTitle = String(req.body?.movieTitle || "").trim().slice(0, 200);
+		if (!metadata.movieSlug || !metadata.movieTitle) return res.status(400).json({ error: "missing-movie" });
+	}
+	const result = createPurchase(productId, req.user.username, metadata);
 	if (result.error) return res.status(400).json({ error: result.error });
 	const purchase = result.purchase;
-	const product = getProduct(productId);
-	const seller = product?.seller || purchase.seller;
-	const dm = createPurchaseDmChannel(req.user.username, seller, `Compra · ${product?.title || purchase.productTitle}`);
+	const seller = product.seller || purchase.seller;
+	const label = metadata.movieTitle
+		? `${metadata.movieTitle} (${product.title})`
+		: product.title || purchase.productTitle;
+	const dm = createPurchaseDmChannel(req.user.username, seller, `Compra · ${metadata.movieTitle || product.title || purchase.productTitle}`);
 	if (dm.error) return res.status(400).json({ error: dm.error });
 	const channel = dm.channel;
 	setPurchaseChannel(purchase.id, channel.id);
 	purchase.channelId = channel.id;
-	const initialText = `Hola, me gustaría comprar «${product?.title || purchase.productTitle}» por ${Number(purchase.price || 0).toFixed(2)} €. ¿Me lo puedes preparar? [[shop:${purchase.id}]]`;
+	const initialText = `Hola, me gustaría comprar «${label}» por ${Number(purchase.price || 0).toFixed(2)} €. ¿Me lo puedes preparar? [[shop:${purchase.id}]]`;
 	postChatMessage(req.user.username, initialText, { channelId: channel.id });
 	res.set("Cache-Control", "no-store");
 	const wantsJson =
@@ -10304,8 +10366,9 @@ app.post("/api/admin/shop/products/:id/delete", requireAdmin, sameOrigin, (req, 
 app.post("/api/shop/products/:id/comments", requireAuth, requireCapability("shop.comment", "No tienes permiso para comentar productos."), sameOrigin, (req, res) => {
 	const product = getProduct(req.params.id);
 	const result = addComment(req.params.id, req.user.username, req.body?.text);
-	if (result.error) return res.redirect(303, product ? `/shop/p/${encodeURIComponent(productToken(product))}?error=empty` : "/shop");
-	res.redirect(303, product ? `/shop/p/${encodeURIComponent(productToken(product))}?ok=comment` : "/shop");
+	const productBase = product?.category === "peliculas" ? "/shop/peliculas" : "/shop/p";
+	if (result.error) return res.redirect(303, product ? `${productBase}/${encodeURIComponent(productToken(product))}?error=empty` : "/shop");
+	res.redirect(303, product ? `${productBase}/${encodeURIComponent(productToken(product))}?ok=comment` : "/shop");
 });
 
 app.get("/admin/shop", requireAdmin, (req, res) => {
