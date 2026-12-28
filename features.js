@@ -54,15 +54,37 @@ export function hasFeature(username, key) {
 	return false;
 }
 
-export function grantFeature(username, key, actor = "") {
+// Feature publicitaria: el creador la tiene siempre; admin/moderador no la
+// heredan automáticamente (solo tienen bloqueo parcial por rol).
+export function hasNoAds(username) {
+	const user = getUser(username);
+	if (!user) return false;
+	const isCreator =
+		user.role === "creator" ||
+		(Array.isArray(user.roles) && user.roles.includes("creator"));
+	if (isCreator) return true;
+	const entry = db.features[userKey(username)]?.no_ads;
+	if (!entry?.grantedAt) return false;
+	if (!entry.expiresAt) return true;
+	return new Date(entry.expiresAt).getTime() > Date.now();
+}
+
+export function featureExpiresAt(username, key) {
+	const entry = db.features[userKey(username)]?.[key];
+	return entry?.expiresAt || null;
+}
+
+export function grantFeature(username, key, actor = "", expiresAt = null) {
 	const name = String(username || "").trim();
 	if (!name || !getUser(name)) return { error: "invalid-user" };
 	if (!key) return { error: "invalid-key" };
-	db.features[userKey(name)] = db.features[userKey(name)] || {};
-	db.features[userKey(name)][key] = {
+	const entry = {
 		grantedAt: new Date().toISOString(),
 		grantedBy: String(actor || "").slice(0, 64),
 	};
+	if (expiresAt) entry.expiresAt = String(expiresAt);
+	db.features[userKey(name)] = db.features[userKey(name)] || {};
+	db.features[userKey(name)][key] = entry;
 	save();
 	return { ok: true };
 }

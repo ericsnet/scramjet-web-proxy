@@ -9068,7 +9068,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
   ${movieTitle ? `<p class="mono">Película: ${esc(movieTitle)}</p>` : ""}
   <p class="muted" style="white-space:pre-line">${esc(product.description || "")}</p>
   <p><strong>Precio:</strong> ${esc(Number(product.price || 0) === 0 ? "Gratis" : `${Number(product.price).toFixed(2)} €`)}</p>
-  <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : "Servicio personalizado")}</p>
+  ${Number(product.subscriptionMonths) > 0 ? `<p><strong>Duración:</strong> ${esc(String(Number(product.subscriptionMonths)))} ${Number(product.subscriptionMonths) === 1 ? "mes" : "meses"}</p>` : ""}
+  <p><strong>Tipo:</strong> ${esc(product.type === "file" ? "Archivo" : product.type === "feature" ? "Función activable" : "Servicio personalizado")}</p>
   <p><strong>Responsable:</strong> ${esc(product.seller)}</p>
   ${
 		product.movieIndividual && !movieSlug
@@ -9145,6 +9146,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <datalist id="shop-feature-keys">
       ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
     </datalist>` : ""}
+    ${isCreator ? `<label>Meses de suscripción (0 = permanente)</label>
+    <input name="subscriptionMonths" type="number" min="0" step="1" value="0">` : ""}
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">
@@ -9294,6 +9297,8 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
     <datalist id="admin-feature-keys">
       ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
     </datalist>
+    <label>Meses de suscripción (0 = permanente)</label>
+    <input name="subscriptionMonths" type="number" min="0" step="1" value="0">
     <label>Responsable de ventas</label>
     <div class="cselect shop-seller-cselect">
       <button type="button" class="cselect-button" aria-haspopup="listbox" aria-expanded="false">

@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { getUser } from "./auth.js";
-import { grantFeature, revokeFeature } from "./features.js";
+import { featureExpiresAt, grantFeature, revokeFeature } from "./features.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, "data");
@@ -189,6 +189,7 @@ export function createProduct(input = {}, file = null, image = null) {
 		price,
 		category,
 		featureKey,
+		subscriptionMonths: Math.max(0, Math.floor(Number(input.subscriptionMonths) || 0)),
 		movieIndividual: Boolean(input.movieIndividual),
 		type,
 		fileName,
@@ -220,6 +221,9 @@ export function updateProduct(id, patch = {}) {
 	if (patch.price !== undefined) product.price = Math.max(0, Number(patch.price) || 0);
 	if (patch.category !== undefined) product.category = clean(patch.category, 60) || "general";
 	if (patch.featureKey !== undefined) product.featureKey = clean(patch.featureKey, 60);
+	if (patch.subscriptionMonths !== undefined) {
+		product.subscriptionMonths = Math.max(0, Math.floor(Number(patch.subscriptionMonths) || 0));
+	}
 	if (patch.active !== undefined) {
 		product.active = patch.active === true || patch.active === "1" || patch.active === "on";
 	}
@@ -332,8 +336,12 @@ export function cancelPurchase(purchaseId, actor) {
 	}
 	savePurchases();
 	saveDownloads();
-	if (featureKey) {
-		const stillHas = purchasesDb.purchases.some((item) => item.buyer === purchase.buyer && item.productId === purchase.productId && item.status === "delivered");
+	if (featureKey && (purchase.status === "delivered" || purchase.featureGranted)) {
+		const stillHas = purchasesDb.purchases.some((item) => {
+			if (item.buyer !== purchase.buyer || item.status !== "delivered") return false;
+			const other = getProduct(item.productId);
+			return other?.featureKey === featureKey;
+		});
 		if (!stillHas) revokeFeature(purchase.buyer, featureKey, actor);
 	}
 	revokeMoviePurchaseRightsIfUnused(purchase, actor);
@@ -376,6 +384,33 @@ function revokeMoviePurchaseRightsIfUnused(purchase, actor) {
 	}
 }
 
+function addNaturalMonths(date, months) {
+	const result = new Date(date.getTime());
+	const day = result.getDate();
+	result.setMonth(result.getMonth() + months);
+	// Si el mes destino no tiene ese día, Date.setMonth desborda; ajustar al último día.
+	if (result.getDate() < day) result.setDate(0);
+	return result;
+}
+
+function applyProductFeature(purchase, product, actor) {
+	if (!product?.featureKey) return;
+	const months = Math.max(0, Math.floor(Number(product.subscriptionMonths) || 0));
+	if (months > 0) {
+		if (purchase.featureGranted) return;
+		const current = featureExpiresAt(purchase.buyer, product.featureKey);
+		const currentMs = current ? new Date(current).getTime() : 0;
+		const base = new Date(Math.max(Date.now(), Number.isFinite(currentMs) ? currentMs : 0));
+		const expiresAt = addNaturalMonths(base, months).toISOString();
+		grantFeature(purchase.buyer, product.featureKey, actor, expiresAt);
+		purchase.featureGranted = true;
+		purchase.featureExpiresAt = expiresAt;
+		savePurchases();
+		return;
+	}
+	grantFeature(purchase.buyer, product.featureKey, actor);
+}
+
 export function markPaid(purchaseId, actor) {
 	const purchase = getPurchase(purchaseId);
 	if (!purchase) return { error: "notfound" };
@@ -386,7 +421,7 @@ export function markPaid(purchaseId, actor) {
 	purchase.paidAt = new Date().toISOString();
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
-	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
+	if (featureProduct?.featureKey) applyProductFeature(purchase, featureProduct, actor);
 	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase } };
 }
@@ -422,7 +457,7 @@ export function deliverPurchase(purchaseId, actor, message = "") {
 	purchase.deliveryMessage = deliveryMessage;
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
-	if (featureProduct?.featureKey) grantFeature(purchase.buyer, featureProduct.featureKey, actor);
+	if (featureProduct?.featureKey) applyProductFeature(purchase, featureProduct, actor);
 	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase }, downloadToken, deliveryMessage };
 }
