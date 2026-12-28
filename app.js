@@ -149,6 +149,7 @@ import {
 	blockedPage,
 	quarantinePage,
 	requestsPage,
+	permissionsAdminPage,
 	statsPage,
 	usagePage,
 	agendaPage,
@@ -468,6 +469,16 @@ import {
 	listFeatureUsers,
 	listTrialUsers,
 } from "./features.js";
+import {
+	hasCapability,
+	capabilityForRequest,
+	listPermissions,
+	setCapabilityRoles,
+	resetCapability,
+	PERMISSION_ROLES,
+	PERMISSION_ROLE_LABELS,
+	isOverridden,
+} from "./permissions.js";
 import { recordHttp, trafficSnapshot, wispOpen, wispClose, wispBytes } from "./traffic.js";
 import {
 	isAdminRole,
@@ -1869,6 +1880,13 @@ function requireAuth(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
+	const capability = capabilityForRequest(req.method, req.path);
+	if (capability) {
+		if (!req.user || !hasCapability(req.user, capability)) {
+			return sendHttpError(req, res, 403, "Acceso restringido", "No tienes permiso para esta acción.");
+		}
+		return next();
+	}
 	if (!req.user || !isAdminRole(req.user.role)) {
 		return sendHttpError(req, res, 403, "Acceso restringido", "Solo administradores.");
 	}
@@ -1915,6 +1933,13 @@ function requireInviteRequester(req, res, next) {
 }
 
 function requireCreator(req, res, next) {
+	const capability = capabilityForRequest(req.method, req.path);
+	if (capability) {
+		if (!req.user || !hasCapability(req.user, capability)) {
+			return sendHttpError(req, res, 403, "Acceso restringido", "No tienes permiso para esta acción.");
+		}
+		return next();
+	}
 	if (!req.user || req.user.role !== "creator") {
 		return sendHttpError(req, res, 403, "Acceso restringido", "Solo el creador puede acceder a esta sección.");
 	}
@@ -1922,6 +1947,13 @@ function requireCreator(req, res, next) {
 }
 
 function requireStaff(req, res, next) {
+	const capability = capabilityForRequest(req.method, req.path);
+	if (capability) {
+		if (!req.user || !hasCapability(req.user, capability)) {
+			return sendHttpError(req, res, 403, "Acceso restringido", "No tienes permiso para esta acción.");
+		}
+		return next();
+	}
 	if (!req.user || !isStaffRole(req.user.role)) {
 		return sendHttpError(req, res, 403, "Acceso restringido", "Solo administradores o moderadores.");
 	}
@@ -1929,7 +1961,7 @@ function requireStaff(req, res, next) {
 }
 
 function hasToolAccess(user, tool) {
-	return !!user && (hasAnyRole(user.roles || user.role, ["creator"]) || hasAnyRole(user.roles || user.role, [tool]));
+	return !!user && hasCapability(user, `tools.${tool}`);
 }
 
 function requireTool(tool) {
@@ -1942,7 +1974,7 @@ function requireTool(tool) {
 }
 
 function requireReportsAccess(req, res, next) {
-	if (!req.user || !isReportsRole(req.user.roles || req.user.role)) {
+	if (!req.user || !hasCapability(req.user, "reports.access")) {
 		return sendHttpError(req, res, 403, "Acceso restringido", "Solo diseño, pentest, QA y administración pueden ver los informes.");
 	}
 	next();
@@ -9696,6 +9728,36 @@ app.get("/admin/overview", requireAdmin, (req, res) => {
 	res.type("html").send(
 		overviewPage({ user: req.user, data: adminOverviewData(req) }),
 	);
+});
+
+app.get("/admin/permissions", requireAdmin, (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.type("html").send(permissionsAdminPage({
+		user: req.user,
+		capabilities: listPermissions(),
+		notice: req.query.ok === "saved" ? "Permisos guardados." : req.query.ok === "reset" ? "Permisos restaurados." : "",
+		error: req.query.error ? String(req.query.error).slice(0, 120) : "",
+	}));
+});
+
+app.post("/api/admin/permissions", requireAdmin, sameOrigin, (req, res) => {
+	const body = req.body || {};
+	for (const cap of listPermissions()) {
+		const roles = PERMISSION_ROLES.filter((role) => {
+			if (role === "creator") return false;
+			const value = body[`perm|${cap.key}|${role}`];
+			return value === "1" || value === "on" || value === true;
+		});
+		setCapabilityRoles(cap.key, roles);
+	}
+	audit(req, "permissions.update", "", "Matriz de permisos actualizada");
+	res.redirect(303, "/admin/permissions?ok=saved");
+});
+
+app.post("/api/admin/permissions/reset", requireAdmin, sameOrigin, (req, res) => {
+	resetCapability();
+	audit(req, "permissions.reset", "", "Permisos restaurados por defecto");
+	res.redirect(303, "/admin/permissions?ok=reset");
 });
 
 app.get("/admin", requireStaff, (req, res) => {

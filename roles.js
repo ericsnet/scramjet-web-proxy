@@ -1,3 +1,5 @@
+import { hasCapability } from "./permissions.js";
+
 export const ROLE_LEVELS = Object.freeze({
 	user: 1,
 	designer: 2,
@@ -78,52 +80,38 @@ export function isSpecialistRole(input) {
 }
 
 export function isReportsRole(input) {
-	return hasAnyRole(input, ["designer", "pentester", "qa", "creator"]);
+	return hasCapability(input, "reports.access");
 }
 
 export function canCreateInvites(input) {
-	const roles =
-		Array.isArray(input?.roles) && input.roles.length
-			? input.roles.map(String).filter(Boolean)
-			: input?.role
-				? [String(input.role)]
-				: [];
-	return roles.length > 0 && !roles.includes("user");
+	return hasCapability(input, "invites.create");
 }
 
 export function canCreateDirectInvites(input) {
-	return isAdminRole(input);
+	return hasCapability(input, "invites.direct");
 }
 
 export function canRequestInvites(input) {
-	return hasRole(input, "moderator");
+	return hasCapability(input, "invites.request");
 }
 
 export function canApproveInviteRequests(input) {
-	return isAdminRole(input);
+	return hasCapability(input, "invites.approve");
 }
 
 export function canAssignRole(actorRole, role) {
 	const target = String(role || "");
 	if (target === "creator") return false;
 	if (!isKnownRole(target)) return false;
-	const actor = highestRole(actorRole);
-	if (actor === "creator") return true;
-	if (actor === "admin") {
-		return ["user", "moderator", "designer", "pentester", "qa"].includes(target);
-	}
+	if (hasCapability(actorRole, "admin.users.manage")) return true;
 	return false;
 }
 
 export function canManageRole(actorRole, targetRole) {
 	const target = String(targetRole || "");
 	if (target === "creator") return false;
-	const actor = highestRole(actorRole);
-	if (actor === "creator") return true;
-	if (actor === "admin") {
-		return ["user", "moderator", "designer", "pentester", "qa"].includes(target);
-	}
-	if (actor === "moderator") return target === "user";
+	if (hasCapability(actorRole, "admin.users.manage")) return true;
+	if (hasCapability(actorRole, "admin.users.restrict")) return target === "user";
 	return false;
 }
 

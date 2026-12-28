@@ -26,6 +26,7 @@ import {
 } from "./concurso.js";
 import { getGame } from "./games.js";
 import { hasFeature } from "./features.js";
+import { hasCapability, PERMISSION_ROLES, PERMISSION_ROLE_LABELS, CAPABILITY_GROUPS } from "./permissions.js";
 import { USER_REVIEW_LABELS } from "./user-review.js";
 
 export function esc(value) {
@@ -441,52 +442,42 @@ function appSidebar(user) {
 		);
 	}
 	const admin = [];
-	if (isAdmin) {
-		admin.push(navLink("/admin/overview", "Resumen", NAV_ICON.grid));
-	}
-	if (isStaff) {
-		admin.push(navLink("/admin", "Usuarios", NAV_ICON.users));
-		admin.push(navLink("/admin/sessions", "Sesiones", NAV_ICON.monitor));
-	}
-	if (isAdmin) {
-		admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
-		admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.tokens));
-		admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
-		admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
-		if (isCreator) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.minecraft));
-		admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
-	}
-	if (isStaff) {
-		admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.appeals));
-		admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
-		admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.adminAgenda));
-		admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
-		admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.requests));
-	}
-	if (isCreator) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
-	if (isStaff) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.stats));
-	if (isAdmin) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.usage));
+	if (hasCapability(user, "admin.overview")) admin.push(navLink("/admin/overview", "Resumen", NAV_ICON.grid));
+	if (hasCapability(user, "admin.users.view")) admin.push(navLink("/admin", "Usuarios", NAV_ICON.users));
+	if (hasCapability(user, "admin.sessions")) admin.push(navLink("/admin/sessions", "Sesiones", NAV_ICON.monitor));
+	if (hasCapability(user, "admin.security")) admin.push(navLink("/admin/security", `Seguridad${alertCount ? ` (${alertCount})` : ""}`, NAV_ICON.shield));
+	if (hasCapability(user, "admin.tokens")) admin.push(navLink("/admin/tokens", "Tokens", NAV_ICON.tokens));
+	if (hasCapability(user, "admin.traffic")) admin.push(navLink("/admin/traffic", "Tráfico", NAV_ICON.activity));
+	if (hasCapability(user, "admin.monitor")) admin.push(navLink("/admin/monitor", "Vigilancia", NAV_ICON.eye));
+	if (hasCapability(user, "admin.minecraft")) admin.push(navLink("/admin/minecraft", "Minecraft", NAV_ICON.minecraft));
+	if (hasCapability(user, "admin.announcements")) admin.push(navLink("/admin/announcements", "Anuncios", NAV_ICON.megaphone));
+	if (hasCapability(user, "admin.appeals")) admin.push(navLink("/admin/appeals", "Apelaciones", NAV_ICON.appeals));
+	if (hasCapability(user, "admin.activity")) admin.push(navLink("/admin/activity", "Actividad", NAV_ICON.list));
+	if (hasCapability(user, "admin.agenda")) admin.push(navLink("/admin/agenda", "Agenda", NAV_ICON.adminAgenda));
+	if (hasCapability(user, "admin.audit")) admin.push(navLink("/admin/audit", "Auditoría", NAV_ICON.file));
+	if (hasCapability(user, "admin.requests")) admin.push(navLink("/admin/requests", "Solicitudes", NAV_ICON.requests));
+	if (hasCapability(user, "admin.reports")) admin.push(navLink("/admin/reports", "Informes", NAV_ICON.flag));
+	if (hasCapability(user, "admin.stats")) admin.push(navLink("/admin/stats", "Estadísticas", NAV_ICON.stats));
+	if (hasCapability(user, "admin.usage")) admin.push(navLink("/admin/usage", "Uso", NAV_ICON.usage));
+	if (hasCapability(user, "admin.shop")) admin.push(navLink("/admin/shop", "Tienda", NAV_ICON.basket));
+	if (hasCapability(user, "admin.features")) admin.push(navLink("/admin/shop", "Funciones", NAV_ICON.tokens));
 
 	const system = [];
-	if (isCreator) system.push(navLink("/admin/system", "Sistema", NAV_ICON.system));
-	if (isAdmin) {
-		system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
-		system.push(navLink("/admin/logs", "Logs", NAV_ICON.logs));
-		system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
-		system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.schedules));
-	}
+	if (hasCapability(user, "admin.system")) system.push(navLink("/admin/system", "Sistema", NAV_ICON.system));
+	if (hasCapability(user, "admin.settings")) system.push(navLink("/admin/settings", "Ajustes", NAV_ICON.settings));
+	if (hasCapability(user, "admin.logs")) system.push(navLink("/admin/logs", "Logs", NAV_ICON.logs));
+	if (hasCapability(user, "admin.templates")) system.push(navLink("/admin/templates", "Plantillas", NAV_ICON.layers));
+	if (hasCapability(user, "admin.schedules")) system.push(navLink("/admin/schedules", "Programaciones", NAV_ICON.schedules));
+	if (hasCapability(user, "admin.permissions")) system.push(navLink("/admin/permissions", "Permisos", NAV_ICON.shield));
 
 	const tools = [];
 	if (isCreator) {
 		tools.push(navLink("/design", "Herramientas", NAV_ICON.pen));
 	} else {
-		if (roles.includes("designer")) tools.push(navLink("/design", "Diseño", NAV_ICON.design));
-		if (roles.includes("pentester")) tools.push(navLink("/pentest", "Pentest", NAV_ICON.pentest));
-		if (roles.includes("qa")) tools.push(navLink("/qa", "QA", NAV_ICON.qa));
-		if (
-			features.featureReports !== false &&
-			roles.some((role) => ["designer", "pentester", "qa"].includes(role))
-		) {
+		if (hasCapability(user, "tools.design")) tools.push(navLink("/design", "Diseño", NAV_ICON.design));
+		if (hasCapability(user, "tools.pentest")) tools.push(navLink("/pentest", "Pentest", NAV_ICON.pentest));
+		if (hasCapability(user, "tools.qa")) tools.push(navLink("/qa", "QA", NAV_ICON.qa));
+		if (features.featureReports !== false && hasCapability(user, "reports.access")) {
 			tools.push(navLink("/reports", "Mis informes", NAV_ICON.myReports));
 		}
 	}
@@ -9406,4 +9397,55 @@ const featuresCard = `<div class="card">
 </div>`;
 body = featuresCard + body;
 	return shell("Tienda · Administración", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function permissionsAdminPage({ user, capabilities = [], notice = "", error = "" } = {}) {
+	const roles = PERMISSION_ROLES.filter((role) => role !== "creator");
+	const groups = CAPABILITY_GROUPS.map((group) => {
+		const rows = capabilities
+			.filter((cap) => cap.group === group)
+			.map((cap) => {
+				const cells = roles
+					.map((role) => {
+						const checked = cap.roles.includes(role) ? " checked" : "";
+						return `<td><label class="perm-check"><input type="checkbox" name="perm|${esc(cap.key)}|${esc(role)}" value="1"${checked}><span>${checked ? "Sí" : "No"}</span></label></td>`;
+					})
+					.join("");
+				return `<tr>
+<td><strong>${esc(cap.label)}</strong><br><span class="muted">${esc(cap.description || "")}</span></td>
+<td><span class="badge">${esc(PERMISSION_ROLE_LABELS.creator)}</span></td>
+${cells}
+</tr>`;
+			})
+			.join("");
+		if (!rows) return "";
+		return `<div class="card">
+  <h2>${esc(group)}</h2>
+  <div class="scroll"><table class="perm-table">
+    <thead><tr><th>Acción</th>${PERMISSION_ROLES.map((role) => `<th>${esc(PERMISSION_ROLE_LABELS[role] || role)}</th>`).join("")}</tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>
+</div>`;
+	}).join("");
+	const body = `
+<div class="page-head">
+  <div>
+    <h1>Permisos por rol</h1>
+    <p class="muted">Lo que puede hacer cada rol ahora mismo. Los cambios se aplican al instante y las funciones nuevas aparecen aquí automáticamente.</p>
+  </div>
+</div>
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<form method="post" action="/api/admin/permissions">
+  <div class="card">
+    <p class="hint">El <strong>creador</strong> siempre tiene todos los permisos y no se puede quitar. Marca o desmarca los permisos del resto de roles y pulsa guardar.</p>
+    <button class="primary" type="submit">Guardar cambios</button>
+  </div>
+  ${groups}
+  <div class="card"><button class="primary" type="submit">Guardar cambios</button></div>
+</form>
+<form method="post" action="/api/admin/permissions/reset" onsubmit="return confirm('¿Restaurar todos los permisos por defecto?')">
+  <div class="card"><button class="small danger" type="submit">Restaurar permisos por defecto</button></div>
+</form>`;
+	return shell("Permisos · Administración", body, { user, topbar: topbar(user), wide: true });
 }

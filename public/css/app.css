@@ -2884,3 +2884,12 @@ pre.panel.file-preview {
 .agenda-item.is-concurso {
 	background: color-mix(in srgb, var(--warning) 5%, transparent);
 }
+
+/* Matriz de permisos */
+.perm-table { width: 100%; border-collapse: collapse; }
+.perm-table th, .perm-table td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.07); vertical-align: top; }
+.perm-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); white-space: nowrap; }
+.perm-table td:first-child { min-width: 220px; }
+.perm-table td:not(:first-child) { text-align: center; }
+.perm-check { display: inline-flex; align-items: center; gap: 7px; justify-content: center; cursor: pointer; font-size: 12px; color: var(--muted); }
+.perm-check input { width: 16px; height: 16px; accent-color: var(--accent); }
