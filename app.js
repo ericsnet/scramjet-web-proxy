@@ -1662,7 +1662,7 @@ function accessTokenFailure(req, res, session, reason = "invalid") {
 		destroySession(session.token, "token-" + reason);
 	}
 	res.setHeader("Set-Cookie", [...clearSessionCookie(req), ...clearAccessCookie(req)]);
-	if (req.path.startsWith("/api/")) {
+	if (wantsJsonError(req)) {
 		return res.status(401).json({ error: "access_token", reason });
 	}
 	return res.redirect(303, "/login?error=token");
@@ -1724,11 +1724,28 @@ function ensureAccessToken(req, res, session) {
 	return { ok: true, record: access.record, raw: access.raw, source: "legacy" };
 }
 
+function isApiLikePath(pathname) {
+	return pathname.startsWith("/api/") || pathname.startsWith("/peliculas/api/");
+}
+
+function isProxyHdClientFetch(req) {
+	return (
+		req.path.startsWith("/peliculas/") &&
+		(req.headers.rsc === "1" ||
+			Boolean(req.headers["next-router-state-tree"]) ||
+			Boolean(req.headers["next-router-prefetch"]))
+	);
+}
+
+function wantsJsonError(req) {
+	return isApiLikePath(req.path) || isProxyHdClientFetch(req);
+}
+
 function requireAuth(req, res, next) {
 	if (req._sandboxUserTrust) return next();
 	const session = getSession(req);
 	if (!session) {
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(401).json({ error: "unauthorized" });
 		}
 		const nextUrl = encodeURIComponent(req.originalUrl || "/");
@@ -1759,7 +1776,7 @@ function requireAuth(req, res, next) {
 			"Tu cuenta está bloqueada por seguridad. Contacta con un administrador.",
 			session.username,
 		);
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(403).json({ error: "user_banned" });
 		}
 		return res.redirect(303, `/blocked?t=${token}`);
@@ -1770,7 +1787,7 @@ function requireAuth(req, res, next) {
 			"Este dispositivo está bloqueado por seguridad. Contacta con un administrador.",
 			session.username,
 		);
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(403).json({ error: "device_banned" });
 		}
 		return res.redirect(303, `/blocked?t=${token}`);
@@ -1796,13 +1813,13 @@ function requireAuth(req, res, next) {
 			requestTarget(req),
 			`${req.method} ${req.originalUrl || req.path}`,
 		);
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(503).json({ error: "quarantine" });
 		}
 		return res.redirect(303, "/quarantine");
 	}
 	if (settings.maintenanceMode && !isAdminRole(session.role)) {
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(503).json({ error: "maintenance" });
 		}
 		return res.redirect(303, "/maintenance");
@@ -1812,7 +1829,7 @@ function requireAuth(req, res, next) {
 		!isAdminRole(session.role) &&
 		!isUserScheduleOpen(getUser(session.username), settings.timezone)
 	) {
-		if (req.path.startsWith("/api/")) {
+		if (wantsJsonError(req)) {
 			return res.status(403).json({ error: "outside_hours" });
 		}
 		return res.redirect(303, "/denied?reason=schedule");
@@ -1821,7 +1838,7 @@ function requireAuth(req, res, next) {
 	if (session.mustChangePassword) {
 		const allowed = ["/account", "/api/account/password", "/api/me", "/logout"];
 		if (!allowed.includes(req.path)) {
-			if (req.path.startsWith("/api/")) {
+			if (wantsJsonError(req)) {
 				return res.status(403).json({ error: "password_change_required" });
 			}
 			return res.redirect(303, "/account?force=1");
@@ -1836,7 +1853,13 @@ function requireAuth(req, res, next) {
 		req.path === "/scramjet-utils.js" ||
 		req.path === "/sw.js" ||
 		req.path.startsWith("/favicon");
-	if (req.method === "GET" && !req.path.startsWith("/api/") && !isAsset) {
+	if (
+		req.method === "GET" &&
+		!isApiLikePath(req.path) &&
+		!isProxyHdClientFetch(req) &&
+		!req.path.startsWith("/peliculas/_next/") &&
+		!isAsset
+	) {
 		res.append("Set-Cookie", sessionCookie(req, session.token, session.expires));
 	}
 	// Anuncios: solo en HTML, solo free (Pro sin anuncios), no bloques.
