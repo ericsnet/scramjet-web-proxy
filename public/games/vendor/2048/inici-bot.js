@@ -154,9 +154,9 @@
 		return best;
 	}
 
-	function bestMove(game) {
+	function bestMove(game, timeBudget, depth) {
 		var m = matrix(game);
-		var deadline = performance.now() + 70;
+		var deadline = performance.now() + timeBudget;
 		var cache = new Map();
 		var stats = { nodes: 0 };
 		var best = -1;
@@ -164,7 +164,7 @@
 		for (var dir = 0; dir < 4; dir++) {
 			var next = slide(m, dir);
 			if (!next.moved) continue;
-			var value = chance(next.m, 3, deadline, cache, stats) + next.gained * 0.1;
+			var value = chance(next.m, depth, deadline, cache, stats) + next.gained * 0.1;
 			if (value > bestValue) {
 				bestValue = value;
 				best = dir;
@@ -187,10 +187,33 @@
 			btn.textContent = running ? "Bot: ON" : "Bot: OFF";
 		});
 		document.body.appendChild(btn);
+		var SPEEDS = [
+			{ label: "1x", delay: 70, budget: 70, depth: 3 },
+			{ label: "2x", delay: 35, budget: 35, depth: 3 },
+			{ label: "4x", delay: 18, budget: 18, depth: 2 },
+			{ label: "Turbo", delay: 5, budget: 5, depth: 2 }
+		];
+		var speedKey = "inici2048Speed";
+		var speedIndex = Math.max(0, Math.min(SPEEDS.length - 1, Number(localStorage.getItem(speedKey)) || 0));
+		var speedBtn = document.createElement("button");
+		speedBtn.id = "inici-2048-speed";
+		speedBtn.type = "button";
+		speedBtn.style.cssText = "position:fixed;right:130px;bottom:12px;z-index:9999;padding:10px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:#1b1b1f;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer;";
+		function renderSpeed() {
+			speedBtn.textContent = "Velocidad: " + SPEEDS[speedIndex].label;
+		}
+		renderSpeed();
+		speedBtn.addEventListener("click", function () {
+			speedIndex = (speedIndex + 1) % SPEEDS.length;
+			localStorage.setItem(speedKey, String(speedIndex));
+			renderSpeed();
+		});
+		document.body.appendChild(speedBtn);
 		var lastKey = "";
 		var stuck = 0;
 
 		function tick() {
+			var speed = SPEEDS[speedIndex];
 			try {
 				var manager = window.gameManager;
 				if (running && manager && !manager.over) {
@@ -202,7 +225,7 @@
 
 					var dir = -1;
 					if (stuck <= 5) {
-						try { dir = bestMove(manager); } catch (_) { dir = -1; }
+						try { dir = bestMove(manager, speed.budget, speed.depth); } catch (_) { dir = -1; }
 					}
 					if (dir >= 0) {
 						try { manager.move(dir); } catch (_) {}
@@ -217,7 +240,7 @@
 					if (stuck > 5) stuck = 0;
 				}
 			} catch (_) {}
-			setTimeout(tick, 70);
+			setTimeout(tick, speed.delay);
 		}
 		tick();
 	}
