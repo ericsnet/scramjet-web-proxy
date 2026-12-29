@@ -192,33 +192,22 @@
 					var k = key(m);
 					if (k === lastKey) stuck += 1;
 					else { stuck = 0; lastKey = k; }
-					var moved = false;
-					if (stuck > 5) {
+
+					var dir = -1;
+					if (stuck <= 5) {
+						try { dir = bestMove(manager); } catch (_) { dir = -1; }
+					}
+					if (dir >= 0) {
+						try { manager.move(dir); } catch (_) {}
+					}
+					if (key(matrix(manager)) === k) {
 						for (var d = 0; d < 4; d++) {
-							var check = slide(m, d);
-							if (!check.moved) continue;
-							manager.move(d);
-							var after = matrix(manager);
-							if (key(after) !== k) { moved = true; break; }
-						}
-						stuck = 0;
-					} else {
-						var dir = bestMove(manager);
-						if (dir >= 0) {
-							var candidate = slide(m, dir);
-							if (candidate.moved) {
-								manager.move(dir);
-								moved = key(matrix(manager)) !== k;
-							}
-						}
-						if (!moved) {
-							for (var d2 = 0; d2 < 4; d2++) {
-								if (!slide(m, d2).moved) continue;
-								manager.move(d2);
-								if (key(matrix(manager)) !== k) break;
-							}
+							if (!slide(m, d).moved) continue;
+							try { manager.move(d); } catch (_) {}
+							if (key(matrix(manager)) !== k) break;
 						}
 					}
+					if (stuck > 5) stuck = 0;
 				}
 			} catch (_) {}
 			setTimeout(tick, 70);
