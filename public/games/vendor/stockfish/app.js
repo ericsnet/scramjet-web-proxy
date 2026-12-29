@@ -102,6 +102,8 @@ const engine = new Engine('vendor/stockfish-18-lite-single.js');
 
 let playerColor = 'white';
 let twoPlayer = false; // pass-and-play: both sides are human, the engine only evaluates
+let autoPlay = 'off'; // 'off' | 'white' | 'black' | 'both'
+let autoUseHint = false;
 let thinking = false;
 let searchId = 0; // bumped on new game to discard stale engine replies
 let trainer = null; // active training position {fen, name, goal, playerSide}, or null
@@ -112,6 +114,8 @@ const movesEl = document.getElementById('moves');
 const eloInput = document.getElementById('elo');
 const eloLabel = document.getElementById('elo-label');
 const colorSelect = document.getElementById('color-select');
+const autoPlaySelect = document.getElementById('auto-play');
+const autoHintInput = document.getElementById('auto-hint');
 const undoBtn = document.getElementById('undo');
 const hintBtn = document.getElementById('hint');
 const promoOverlay = document.getElementById('promo-overlay');
@@ -503,7 +507,23 @@ function fullColor(c) {
 
 // the side allowed to move pieces right now
 function moverColor() {
-  return twoPlayer ? fullColor(chess.turn()) : playerColor;
+  if (twoPlayer) return fullColor(chess.turn());
+  const hc = humanColor();
+  return hc || undefined;
+}
+
+function humanColor() {
+  if (autoPlay === 'white') return 'black';
+  if (autoPlay === 'black') return 'white';
+  if (autoPlay === 'both') return null;
+  return playerColor;
+}
+
+function engineControls(side) {
+  if (autoPlay === 'both') return true;
+  if (autoPlay === 'white') return side === 'white';
+  if (autoPlay === 'black') return side === 'black';
+  return !twoPlayer && side !== playerColor;
 }
 
 function toDests() {
@@ -537,7 +557,7 @@ function sync(lastMove) {
       analyseGame();
     }
   }
-  undoBtn.disabled = thinking || chess.isGameOver() || chess.history().length < minHistoryForUndo;
+  undoBtn.disabled = thinking || chess.isGameOver() || chess.history().length < minHistoryForUndo || autoPlay === 'both';
 }
 
 function renderMoves() {
@@ -606,7 +626,16 @@ function renderStatus() {
   } else if (thinking) {
     statusEl.textContent = 'Stockfish is thinking…';
   } else {
-    const who = twoPlayer ? `${chess.turn() === 'w' ? 'White' : 'Black'} to move` : 'Your move';
+    let who;
+    if (autoPlay === 'both') {
+      who = `${chess.turn() === 'w' ? 'White' : 'Black'} (Stockfish) to move`;
+    } else if (autoPlay !== 'off') {
+      who = fullColor(chess.turn()) === humanColor() ? 'Your move' : 'Stockfish to move';
+    } else if (twoPlayer) {
+      who = `${chess.turn() === 'w' ? 'White' : 'Black'} to move`;
+    } else {
+      who = 'Your move';
+    }
     const move = chess.inCheck() ? `${who} — check!` : `${who}.`;
     statusEl.textContent = trainer ? `Goal: ${trainerGoalText()}. ${move}` : move;
   }
@@ -637,20 +666,18 @@ function sanFor(uci) {
   }).san;
 }
 
-async function hint() {
-  if (thinking || chess.isGameOver()) return;
+async function playHintMove(fenAtRequest = chess.fen()) {
   hintBtn.disabled = true;
   hintBtn.textContent = 'Thinking…';
-  const fenAtRequest = chess.fen();
   // MultiPV halves effective depth, so give the hint search more time
   const { score, lines } = await engine.search(fenAtRequest, 1000, { full: true, pvs: 2 });
-  hintBtn.disabled = false;
+  hintBtn.disabled = autoPlay === 'both';
   hintBtn.textContent = 'Get a hint';
-  if (chess.fen() !== fenAtRequest) return; // position changed meanwhile
+  if (chess.fen() !== fenAtRequest) return null; // position changed meanwhile
   const stm = fenAtRequest.split(' ')[1];
   setEval(score, stm);
   const [best, second] = lines;
-  if (!best) return;
+  if (!best) return null;
   const arrow = (l, brush) => ({
     orig: l.move.slice(0, 2),
     dest: l.move.slice(2, 4),
@@ -669,6 +696,12 @@ async function hint() {
   }
   ground.setAutoShapes(shapes);
   statusEl.textContent = `Best: ${sanFor(best.move)} ${scoreLabel(best.score, stm)}${secondNote}`;
+  return { uci: best.move, score: best.score };
+}
+
+async function hint() {
+  if (thinking || chess.isGameOver()) return;
+  await playHintMove();
 }
 
 function applyUserMove(orig, dest, promotion) {
@@ -686,28 +719,55 @@ function applyUserMove(orig, dest, promotion) {
   if (chess.isGameOver()) return;
   evaluateFen(chess.fen(), 180, true);
   if (twoPlayer) return; // the other human replies; keep the bar honest
-  engineMove();
+  if (engineControls(fullColor(chess.turn()))) engineMove();
 }
 
 async function engineMove() {
   thinking = true;
-  sync();
   const id = searchId;
-  const fenAtSearch = chess.fen();
-  // trainer positions are defended at full strength — that's the exercise
-  const { move: uci, score } = await engine.search(fenAtSearch, 800, { full: !!trainer });
-  if (id !== searchId) return; // a new game started meanwhile
+
+  while (!chess.isGameOver() && engineControls(fullColor(chess.turn()))) {
+    sync();
+    const fenAtSearch = chess.fen();
+
+    let uci, score;
+    if (autoUseHint) {
+      const result = await playHintMove(fenAtSearch);
+      if (id !== searchId) {
+        thinking = false;
+        sync();
+        return;
+      }
+      if (!result) break;
+      uci = result.uci;
+      score = result.score;
+    } else {
+      // trainer positions are defended at full strength — that's the exercise
+      const searched = await engine.search(fenAtSearch, 800, { full: !!trainer });
+      if (id !== searchId) {
+        thinking = false;
+        sync();
+        return;
+      }
+      uci = searched.move;
+      score = searched.score;
+    }
+
+    setEval(score, fenAtSearch.split(' ')[1]);
+    const move = chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      promotion: uci.length > 4 ? uci[4] : undefined,
+    });
+    soundForMove(move);
+    sync([move.from, move.to]);
+    ground.playPremove();
+    if (!chess.isGameOver()) evaluateFen(chess.fen(), 180, true);
+    if (autoPlay === 'both') await new Promise((r) => setTimeout(r, 150));
+  }
+
   thinking = false;
-  setEval(score, fenAtSearch.split(' ')[1]);
-  const move = chess.move({
-    from: uci.slice(0, 2),
-    to: uci.slice(2, 4),
-    promotion: uci.length > 4 ? uci[4] : undefined,
-  });
-  soundForMove(move);
-  sync([move.from, move.to]);
-  ground.playPremove();
-  if (!chess.isGameOver()) evaluateFen(chess.fen(), 180, true);
+  sync();
 }
 
 const PROMO_GLYPHS = {
@@ -785,7 +845,7 @@ function loadGameFromPgn(text) {
   engine.newGame();
   engine.setElo(Number(eloInput.value));
   chess.loadPgn(loaded.pgn());
-  twoPlayer = colorSelect.value === 'both';
+  twoPlayer = colorSelect.value === 'both' && autoPlay === 'off';
   strengthControl.hidden = twoPlayer;
   playerColor = fullColor(chess.turn()); // if unfinished, you continue as the side to move
   ground.set({ orientation: playerColor });
@@ -841,10 +901,12 @@ function startFreePlay() {
   trainer = null;
   startFen = null;
   trainerSelect.value = '';
+  autoPlaySelect.disabled = false;
+  autoHintInput.disabled = false;
   history.replaceState(null, '', location.pathname); // fresh game, fresh URL
   chess.reset();
   const choice = colorSelect.value;
-  twoPlayer = choice === 'both';
+  twoPlayer = choice === 'both' && autoPlay === 'off';
   playerColor = choice === 'random' ? (Math.random() < 0.5 ? 'white' : 'black')
     : twoPlayer ? 'white' // board from White's side; "Flip board" for the other chair
     : choice;
@@ -855,6 +917,10 @@ function startTrainer(p) {
   trainer = p;
   startFen = null;
   twoPlayer = false; // the trainer is you against the engine
+  autoPlay = 'off';
+  autoPlaySelect.value = 'off';
+  autoPlaySelect.disabled = true;
+  autoHintInput.disabled = true;
   history.replaceState(null, '', location.pathname);
   chess.load(p.fen);
   playerColor = fullColor(p.playerSide);
@@ -869,9 +935,11 @@ function startFromFen(fen) {
     return false;
   }
   trainer = null;
+  autoPlaySelect.disabled = false;
+  autoHintInput.disabled = false;
   trainerSelect.value = '';
   startFen = fen;
-  twoPlayer = colorSelect.value === 'both';
+  twoPlayer = colorSelect.value === 'both' && autoPlay === 'off';
   chess.load(fen);
   playerColor = fullColor(chess.turn()); // you play the side to move
   begin();
@@ -893,8 +961,11 @@ function begin() {
   ground.cancelPremove();
   ground.setAutoShapes([]);
   strengthControl.hidden = twoPlayer; // the engine doesn't play in pass-and-play
-  const engineFirst = !twoPlayer && fullColor(chess.turn()) !== playerColor;
+  const sideToMove = fullColor(chess.turn());
+  const engineFirst = engineControls(sideToMove);
   minHistoryForUndo = twoPlayer ? 1 : (engineFirst ? 1 : 0) + 2;
+  hintBtn.disabled = autoPlay === 'both';
+  undoBtn.disabled = autoPlay === 'both';
   sync();
   if (engineFirst) {
     evaluateFen(chess.fen(), 180, false);
@@ -943,11 +1014,12 @@ trainerSelect.addEventListener('change', () => {
 });
 
 function undo() {
-  if (thinking) return;
+  if (thinking || autoPlay === 'both') return;
+  const hc = humanColor() || playerColor;
   if (twoPlayer) {
     chess.undo(); // take back the last move, whoever made it
   } else {
-    if (chess.turn() !== playerColor[0]) return;
+    if (chess.turn() !== hc[0]) return;
     chess.undo(); // engine's reply
     chess.undo(); // player's move
   }
@@ -973,6 +1045,13 @@ muteBtn.addEventListener('click', () => {
 
 document.getElementById('new-game').addEventListener('click', newGame);
 document.getElementById('flip').addEventListener('click', () => ground.toggleOrientation());
+autoPlaySelect.addEventListener('change', () => {
+  autoPlay = autoPlaySelect.value;
+  newGame();
+});
+autoHintInput.addEventListener('change', () => {
+  autoUseHint = autoHintInput.checked;
+});
 undoBtn.addEventListener('click', undo);
 hintBtn.addEventListener('click', hint);
 eloInput.addEventListener('input', () => {

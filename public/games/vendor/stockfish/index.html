@@ -72,6 +72,19 @@
             <option value="both">Both — pass &amp; play</option>
           </select>
         </label>
+        <label id="auto-control">
+          <span>Auto-play</span>
+          <select id="auto-play">
+            <option value="off" selected>Off — you play</option>
+            <option value="white">Stockfish plays White</option>
+            <option value="black">Stockfish plays Black</option>
+            <option value="both">Stockfish plays both</option>
+          </select>
+        </label>
+        <label id="hint-auto-control">
+          <span>Auto uses hint</span>
+          <input id="auto-hint" type="checkbox">
+        </label>
         <label id="strength-control">
           <span>Strength <strong id="elo-label">1600</strong> Elo</span>
           <input id="elo" type="range" min="1320" max="3190" step="10" value="1600">
