@@ -8,9 +8,16 @@
 	};
 
 	function matrix(game) {
-		return game.grid.cells.map(function (row) {
-			return row.map(function (tile) { return tile ? tile.value : 0; });
-		});
+		var m = [];
+		for (var y = 0; y < SIZE; y++) {
+			var row = [];
+			for (var x = 0; x < SIZE; x++) {
+				var tile = game.grid.cells[x][y];
+				row.push(tile ? tile.value : 0);
+			}
+			m.push(row);
+		}
+		return m;
 	}
 
 	function lineCoords(dir) {
