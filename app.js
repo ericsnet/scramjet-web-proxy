@@ -9020,6 +9020,11 @@ app.delete("/api/games/:id/save", sameOrigin, requireFeature("games"), (req, res
 	res.json(result);
 });
 
+app.get("/api/games/2048/bot", requireFeature("games"), (req, res) => {
+	res.set("Cache-Control", "no-store");
+	res.json({ enabled: req.user?.role === "creator" });
+});
+
 app.post("/api/games/:id/score", sameOrigin, requireFeature("games"), (req, res) => {
 	const game = getGame(req.params.id);
 	if (!game) return res.status(404).json({ error: "notfound" });

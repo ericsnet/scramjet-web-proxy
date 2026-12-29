@@ -2613,10 +2613,11 @@ export function gamePage({
 	const eaglerClient = game.id === "eaglercraft" || game.id === "eaglercraft-fly";
 	const extraParams = [];
 	if (eaglerClient && concursoAccess) extraParams.push("concurso=1");
-	const gamePath =
+	let gamePath =
 		eaglerClient && extraParams.length
 			? game.path + (game.path.includes("?") ? "&" : "?") + extraParams.join("&")
 			: game.path;
+
 	const rankingHtml = gameRankingList(ranking, game, 10);
 	const bestText = best ? gameValueLabel(game, best.value) : "Sin marca";
 	const scoreless = game.metric === "none";
