@@ -169,11 +169,6 @@
 	function startBot() {
 		if (window.__inici2048Bot) return;
 		window.__inici2048Bot = true;
-		var manager = window.gameManager;
-		if (!manager) {
-			setTimeout(startBot, 50);
-			return;
-		}
 		var btn = document.createElement("button");
 		btn.id = "inici-2048-bot";
 		btn.type = "button";
@@ -185,15 +180,50 @@
 			btn.textContent = running ? "Bot: ON" : "Bot: OFF";
 		});
 		document.body.appendChild(btn);
-		var timer = setInterval(function () {
-			if (!running || !manager || manager.over) return;
-			if (manager.won && !manager.keepPlaying) {
-				manager.keepPlaying();
-				return;
-			}
-			var dir = bestMove(manager);
-			if (dir >= 0) manager.move(dir);
-		}, 90);
+		var lastKey = "";
+		var stuck = 0;
+
+		function tick() {
+			try {
+				var manager = window.gameManager;
+				if (running && manager && !manager.over) {
+					if (manager.won && !manager.keepPlaying) manager.keepPlaying();
+					var m = matrix(manager);
+					var k = key(m);
+					if (k === lastKey) stuck += 1;
+					else { stuck = 0; lastKey = k; }
+					var moved = false;
+					if (stuck > 5) {
+						for (var d = 0; d < 4; d++) {
+							var check = slide(m, d);
+							if (!check.moved) continue;
+							manager.move(d);
+							var after = matrix(manager);
+							if (key(after) !== k) { moved = true; break; }
+						}
+						stuck = 0;
+					} else {
+						var dir = bestMove(manager);
+						if (dir >= 0) {
+							var candidate = slide(m, dir);
+							if (candidate.moved) {
+								manager.move(dir);
+								moved = key(matrix(manager)) !== k;
+							}
+						}
+						if (!moved) {
+							for (var d2 = 0; d2 < 4; d2++) {
+								if (!slide(m, d2).moved) continue;
+								manager.move(d2);
+								if (key(matrix(manager)) !== k) break;
+							}
+						}
+					}
+				}
+			} catch (_) {}
+			setTimeout(tick, 70);
+		}
+		tick();
 	}
 
 	function boot() {
