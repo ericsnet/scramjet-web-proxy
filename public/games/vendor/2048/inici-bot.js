@@ -1,11 +1,8 @@
 (function () {
 	var SIZE = 4;
-	var VECTORS = {
-		0: { x: 0, y: -1 },
-		1: { x: 1, y: 0 },
-		2: { x: 0, y: 1 },
-		3: { x: -1, y: 0 }
-	};
+	var HISTORY_KEY = "inici2048BotHistory_v2";
+	var MAX_GAMES = 5;
+	var MAX_MOVES = 5000;
 
 	function matrix(game) {
 		var m = [];
@@ -78,99 +75,170 @@
 		return s;
 	}
 
-	function score(m) {
+	function maxTile(m) {
+		var max = 0;
+		for (var y = 0; y < SIZE; y++) for (var x = 0; x < SIZE; x++) if (m[y][x] > max) max = m[y][x];
+		return max;
+	}
+
+	var SNAKE_PATH = [0, 1, 2, 3, 7, 6, 5, 4, 8, 9, 10, 11, 15, 14, 13, 12];
+	var SNAKE_VARIANTS = [
+		function (x, y) { return y * 4 + x; },
+		function (x, y) { return y * 4 + (3 - x); },
+		function (x, y) { return (3 - y) * 4 + x; },
+		function (x, y) { return (3 - y) * 4 + (3 - x); }
+	];
+
+	function heuristic(m) {
 		var empty = 0;
-		var sum = 0;
 		var smooth = 0;
 		var mono = 0;
+		var merges = 0;
+		var log = [];
 		var max = 0;
+		var line;
 		for (var y = 0; y < SIZE; y++) {
+			log[y] = [];
 			for (var x = 0; x < SIZE; x++) {
 				var v = m[y][x];
-				if (!v) { empty++; continue; }
-				sum += v;
+				if (!v) { empty++; log[y][x] = 0; continue; }
 				if (v > max) max = v;
-				if (x + 1 < SIZE) smooth -= Math.abs(v - m[y][x + 1]);
-				if (y + 1 < SIZE) smooth -= Math.abs(v - m[y + 1][x]);
+				log[y][x] = Math.log2(v);
+				if (x + 1 < SIZE) {
+					var right = m[y][x + 1];
+					if (right) smooth -= Math.abs(log[y][x] - Math.log2(right));
+					if (right === v) merges++;
+				}
+				if (y + 1 < SIZE) {
+					var down = m[y + 1][x];
+					if (down) smooth -= Math.abs(log[y][x] - Math.log2(down));
+					if (down === v) merges++;
+				}
 			}
 		}
 		for (var y2 = 0; y2 < SIZE; y2++) {
-			var row = m[y2];
-			var inc = true, dec = true;
+			var inc = 0, dec = 0;
 			for (var x2 = 1; x2 < SIZE; x2++) {
-				if (row[x2] > row[x2 - 1]) inc = false;
-				if (row[x2] < row[x2 - 1]) dec = false;
+				var d = log[y2][x2] - log[y2][x2 - 1];
+				if (d > 0) inc += d; else dec -= d;
 			}
-			if (!inc && !dec) mono -= 1;
+			mono += Math.min(inc, dec);
 		}
 		for (var x3 = 0; x3 < SIZE; x3++) {
-			var inc2 = true, dec2 = true;
+			var inc2 = 0, dec2 = 0;
 			for (var y3 = 1; y3 < SIZE; y3++) {
-				if (m[y3][x3] > m[y3 - 1][x3]) inc2 = false;
-				if (m[y3][x3] < m[y3 - 1][x3]) dec2 = false;
+				var d2 = log[y3][x3] - log[y3 - 1][x3];
+				if (d2 > 0) inc2 += d2; else dec2 -= d2;
 			}
-			if (!inc2 && !dec2) mono -= 1;
+			mono += Math.min(inc2, dec2);
+		}
+		var snake = 0;
+		for (var s = 0; s < SNAKE_VARIANTS.length; s++) {
+			var total = 0;
+			for (var i = 0; i < SNAKE_PATH.length; i++) {
+				var idx = SNAKE_PATH[i];
+				var px = idx % 4;
+				var py = (idx - px) / 4;
+				var tl = log[Math.floor(SNAKE_VARIANTS[s](px, py) / 4)][SNAKE_VARIANTS[s](px, py) % 4] || 0;
+				total += tl * Math.pow(0.92, i);
+			}
+			if (total > snake) snake = total;
 		}
 		var corner = 0;
-		var corners = [m[0][0], m[0][SIZE - 1], m[SIZE - 1][0], m[SIZE - 1][SIZE - 1]];
-		if (corners.indexOf(max) !== -1) corner = max * 0.5;
-		return empty * 3.5 + smooth * 0.35 + mono * 35 + corner + Math.log(max + 1) * 12 - sum * 0.0001;
+		var mid = Math.log2(max || 1);
+		var corners = [log[0][0], log[0][SIZE - 1], log[SIZE - 1][0], log[SIZE - 1][SIZE - 1]];
+		if (corners.indexOf(mid) !== -1) corner = mid * 1.8;
+		else corner = -mid * 0.6;
+		var danger = empty === 0 ? -6 : 0;
+		return empty * 3.2 + smooth * 0.45 - mono * 1.1 + snake * 0.9 + corner + merges * 0.55 + danger;
 	}
 
-	function chance(m, depth, deadline, cache, stats) {
-		if (performance.now() > deadline) return score(m);
+	function chance(m, depth, deadline, cache) {
+		if (performance.now() > deadline) return heuristic(m);
 		var k = key(m) + "|c" + depth;
-		if (cache.has(k)) return cache.get(k);
+		var hit = cache.get(k);
+		if (hit !== undefined) return hit;
 		var empties = emptyCells(m);
-		if (!empties.length) return score(m);
+		if (!empties.length) return heuristic(m);
 		var total = 0;
 		for (var i = 0; i < empties.length; i++) {
 			var cell = empties[i];
 			m[cell.y][cell.x] = 2;
-			total += 0.9 * player(m, depth - 1, deadline, cache, stats);
+			total += 0.9 * player(m, depth - 1, deadline, cache);
 			m[cell.y][cell.x] = 4;
-			total += 0.1 * player(m, depth - 1, deadline, cache, stats);
+			total += 0.1 * player(m, depth - 1, deadline, cache);
 			m[cell.y][cell.x] = 0;
+			if (performance.now() > deadline) break;
 		}
 		var result = total / empties.length;
 		cache.set(k, result);
 		return result;
 	}
 
-	function player(m, depth, deadline, cache, stats) {
-		if (performance.now() > deadline) return score(m);
+	var ORDER = [2, 3, 1, 0];
+
+	function player(m, depth, deadline, cache) {
+		if (performance.now() > deadline) return heuristic(m);
 		var k = key(m) + "|p" + depth;
-		if (cache.has(k)) return cache.get(k);
+		var hit = cache.get(k);
+		if (hit !== undefined) return hit;
 		var best = -Infinity;
-		for (var dir = 0; dir < 4; dir++) {
+		for (var oi = 0; oi < ORDER.length; oi++) {
+			var dir = ORDER[oi];
 			var next = slide(m, dir);
 			if (!next.moved) continue;
-			stats.nodes++;
-			var value = depth <= 0 ? score(next.m) : chance(next.m, depth, deadline, cache, stats);
+			var value = depth <= 0 ? heuristic(next.m) : chance(next.m, depth, deadline, cache);
 			if (value > best) best = value;
+			if (performance.now() > deadline) break;
 		}
-		if (best === -Infinity) best = score(m);
+		if (best === -Infinity) best = heuristic(m);
 		cache.set(k, best);
 		return best;
 	}
 
-	function bestMove(game, timeBudget, depth) {
+	function bestMove(game, timeBudget) {
 		var m = matrix(game);
 		var deadline = performance.now() + timeBudget;
 		var cache = new Map();
-		var stats = { nodes: 0 };
 		var best = -1;
-		var bestValue = -Infinity;
-		for (var dir = 0; dir < 4; dir++) {
-			var next = slide(m, dir);
-			if (!next.moved) continue;
-			var value = chance(next.m, depth, deadline, cache, stats) + next.gained * 0.1;
-			if (value > bestValue) {
-				bestValue = value;
-				best = dir;
+		var bestDepth = 0;
+		for (var depth = 2; depth <= 7; depth++) {
+			if (performance.now() > deadline) break;
+			var localBest = -1;
+			var localValue = -Infinity;
+			for (var dir = 0; dir < 4; dir++) {
+				var next = slide(m, dir);
+				if (!next.moved) continue;
+				var value = chance(next.m, depth, deadline, cache) + next.gained * 0.1;
+				if (value > localValue) {
+					localValue = value;
+					localBest = dir;
+				}
+				if (performance.now() > deadline) break;
+			}
+			if (localBest >= 0) {
+				best = localBest;
+				bestDepth = depth;
+			}
+			if (performance.now() > deadline) break;
+		}
+		if (best < 0) {
+			for (var fallback = 0; fallback < 4; fallback++) {
+				if (slide(m, fallback).moved) return { dir: fallback, depth: 0 };
 			}
 		}
-		return best;
+		return { dir: best, depth: bestDepth };
+	}
+
+	function loadHistory() {
+		try {
+			var parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+			return Array.isArray(parsed) ? parsed : [];
+		} catch (_) { return []; }
+	}
+
+	function saveHistory(games) {
+		try { localStorage.setItem(HISTORY_KEY, JSON.stringify(games.slice(-MAX_GAMES))); } catch (_) {}
 	}
 
 	function startBot() {
@@ -187,11 +255,12 @@
 			btn.textContent = running ? "Bot: ON" : "Bot: OFF";
 		});
 		document.body.appendChild(btn);
+
 		var SPEEDS = [
-			{ label: "1x", delay: 70, budget: 70, depth: 3 },
-			{ label: "2x", delay: 35, budget: 35, depth: 3 },
-			{ label: "4x", delay: 18, budget: 18, depth: 2 },
-			{ label: "Turbo", delay: 5, budget: 5, depth: 2 }
+			{ label: "1x", delay: 90, budget: 120 },
+			{ label: "2x", delay: 45, budget: 60 },
+			{ label: "4x", delay: 20, budget: 28 },
+			{ label: "Turbo", delay: 5, budget: 8 }
 		];
 		var speedKey = "inici2048Speed";
 		var speedIndex = Math.max(0, Math.min(SPEEDS.length - 1, Number(localStorage.getItem(speedKey)) || 0));
@@ -199,9 +268,7 @@
 		speedBtn.id = "inici-2048-speed";
 		speedBtn.type = "button";
 		speedBtn.style.cssText = "position:fixed;right:130px;bottom:12px;z-index:9999;padding:10px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:#1b1b1f;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer;";
-		function renderSpeed() {
-			speedBtn.textContent = "Velocidad: " + SPEEDS[speedIndex].label;
-		}
+		function renderSpeed() { speedBtn.textContent = "Velocidad: " + SPEEDS[speedIndex].label; }
 		renderSpeed();
 		speedBtn.addEventListener("click", function () {
 			speedIndex = (speedIndex + 1) % SPEEDS.length;
@@ -209,6 +276,25 @@
 			renderSpeed();
 		});
 		document.body.appendChild(speedBtn);
+
+		var history = loadHistory();
+		var current = null;
+		var lastScore = -1;
+		var finalized = false;
+
+		function finalize() {
+			if (!current) return;
+			current.finalScore = lastScore;
+			current.maxTile = current.moves.reduce(function (mx, mv) {
+				return Math.max(mx, mv.maxTile || 0);
+			}, 0);
+			history.push(current);
+			while (history.length > MAX_GAMES) history.shift();
+			saveHistory(history);
+			current = null;
+			finalized = true;
+		}
+
 		var lastKey = "";
 		var stuck = 0;
 
@@ -222,22 +308,50 @@
 					var k = key(m);
 					if (k === lastKey) stuck += 1;
 					else { stuck = 0; lastKey = k; }
+					if (current && lastScore >= 0 && manager.score < lastScore) finalize();
+					if (!current) {
+						current = { startedAt: Date.now(), moves: [] };
+						finalized = false;
+					}
 
-					var dir = -1;
+					var chosen = { dir: -1, depth: 0 };
 					if (stuck <= 5) {
-						try { dir = bestMove(manager, speed.budget, speed.depth); } catch (_) { dir = -1; }
+						try { chosen = bestMove(manager, speed.budget); } catch (_) { chosen = { dir: -1, depth: 0 }; }
 					}
-					if (dir >= 0) {
-						try { manager.move(dir); } catch (_) {}
+					if (chosen.dir >= 0) {
+						try { manager.move(chosen.dir); } catch (_) {}
 					}
-					if (key(matrix(manager)) === k) {
+					var afterM = matrix(manager);
+					var moved = key(afterM) !== k;
+					if (!moved) {
 						for (var d = 0; d < 4; d++) {
 							if (!slide(m, d).moved) continue;
 							try { manager.move(d); } catch (_) {}
-							if (key(matrix(manager)) !== k) break;
+							afterM = matrix(manager);
+							moved = key(afterM) !== k;
+							if (moved) { chosen.dir = d; break; }
 						}
 					}
+					if (moved) {
+						current.moves.push({
+							n: current.moves.length + 1,
+							dir: chosen.dir,
+							before: k,
+							after: key(afterM),
+							scoreBefore: lastScore >= 0 ? lastScore : 0,
+							scoreAfter: manager.score,
+							maxTile: maxTile(afterM),
+							depth: chosen.depth,
+							at: Date.now()
+						});
+						if (current.moves.length > MAX_MOVES) current.moves.shift();
+						lastScore = manager.score;
+						saveHistory(history.concat([current]));
+					}
 					if (stuck > 5) stuck = 0;
+					if (manager.over && current) finalize();
+				} else if (manager && manager.over && current) {
+					finalize();
 				}
 			} catch (_) {}
 			setTimeout(tick, speed.delay);
