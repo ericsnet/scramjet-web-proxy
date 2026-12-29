@@ -173,25 +173,6 @@
 		return best;
 	}
 
-
-	var HISTORY_KEY = "inici2048BotHistory_v2";
-	var MAX_GAMES = 5;
-	var MAX_MOVES = 5000;
-	function loadHistory() {
-		try {
-			var parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-			return Array.isArray(parsed) ? parsed : [];
-		} catch (_) { return []; }
-	}
-	function saveHistory(games) {
-		try { localStorage.setItem(HISTORY_KEY, JSON.stringify(games.slice(-MAX_GAMES))); } catch (_) {}
-	}
-	function maxTile(m) {
-		var mx = 0;
-		for (var y = 0; y < SIZE; y++) for (var x = 0; x < SIZE; x++) if (m[y][x] > mx) mx = m[y][x];
-		return mx;
-	}
-
 	function startBot() {
 		if (window.__inici2048Bot) return;
 		window.__inici2048Bot = true;
@@ -230,17 +211,6 @@
 		document.body.appendChild(speedBtn);
 		var lastKey = "";
 		var stuck = 0;
-		var history = loadHistory();
-		var current = null;
-		var lastScore = -1;
-		function finalize() {
-			if (!current) return;
-			current.finalScore = lastScore;
-			history.push(current);
-			while (history.length > MAX_GAMES) history.shift();
-			saveHistory(history);
-			current = null;
-		}
 
 		function tick() {
 			var speed = SPEEDS[speedIndex];
@@ -253,8 +223,6 @@
 					if (k === lastKey) stuck += 1;
 					else { stuck = 0; lastKey = k; }
 
-					if (current && lastScore >= 0 && manager.score < lastScore) finalize();
-					if (!current) current = { startedAt: Date.now(), moves: [] };
 					var dir = -1;
 					if (stuck <= 5) {
 						try { dir = bestMove(manager, speed.budget, speed.depth); } catch (_) { dir = -1; }
@@ -262,34 +230,14 @@
 					if (dir >= 0) {
 						try { manager.move(dir); } catch (_) {}
 					}
-					var afterM = matrix(manager);
-					var moved = key(afterM) !== k;
-					if (!moved) {
+					if (key(matrix(manager)) === k) {
 						for (var d = 0; d < 4; d++) {
 							if (!slide(m, d).moved) continue;
 							try { manager.move(d); } catch (_) {}
-							afterM = matrix(manager);
-							moved = key(afterM) !== k;
-							if (moved) { dir = d; break; }
+							if (key(matrix(manager)) !== k) break;
 						}
 					}
-					if (moved) {
-						current.moves.push({
-							n: current.moves.length + 1,
-							dir: dir,
-							before: k,
-							after: key(afterM),
-							scoreBefore: lastScore >= 0 ? lastScore : 0,
-							scoreAfter: manager.score,
-							maxTile: maxTile(afterM),
-							at: Date.now()
-						});
-						if (current.moves.length > MAX_MOVES) current.moves.shift();
-						lastScore = manager.score;
-						saveHistory(history.concat([current]));
-					}
 					if (stuck > 5) stuck = 0;
-					if (manager.over && current) finalize();
 				}
 			} catch (_) {}
 			setTimeout(tick, speed.delay);
