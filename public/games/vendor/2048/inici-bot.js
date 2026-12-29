@@ -179,9 +179,9 @@
 		var btn = document.createElement("button");
 		btn.id = "inici-2048-bot";
 		btn.type = "button";
-		btn.textContent = "Bot: ON";
+		btn.textContent = "Bot: OFF";
 		btn.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:9999;padding:10px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.25);background:#1b1b1f;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer;";
-		var running = true;
+		var running = false;
 		btn.addEventListener("click", function () {
 			running = !running;
 			btn.textContent = running ? "Bot: ON" : "Bot: OFF";
