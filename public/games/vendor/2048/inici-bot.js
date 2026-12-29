@@ -186,7 +186,11 @@
 		});
 		document.body.appendChild(btn);
 		var timer = setInterval(function () {
-			if (!running || !manager || manager.isGameTerminated()) return;
+			if (!running || !manager || manager.over) return;
+			if (manager.won && !manager.keepPlaying) {
+				manager.keepPlaying();
+				return;
+			}
 			var dir = bestMove(manager);
 			if (dir >= 0) manager.move(dir);
 		}, 90);
