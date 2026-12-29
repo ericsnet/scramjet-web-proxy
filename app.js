@@ -4253,18 +4253,11 @@ app.use("/terbium", (req, res, next) => {
 	terbiumHttpProxy(req, res);
 });
 
-// ProxyHD es público: no exige sesión. Si hay sesión válida se pasan usuario
-// y rol para conservar lista, progreso, historial y permisos.
+// ProxyHD solo está disponible para usuarios autenticados.
 app.use("/peliculas", (req, res, next) => {
-	const session = getSession(req);
-	if (session?.testUser) return next();
-	const allowed = Boolean(session && !isUserBanned(session.username));
-	return proxyhdHttpProxy(
-		req,
-		res,
-		allowed ? session.username : "",
-		allowed ? session.role || "" : "",
-	);
+	return requireAuth(req, res, () => {
+		return proxyhdHttpProxy(req, res, req.user.username, req.user.role || "");
+	});
 });
 
 app.use(requireAuth);
