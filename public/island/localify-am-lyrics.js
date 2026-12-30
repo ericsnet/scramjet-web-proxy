@@ -132,6 +132,9 @@
   const applyLocalLyrics = (track) => {
     const el = lyricsEl;
     if (!el) return;
+    const label = String($("#lyrics-track")?.textContent || "").trim();
+    const title = String(track?.title || "").trim();
+    if (label && title && !label.includes(title)) return;
     const data = currentLyrics();
     const lines = Array.isArray(data?.lines) ? data.lines : [];
     const signature = lines.length
