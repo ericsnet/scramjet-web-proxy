@@ -98,8 +98,8 @@ function isAllowedSudo(command) {
   const allowed = [
     /^sudo systemctl (restart|start|stop) webproxy$/,
     /^sudo systemctl (restart|start|stop) proxyhd$/,
-    /^sudo reboot$/,
-    /^sudo shutdown -h now$/,
+    /^sudo systemctl reboot$/,
+    /^sudo systemctl poweroff$/,
   ];
   return allowed.some((pattern) => pattern.test(normalized));
 }
@@ -117,7 +117,9 @@ function blockedCommand(command) {
 function validateAction(action) {
   if (!action || typeof action !== "object") return null;
   const host = action.host === "server" ? "server" : action.host === "pi" ? "pi" : null;
-  const command = String(action.command || "").trim().slice(0, 800);
+  let command = String(action.command || "").trim().slice(0, 800);
+  if (/^sudo\s+reboot$/i.test(command)) command = "sudo systemctl reboot";
+  if (/^sudo\s+shutdown\s+-h\s+now$/i.test(command)) command = "sudo systemctl poweroff";
   if (!host || !command) return null;
   if (blockedCommand(command)) return { error: "Comando bloqueado por seguridad." };
   if (/\bsudo\b/.test(command) && !isAllowedSudo(command)) {
@@ -190,7 +192,7 @@ o
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"}}
 Reglas:
 - La acción NO se ejecuta hasta que el admin escriba exactamente CONFIRMO.
-- Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, reboot, shutdown -h now.
+- Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, systemctl reboot, systemctl poweroff.
 - No inventes métricas: usa los datos reales anteriores.
 - Si no hace falta acción, action debe ser null.`;
   const response = await fetch(`${BASE_URL}/chat/completions`, {
