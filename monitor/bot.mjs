@@ -191,6 +191,7 @@ function metricsSummary(metrics) {
     at: metrics.at,
     onlineUsers: metrics.users?.count || 0,
     activeSessions: metrics.users?.sessions || 0,
+    app: metrics.app || null,
     pi: host(metrics.pi, "pi"),
     server: host(metrics.server, "server"),
     serverOnline: Boolean(metrics.server),
@@ -295,6 +296,16 @@ async function askAI(channelId, text, onProgress) {
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 Si serverOnline es false, dilo claramente: el servidor 192.168.1.250 está apagado o no responde por SSH, y no inventes sus métricas.
+Datos de la app web (app):
+- app.users.total = usuarios registrados; app.users.onlineNow = usuarios con sesión activa reciente (últimos 5 min); app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
+- app.traffic.avgPanelActionsPerDay y avgPanelActionsLast7Days = media de acciones del panel por día (usage.json).
+- app.traffic.avgActivityEntriesPerDay = media de entradas de actividad por día (activity.json).
+- app.traffic.peakPanelActionDays = días con más acciones del panel.
+- app.peakDaysByApproxConcurrentUsers = días con más usuarios distintos en una ventana de 30 minutos según activity.json (mejor aproximación a "más personas conectadas al mismo tiempo", pero NO es concurrencia simultánea exacta).
+- app.peakDaysByUniqueUsers = días con más usuarios únicos con actividad.
+- app.peakDaysByLoginUsers = días con más usuarios únicos que iniciaron sesión.
+- app.traffic.note explica las limitaciones: no hay histórico de peticiones HTTP por día ni de concurrencia simultánea exacta. Si te preguntan por "tráfico medio", aclara que es media de acciones/actividad del panel.
+- Si app.available es false, di que ahora mismo no puedes leer los datos de la app (servidor/NFS no disponible) y no inventes cifras.
 
 Puedes proponer como máximo una acción de consola. Devuelve SOLO JSON válido con esta forma:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":null}
