@@ -209,6 +209,9 @@ function parseAIJson(content) {
           if (nested && typeof nested === "object" && nested.reply) return nested;
         } catch {}
       }
+      if (!parsed.reply) {
+        parsed.reply = parsed.message || parsed.text || parsed.content || "No he podido generar una respuesta.";
+      }
       return parsed;
     }
   } catch {}
@@ -249,7 +252,7 @@ Reglas:
       model: MODEL,
       messages: [{ role: "system", content: system }, ...history, { role: "user", content: text.slice(0, 2000) }],
       temperature: 0.2,
-      max_tokens: 900,
+      max_tokens: 1600,
       response_format: { type: "json_object" },
     }),
     signal: AbortSignal.timeout(30000),
@@ -257,7 +260,11 @@ Reglas:
   const raw = await response.text();
   if (!response.ok) throw new Error(`IA HTTP ${response.status}: ${raw.slice(0, 200)}`);
   const data = JSON.parse(raw);
-  const content = String(data?.choices?.[0]?.message?.content || "{}");
+  const content = String(data?.choices?.[0]?.message?.content || "").trim();
+  if (!content) {
+    const reasoning = String(data?.choices?.[0]?.message?.reasoning_content || "").trim();
+    return { title: "Asistente", reply: reasoning ? reasoning.slice(-1800) : "No he podido generar una respuesta.", action: null };
+  }
   return parseAIJson(content);
 }
 
