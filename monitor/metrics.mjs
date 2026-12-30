@@ -75,6 +75,17 @@ export function getOnlineUsers() {
   }
 }
 
+async function collectTop(host) {
+  const script = "ps -eo pid,pcpu,pmem,comm,args --sort=-pcpu | head -6";
+  try {
+    const text = host === "server" ? await run("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", REMOTE, script], 10000) : await run("bash", ["-lc", script], 10000);
+    return text.split(/\r?\n/).slice(1).map((line) => {
+      const parts = line.trim().split(/\s+/);
+      return { pid: parts[0], cpu: Number(parts[1]) || 0, mem: Number(parts[2]) || 0, comm: parts[3] || "", args: parts.slice(4).join(" ").slice(0, 120) };
+    }).filter((item) => item.pid);
+  } catch { return []; }
+}
+
 async function collectServices(host) {
   const script = "for s in webproxy proxyhd nginx caddy; do printf '%s=' \"$s\"; systemctl is-active \"$s\" 2>/dev/null || true; done";
   try {
@@ -90,11 +101,13 @@ async function collectServices(host) {
 
 export async function getAllMetrics() {
   const users = getOnlineUsers();
-  const [localText, remoteText, piServices, serverServices] = await Promise.all([
+  const [localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
     collectLocalText().catch(() => ""),
     collectRemoteText().catch(() => ""),
     collectServices("pi"),
     collectServices("server"),
+    collectTop("pi"),
+    collectTop("server"),
   ]);
   return {
     at: new Date().toISOString(),
@@ -102,6 +115,7 @@ export async function getAllMetrics() {
     pi: parseMetrics(localText, "pi"),
     server: remoteText ? parseMetrics(remoteText, "server") : null,
     services: { pi: piServices, server: serverServices },
+    top: { pi: piTop, server: serverTop },
   };
 }
 

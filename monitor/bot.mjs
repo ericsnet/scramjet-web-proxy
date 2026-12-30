@@ -121,6 +121,7 @@ function metricsSummary(metrics) {
     diskFreeGB: Number(((m.diskTotal - m.diskUsed) / 1024 ** 3).toFixed(1)),
     tempC: m.tempC,
     uptimeHours: Number((m.uptimeSeconds / 3600).toFixed(1)),
+    topProcesses: (metrics.top?.[name] || []).slice(0, 4).map((p) => ({ cpu: p.cpu, mem: p.mem, comm: p.comm, args: p.args })),
   } : null;
   return {
     at: metrics.at,
@@ -413,10 +414,10 @@ client.once("ready", async () => {
       const pi = metrics.pi;
       const server = metrics.server;
       const alerts = [];
-      if (pi && pi.load1 > 2) alerts.push(`Pi load ${pi.load1.toFixed(2)}`);
+      if (pi && pi.load1 > 15) alerts.push(`Pi load ${pi.load1.toFixed(2)}${pi.load1 > 20 ? " (CRÍTICO)" : ""}`);
       if (pi && pi.memPercent > 80) alerts.push(`Pi RAM ${pi.memPercent}%`);
       if (pi && pi.diskPercent > 85) alerts.push(`Pi disco ${pi.diskPercent}%`);
-      if (server && server.load1 > server.cpus * 1.2) alerts.push(`Servidor load ${server.load1.toFixed(2)}`);
+      if (server && server.load1 > 15) alerts.push(`Servidor load ${server.load1.toFixed(2)}${server.load1 > 20 ? " (CRÍTICO)" : ""}`);
       if (server && server.memPercent > 85) alerts.push(`Servidor RAM ${server.memPercent}%`);
       if (server && server.diskPercent > 85) alerts.push(`Servidor disco ${server.diskPercent}%`);
       if (!alerts.length) return;
@@ -424,7 +425,16 @@ client.once("ready", async () => {
       if (key === lastAlertKey && Date.now() - lastAlertAt < 15 * 60 * 1000) return;
       lastAlertKey = key;
       lastAlertAt = Date.now();
-      await channel.send(`⚠️ **Aviso del sistema**\n${alerts.join("\n")}\n\nPuedes responderme aquí para preguntar o pedir una acción.`);
+      const topPi = (metrics.top?.pi || []).slice(0, 3).map((p) => `• \`${p.comm}\` ${p.cpu.toFixed(1)}% CPU / ${p.mem.toFixed(1)}% RAM`).join("\n");
+      const topServer = (metrics.top?.server || []).slice(0, 3).map((p) => `• \`${p.comm}\` ${p.cpu.toFixed(1)}% CPU / ${p.mem.toFixed(1)}% RAM`).join("\n");
+      const detail = [
+        "⚠️ **Aviso del sistema**",
+        alerts.join("\n"),
+        topPi ? `**Pi — más consumo:**\n${topPi}` : "",
+        topServer ? `**Servidor — más consumo:**\n${topServer}` : "",
+        "Puedes responderme aquí para preguntar o pedir una acción.",
+      ].filter(Boolean).join("\n\n");
+      await channel.send(detail.slice(0, 1900));
     } catch (error) {
       console.error("[bot] alert check error", error?.message || error);
     }
