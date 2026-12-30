@@ -171,7 +171,12 @@ Reglas:
 - Si no hace falta acción, action debe ser null.`;
   const response = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${API_KEY}`, "Content-Type": "application/json", Accept: "application/json" },
+    headers: {
+      Authorization: `Bearer ${API_KEY}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "x-opencode-session": `discord-admin-${channelId}`,
+    },
     body: JSON.stringify({
       model: MODEL,
       messages: [{ role: "system", content: system }, ...history, { role: "user", content: text.slice(0, 2000) }],
