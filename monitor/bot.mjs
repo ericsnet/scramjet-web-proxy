@@ -143,12 +143,13 @@ function redact(text) {
 
 async function executeAction(action) {
   const command = action.sudo ? `sudo -n ${action.command}` : action.command;
+  const header = `⚙️ **Ejecutado en \`${action.host}\`**\n**Comando:**\n\`\`\`bash\n${action.raw}\n\`\`\`\n**Salida:**`;
   try {
     const output = await runCommand(action.host, command, 60000);
-    return `Ejecutado en ${action.host}:\n\`\`\`\n${redact(output || "(sin salida)")}\n\`\`\``;
+    return `${header}\n\`\`\`\n${redact(output || "(sin salida)")}\n\`\`\`\n\nPuedes responderme aquí si quieres revisar algo más.`;
   } catch (error) {
     const message = error?.stderr || error?.stdout || error?.message || String(error);
-    return `Falló en ${action.host}:\n\`\`\`\n${redact(message)}\n\`\`\``;
+    return `❌ **Falló en \`${action.host}\`**\n**Comando:**\n\`\`\`bash\n${action.raw}\n\`\`\`\n**Error:**\n\`\`\`\n${redact(message)}\n\`\`\`\n\nPuedes responderme aquí para intentar otra cosa.`;
   }
 }
 
