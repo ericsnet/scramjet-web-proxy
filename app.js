@@ -4060,6 +4060,7 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 app.use("/css", express.static(path.join(__dirname, "public/css"), { maxAge: "1h" }));
 app.use("/fonts", express.static(path.join(__dirname, "public/fonts"), { maxAge: "30d", immutable: true }));
 app.use("/island", express.static(path.join(__dirname, "public/island"), { maxAge: 0, etag: true, lastModified: true }));
+app.use("/vendor", express.static(path.join(__dirname, "public/vendor"), { maxAge: "30d", immutable: true }));
 app.get("/theme.js", (req, res) => {
 	res.set("Cache-Control", "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/theme.js"));

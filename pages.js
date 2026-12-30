@@ -7943,8 +7943,9 @@ export function publicMusicPage({
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#101010">
+<meta name="theme-color" content="#0a0a0a">
 <link rel="icon" type="image/png" href="/favicon.png?v=20261130b">
+<link rel="stylesheet" href="${asset("css/localify-monochrome.css")}">
 <title>Inici - Classroom</title>
 <meta property="og:type" content="music.song">
 <meta property="og:title" content="${esc(pageTitle)}">
@@ -7966,15 +7967,41 @@ audio{width:100%;margin:8px 0 14px}
 .foot strong{color:var(--text)}
 </style>
 </head>
-<body>
+<body class="localify-public">
 <main class="card">
 <div class="cover">${coverUrl ? `<img src="${esc(coverUrl)}" alt="Portada de ${esc(title)}">` : "♪"}</div>
 <h1>${esc(title)}</h1>
 <p class="artist">${esc(artist)}</p>
 <p class="meta">${album ? `${esc(album)} · ` : ""}${duration}</p>
-${streamUrl ? `<audio controls preload="metadata" src="${esc(streamUrl)}" aria-label="${esc(pageTitle)}"></audio>` : '<p class="meta">Audio no disponible.</p>'}
+${streamUrl ? `<audio id="public-audio" controls preload="metadata" src="${esc(streamUrl)}" aria-label="${esc(pageTitle)}"></audio>` : '<p class="meta">Audio no disponible.</p>'}
+${streamUrl ? `<div class="lyrics-box"><am-lyrics id="public-lyrics" song-title="${esc(title)}" song-artist="${esc(artist)}" song-album="${esc(album)}" song-duration="${Math.round(Number(track.duration) || 0) * 1000}" query="${esc(`${artist} ${title}`)}" highlight-color="#f5f5f5" font-family="Inter, system-ui, sans-serif" autoscroll interpolate></am-lyrics></div>` : ""}
 <p class="foot"><strong>Localify</strong><br>Enlace compartido para escuchar sin cuenta.</p>
 </main>
+<script type="module" src="${asset("vendor/am-lyrics.js")}"></script>
+<script>
+(() => {
+  const audio = document.getElementById("public-audio");
+  const lyrics = document.getElementById("public-lyrics");
+  if (!audio || !lyrics) return;
+  const sync = () => {
+    const ms = Math.round((audio.currentTime || 0) * 1000);
+    lyrics.setAttribute("currenttime", String(ms));
+    lyrics.toggleAttribute("paused", audio.paused || audio.ended);
+    try { lyrics.currentTime = ms; lyrics.paused = audio.paused || audio.ended; } catch {}
+  };
+  audio.addEventListener("timeupdate", sync);
+  audio.addEventListener("seeked", sync);
+  audio.addEventListener("play", sync);
+  audio.addEventListener("pause", sync);
+  audio.addEventListener("ended", sync);
+  audio.addEventListener("loadedmetadata", sync);
+  lyrics.addEventListener("line-click", (event) => {
+    const ms = Number(event.detail?.timestamp);
+    if (Number.isFinite(ms) && ms >= 0) audio.currentTime = ms / 1000;
+  });
+  sync();
+})();
+</script>
 </body>
 </html>`;
 }
@@ -7992,6 +8019,7 @@ export function localifyPage(user = null) {
 	const head = `<link rel="stylesheet" href="${asset("island/styles.css")}">
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
+<link rel="stylesheet" href="${asset("css/localify-monochrome.css")}">
 <link rel="stylesheet" href="${asset("css/form-errors.css")}">
 <link rel="stylesheet" href="${asset("css/screen-share.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>
@@ -8029,7 +8057,9 @@ export function localifyPage(user = null) {
 		group: user?.group || "",
 	}).replace(/</g, "\\u003c");
 	const serverScripts = `<script>window.LOCALIFY_USER = ${userJson};</script>
-<script src="${asset("localify-server.js")}" defer></script>`;
+<script type="module" src="${asset("vendor/am-lyrics.js")}"></script>
+<script src="${asset("localify-server.js")}" defer></script>
+<script src="${asset("island/localify-am-lyrics.js")}" defer></script>`;
 	html = html.replace("</body>", `${serverScripts}</body>`);
 	return html;
 }
