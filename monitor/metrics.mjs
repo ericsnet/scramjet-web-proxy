@@ -55,9 +55,13 @@ async function collectLocalText() {
   return run("bash", ["-lc", script], 12000);
 }
 
-export function getOnlineUsers() {
+export async function getOnlineUsers() {
   try {
-    const raw = JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8"));
+    const rawText = await Promise.race([
+      fs.promises.readFile(SESSIONS_FILE, "utf8"),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("sessions timeout")), 1500)),
+    ]);
+    const raw = JSON.parse(rawText);
     const sessions = Array.isArray(raw?.sessions) ? raw.sessions : Array.isArray(raw) ? raw : [];
     const now = Date.now();
     const active = sessions.filter((session) => {
@@ -100,7 +104,7 @@ async function collectServices(host) {
 }
 
 export async function getAllMetrics() {
-  const users = getOnlineUsers();
+  const users = await getOnlineUsers();
   const [localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
     collectLocalText().catch(() => ""),
     collectRemoteText().catch(() => ""),

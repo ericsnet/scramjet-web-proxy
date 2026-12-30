@@ -26,7 +26,7 @@ const ADMIN_ID = String(process.env.DISCORD_AUTHORIZED_USER_ID || "").trim();
 const API_KEY = String(process.env.OPENCODE_API_KEY || "").trim();
 const MODEL = String(process.env.OPENCODE_MODEL || "beam-contributor").trim();
 const BASE_URL = String(process.env.OPENCODE_AI_BASE_URL || "https://opencode.ai/inference/go/openai/v1").replace(/\/+$/, "");
-const DATA_DIR = process.env.MONITOR_DATA_DIR || "/srv/webproxy-data/data";
+const DATA_DIR = process.env.MONITOR_DATA_DIR || "/home/eric/web-proxy/monitor/data";
 const MEMORY_FILE = path.join(DATA_DIR, "discord-bot-memory.json");
 const SCHEDULES_FILE = path.join(DATA_DIR, "discord-bot-schedules.json");
 const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -129,6 +129,8 @@ function metricsSummary(metrics) {
     activeSessions: metrics.users?.sessions || 0,
     pi: host(metrics.pi, "pi"),
     server: host(metrics.server, "server"),
+    serverOnline: Boolean(metrics.server),
+    serverStatus: metrics.server ? "online" : "sin conexión SSH (apagado o inaccesible)",
     services: metrics.services,
   };
 }
@@ -228,6 +230,7 @@ async function askAI(channelId, text, onProgress) {
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
+Si serverOnline es false, dilo claramente: el servidor 192.168.1.250 está apagado o no responde por SSH, y no inventes sus métricas.
 
 Puedes proponer como máximo una acción de consola. Devuelve SOLO JSON válido con esta forma:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":null}
@@ -377,11 +380,12 @@ async function handleAdminMessage(message) {
       else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
     }
     if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
-    const payload = { embeds: [embed], ...(actionField && pending.has(message.channelId) ? { components: [actionButtons()] } : {}) };
+    const payload = { content: "", embeds: [embed], ...(actionField && pending.has(message.channelId) ? { components: [actionButtons()] } : {}) };
     if (placeholder) await placeholder.edit(payload);
     else await message.reply(payload);
     remember(message.channelId, "assistant", `${result?.title || "Asistente"}\n${reply}${actionField ? `\n\nAcción propuesta:\n${actionField}` : ""}`);
   } catch (error) {
+    console.error("[bot] AI error", error?.message || error);
     const content = `Error consultando la IA: ${redact(error?.message || error)}`.slice(0, 1900);
     if (placeholder) await placeholder.edit({ content }).catch(() => {});
     else await message.reply(content).catch(() => {});
@@ -395,6 +399,7 @@ client.on("messageCreate", async (message) => {
     if (message.author.bot) return;
     if (message.channelId !== CHANNEL_ID) return;
     if (message.author.id !== ADMIN_ID) return;
+    console.log(`[bot] mensaje de admin: ${String(message.content || "").slice(0, 120)}`);
     await handleAdminMessage(message);
   } catch (error) {
     console.error("[bot] message error", error);
@@ -462,7 +467,7 @@ client.once("ready", async () => {
             .setTitle(String(result?.title || `Tarea ${task.id}`).slice(0, 240))
             .setDescription(String(result?.reply || "Sin respuesta.").slice(0, 3900))
             .setTimestamp();
-          if (placeholder) await placeholder.edit({ embeds: [embed] }).catch(() => {});
+          if (placeholder) await placeholder.edit({ content: "", embeds: [embed] }).catch(() => {});
           else await target.send({ embeds: [embed] }).catch(() => {});
         } catch (error) {
           console.error("[bot] scheduled task error", task.id, error?.message || error);
