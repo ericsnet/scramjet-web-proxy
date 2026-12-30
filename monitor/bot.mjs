@@ -315,6 +315,7 @@ Si el admin pide programar una tarea periódica (por ejemplo “mira cada 5 minu
 {"title":"Tarea programada","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder"}}
 El intervalo mínimo es 1 minuto. Las tareas programadas no ejecutan acciones: solo informan.
 Reglas:
+- Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, propón como máximo un comando adicional para continuar. Esa nueva acción tampoco se ejecuta hasta que el admin confirme.
 - La acción NO se ejecuta hasta que el admin escriba exactamente CONFIRMO.
 - Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, systemctl reboot, systemctl poweroff.
 - No inventes métricas: usa los datos reales anteriores.
@@ -354,6 +355,86 @@ function actionButtons() {
   );
 }
 
+function prepareResponse(channelId, result, messageId, { allowSchedule = true } = {}) {
+  const reply = String(result?.reply || "No tengo respuesta.");
+  let actionField = "";
+  let validAction = null;
+  if (result?.action) {
+    const valid = validateAction(result.action);
+    if (valid?.error) {
+      actionField = `⚠️ ${valid.error}`;
+    } else if (valid) {
+      valid.messageId = messageId;
+      pending.set(channelId, valid);
+      validAction = valid;
+      actionField = `Host: \`${valid.host}\`
+Comando: \`${valid.raw}\`
+Motivo: ${valid.reason || "—"}
+
+Pulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`;
+    }
+  }
+  const embed = new EmbedBuilder()
+    .setColor(0xf03000)
+    .setTitle(String(result?.title || "Asistente").slice(0, 240))
+    .setDescription(reply.slice(0, 3900))
+    .setTimestamp();
+  if (actionField) embed.addFields({ name: "Acción propuesta", value: actionField.slice(0, 1000) });
+  let scheduleField = "";
+  if (allowSchedule && result?.schedule) {
+    const task = addSchedule(channelId, result.schedule);
+    if (task) scheduleField = `ID: \`${task.id}\`
+Cada **${task.intervalMinutes} minutos**
+${task.prompt}`;
+    else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
+  }
+  if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
+  const payload = { content: "", embeds: [embed], ...(validAction ? { components: [actionButtons()] } : {}) };
+  const memoryText = `${result?.title || "Asistente"}
+${reply}${actionField ? `
+
+Acción propuesta:
+${actionField}` : ""}${scheduleField ? `
+
+Tarea programada:
+${scheduleField}` : ""}`;
+  return { payload, memoryText, validAction };
+}
+
+async function explainCommandResult(channel, channelId, action, result) {
+  if (!channel) return;
+  const placeholder = await channel.send("🧠 Explicando el resultado…").catch(() => null);
+  const sendTyping = () => {
+    if (typeof channel.sendTyping === "function") channel.sendTyping().catch(() => {});
+  };
+  sendTyping();
+  const typingTimer = setInterval(sendTyping, 7000);
+  const progress = async (state) => {
+    if (placeholder) await placeholder.edit({ content: state }).catch(() => {});
+  };
+  try {
+    const prompt = `[RESULTADO DE COMANDO EJECUTADO]
+Host: ${action.host}
+Comando: ${action.raw}
+Resultado:
+${String(result || "").slice(0, 3000)}
+
+Explica al admin qué significa este resultado en español, claro y breve. Si el comando ha fallado o falta información para responder, puedes proponer un comando adicional para continuar. Si no hace falta nada más, action debe ser null.`;
+    const aiResult = await askAI(channelId, prompt, progress);
+    const { payload, memoryText } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
+    if (placeholder) await placeholder.edit(payload);
+    else await channel.send(payload);
+    remember(channelId, "assistant", memoryText);
+  } catch (error) {
+    console.error("[bot] follow-up AI error", error?.message || error);
+    const content = `No pude pedir explicación a la IA: ${redact(error?.message || error)}`.slice(0, 1900);
+    if (placeholder) await placeholder.edit({ content }).catch(() => {});
+    else await channel.send(content).catch(() => {});
+  } finally {
+    clearInterval(typingTimer);
+  }
+}
+
 async function handleAdminMessage(message) {
   const text = message.content.trim();
   if (!text) return;
@@ -379,6 +460,7 @@ async function handleAdminMessage(message) {
     else await message.reply(result.slice(0, 1900));
     remember(message.channelId, "user", text);
     remember(message.channelId, "assistant", result);
+    await explainCommandResult(message.channel, message.channelId, action, result);
     return;
   }
 
@@ -430,35 +512,10 @@ async function handleAdminMessage(message) {
   };
   try {
     const result = await askAI(message.channelId, text, progress);
-    const reply = String(result?.reply || "No tengo respuesta.");
-    let actionField = "";
-    if (result?.action) {
-      const valid = validateAction(result.action);
-      if (valid?.error) {
-        actionField = `⚠️ ${valid.error}`;
-      } else if (valid) {
-        valid.messageId = placeholder?.id;
-        pending.set(message.channelId, valid);
-        actionField = `Host: \`${valid.host}\`\nComando: \`${valid.raw}\`\nMotivo: ${valid.reason || "—"}\n\nPulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`;
-      }
-    }
-    const embed = new EmbedBuilder()
-      .setColor(0xf03000)
-      .setTitle(String(result?.title || "Asistente").slice(0, 240))
-      .setDescription(reply.slice(0, 3900))
-      .setTimestamp();
-    if (actionField) embed.addFields({ name: "Acción propuesta", value: actionField.slice(0, 1000) });
-    let scheduleField = "";
-    if (result?.schedule) {
-      const task = addSchedule(message.channelId, result.schedule);
-      if (task) scheduleField = `ID: \`${task.id}\`\nCada **${task.intervalMinutes} minutos**\n${task.prompt}`;
-      else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
-    }
-    if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
-    const payload = { content: "", embeds: [embed], ...(actionField && pending.has(message.channelId) ? { components: [actionButtons()] } : {}) };
+    const { payload, memoryText } = prepareResponse(message.channelId, result, placeholder?.id);
     if (placeholder) await placeholder.edit(payload);
     else await message.reply(payload);
-    remember(message.channelId, "assistant", `${result?.title || "Asistente"}\n${reply}${actionField ? `\n\nAcción propuesta:\n${actionField}` : ""}`);
+    remember(message.channelId, "assistant", memoryText);
   } catch (error) {
     console.error("[bot] AI error", error?.message || error);
     const content = `Error consultando la IA: ${redact(error?.message || error)}`.slice(0, 1900);
@@ -586,6 +643,8 @@ client.on("interactionCreate", async (interaction) => {
     await interaction.editReply({ content: result.slice(0, 1900), embeds: [], components: [] }).catch(() => {});
     remember(interaction.channelId, "user", "CONFIRMO (botón)");
     remember(interaction.channelId, "assistant", result);
+    const channel = interaction.channel || await client.channels.fetch(interaction.channelId).catch(() => null);
+    await explainCommandResult(channel, interaction.channelId, action, result);
   } catch (error) {
     console.error("[bot] interaction error", error?.message || error);
   }
