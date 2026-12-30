@@ -1045,11 +1045,16 @@ app.use(formErrorMiddleware());
 app.use((req, res, next) => {
 	res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
 	res.setHeader("X-Content-Type-Options", "nosniff");
-	res.setHeader("X-Frame-Options", "SAMEORIGIN");
 	res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
 	res.setHeader("Permissions-Policy", "geolocation=(), microphone=(self), camera=()");
-	res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
-	res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+	if (req.path.startsWith("/peliculas")) {
+		// ProxyHD incrusta reproductores externos (YouTube, proveedores).
+		res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+	} else {
+		res.setHeader("X-Frame-Options", "SAMEORIGIN");
+		res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+		res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+	}
 	next();
 });
 app.use("/games/vendor", (req, res, next) => {
