@@ -7945,7 +7945,7 @@ export function publicMusicPage({
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a0a0a">
 <link rel="icon" type="image/png" href="/favicon.png?v=20261130b">
-<link rel="stylesheet" href="${asset("css/localify-monochrome.css")}">
+<link rel="stylesheet" href="${asset("css/localify-public-monochrome.css")}">
 <title>Inici - Classroom</title>
 <meta property="og:type" content="music.song">
 <meta property="og:title" content="${esc(pageTitle)}">
@@ -8020,6 +8020,7 @@ export function localifyPage(user = null) {
 <link rel="stylesheet" href="${asset("css/island.css")}">
 <link rel="stylesheet" href="${asset("css/localify-page.css")}">
 <link rel="stylesheet" href="${asset("css/localify-monochrome.css")}">
+<link rel="stylesheet" href="${asset("css/localify-bridge.css")}">
 <link rel="stylesheet" href="${asset("css/form-errors.css")}">
 <link rel="stylesheet" href="${asset("css/screen-share.css")}">
 <script type="module" src="${asset("island/boot.js")}"></script>

@@ -1,0 +1,1549 @@
+/*
+ * Localify bridge for the Monochrome UI.
+ * Monochrome styles are copied in localify-monochrome.css (Apache-2.0).
+ * These rules only add Localify-specific elements and aliases to Localify's
+ * existing data/logic hooks.
+ */
+
+body.localify-page .page {
+    display: block;
+}
+
+body.localify-page .hide {
+    display: none !important;
+}
+
+body.localify-page .muted {
+    color: var(--muted-foreground);
+}
+
+body.localify-page .small {
+    font-size: 0.78rem;
+}
+
+/* Sidebar logo + Localify navigation buttons */
+body.localify-page .sidebar-logo .sidebar-logo-link {
+    color: inherit;
+}
+
+body.localify-page .brand b.brand-mark {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: 0 2px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
+
+body.localify-page .brand b.brand-mark svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.7;
+}
+
+body.localify-page .sidebar-nav .nav-item button {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.25;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color var(--transition-fast),
+        color var(--transition-fast);
+}
+
+body.localify-page .sidebar-nav .nav-item button:hover {
+    background-color: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .sidebar-nav .nav-item button.active {
+    background-color: var(--foreground);
+    color: var(--background);
+}
+
+body.localify-page .sidebar-nav .nav-item button svg {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+body.localify-page .sidebar-nav.bottom .full {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+    padding: 0.5rem 0.75rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: left;
+    text-decoration: none;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+body.localify-page .sidebar-nav.bottom .full:hover {
+    background-color: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .sidebar-nav.bottom .full svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+body.localify-page #side-import {
+    color: var(--foreground);
+}
+
+body.localify-page .lfic-back {
+    margin-top: 0.25rem;
+}
+
+body.localify-page .lfic-panic {
+    margin: 0.25rem 0 0;
+}
+
+body.localify-page .lfic-panic button {
+    width: 100%;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent);
+    border-radius: var(--radius);
+    background: rgb(239 68 68 / 0.08);
+    color: #fca5a5;
+    font-size: 0.78rem;
+    font-weight: 500;
+}
+
+body.localify-page .lfic-panic button:hover {
+    background: rgb(239 68 68 / 0.16);
+}
+
+/* Collapsed sidebar (Localify toggles .layout.sidebar-collapsed) */
+@media (min-width: 769px) {
+    body.localify-page .app-container.layout.sidebar-collapsed {
+        grid-template-columns: var(--sidebar-collapsed-width) 1fr;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-logo {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 10px;
+        padding-left: 0;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-logo-link {
+        align-self: stretch;
+        height: 24px;
+        padding-left: 18px;
+    }
+
+    body.localify-page .layout.sidebar-collapsed #sidebar-toggle {
+        margin-left: 18px !important;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-nav .nav-item button {
+        padding: 0.75rem 0 0.75rem 18px;
+        font-size: 0;
+        gap: 0;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-nav .nav-item button span,
+    body.localify-page .layout.sidebar-collapsed .sidebar-logo span {
+        opacity: 0;
+        transform: translateX(-6px);
+        pointer-events: none;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-nav .nav-item button svg {
+        opacity: 1;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .sidebar-bottom-container {
+        display: none;
+    }
+
+    body.localify-page .layout.sidebar-collapsed .now-playing-bar {
+        width: calc(96% - var(--sidebar-collapsed-width)) !important;
+        left: calc(var(--sidebar-collapsed-width) + 2%) !important;
+    }
+}
+
+/* Main header */
+body.localify-page .main-header .search-bar {
+    flex: 1;
+    max-width: 620px;
+}
+
+body.localify-page .main-header .search-bar input {
+    width: 100%;
+}
+
+body.localify-page .main-header .btn-primary {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+body.localify-page .main-header .btn-primary svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* Localify home cards */
+body.localify-page .hero {
+    display: block;
+    min-height: 0;
+    padding: 2rem;
+    margin: 0 0 1.5rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    position: relative;
+    overflow: hidden;
+}
+
+body.localify-page .hero .eyebrow {
+    margin: 0 0 0.75rem;
+    padding: 0;
+    color: var(--muted-foreground);
+}
+
+body.localify-page .hero h1 {
+    margin: 0 0 0.75rem;
+    font-size: clamp(2rem, 4vw, 3rem);
+    font-weight: 700;
+    line-height: 1.05;
+    letter-spacing: -0.045em;
+    color: var(--foreground);
+}
+
+body.localify-page .hero .desc {
+    max-width: 560px;
+    margin: 0 0 1.25rem;
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+    line-height: 1.65;
+}
+
+body.localify-page .hero .muted.small {
+    margin-top: 0.75rem;
+}
+
+body.localify-page .accent {
+    color: var(--foreground);
+}
+
+body.localify-page .import {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    margin: 0 0 2rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+body.localify-page .import .symbol {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--foreground);
+    font-size: 1.25rem;
+    flex-shrink: 0;
+}
+
+body.localify-page .import h2 {
+    margin: 0 0 0.25rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+body.localify-page .import p {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+}
+
+body.localify-page .import .btn-primary {
+    margin-left: auto;
+}
+
+body.localify-page .section-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 2rem 0 1rem;
+}
+
+body.localify-page .section-head .eyebrow {
+    margin: 0 0 0.25rem;
+    padding: 0;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+body.localify-page .section-head h2 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+}
+
+/* Track list table, using Monochrome row styling */
+body.localify-page .tracks {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 2px;
+    text-align: left;
+}
+
+body.localify-page .tracks thead th {
+    padding: 0 0.75rem 0.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    border-bottom: 1px solid var(--border);
+}
+
+body.localify-page .tracks tbody tr {
+    cursor: pointer;
+    transition: background-color var(--transition-fast);
+}
+
+body.localify-page .tracks tbody td {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    vertical-align: middle;
+}
+
+body.localify-page .tracks tbody td:first-child {
+    border-radius: var(--radius) 0 0 var(--radius);
+}
+
+body.localify-page .tracks tbody td:last-child {
+    border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+body.localify-page .tracks tbody tr:hover {
+    background: var(--secondary);
+}
+
+body.localify-page .tracks tbody tr.playing {
+    background: rgb(var(--highlight-rgb) / 0.14);
+}
+
+body.localify-page .tracks tbody tr.playing .title {
+    color: var(--foreground);
+}
+
+body.localify-page .track {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 170px;
+}
+
+body.localify-page .cover {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-size: 1rem;
+}
+
+body.localify-page .cover img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+body.localify-page .cover svg {
+    width: 52%;
+    height: 52%;
+}
+
+body.localify-page .title {
+    max-width: 340px;
+    margin: 0;
+    color: var(--foreground);
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.localify-page .artist {
+    margin-top: 2px;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.localify-page .where {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+body.localify-page .where-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+body.localify-page .loc {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: var(--radius-full);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-size: 0.65rem;
+}
+
+body.localify-page .mini {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+body.localify-page .mini:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .mini svg {
+    width: 16px;
+    height: 16px;
+}
+
+body.localify-page .empty {
+    padding: 2rem 0;
+    color: var(--muted-foreground);
+    text-align: center;
+}
+
+body.localify-page .features {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin: 2rem 0 0;
+    padding: 0;
+    border: 0;
+}
+
+body.localify-page .feature {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.75rem;
+    align-items: start;
+    padding: 1rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+body.localify-page .feature .accent {
+    grid-row: 1 / 3;
+    color: var(--muted-foreground);
+    line-height: 1.4;
+}
+
+body.localify-page .feature h3 {
+    margin: 0 0 0.25rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--foreground);
+}
+
+body.localify-page .feature p {
+    grid-column: 2;
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.78rem;
+    line-height: 1.55;
+}
+
+body.localify-page .foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 2rem 0 0;
+    padding: 1rem 0 0;
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+}
+
+/* Player bar extras */
+body.localify-page .now-playing-bar .track-info .cover {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+}
+
+body.localify-page .now-playing-bar #now-cover img,
+body.localify-page .now-playing-bar #now-cover svg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+body.localify-page .now-playing-bar #now-cover svg {
+    padding: 14px;
+    color: var(--muted-foreground);
+}
+
+body.localify-page .now-playing-bar #fav-current {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: var(--muted-foreground);
+    border-radius: var(--radius-full);
+    flex-shrink: 0;
+}
+
+body.localify-page .now-playing-bar #fav-current:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .now-playing-bar #fav-current svg {
+    width: 18px;
+    height: 18px;
+}
+
+body.localify-page .player-controls .buttons button.on {
+    color: var(--active-highlight);
+}
+
+body.localify-page .player-controls .buttons #repeat {
+    position: relative;
+}
+
+body.localify-page .player-controls .buttons #repeat .repeat-one {
+    position: absolute;
+    right: 2px;
+    bottom: 1px;
+    font-size: 0.5rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+body.localify-page .player-controls .progress-container #elapsed {
+    text-align: right;
+}
+
+body.localify-page .volume-slider-row #volume {
+    width: 100%;
+    min-width: 72px;
+    height: 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    accent-color: var(--highlight);
+}
+
+body.localify-page .volume-controls .player-actions-row button svg {
+    width: 20px;
+    height: 20px;
+}
+
+/* Side panels: queue and fullscreen lyrics */
+body.localify-page .side-panel[hidden] {
+    display: none !important;
+}
+
+body.localify-page .side-panel.drawer:not([hidden]) {
+    transform: translateX(0);
+    box-shadow: var(--shadow-xl);
+}
+
+body.localify-page .panel-header .eyebrow {
+    margin: 0 0 0.2rem;
+    padding: 0;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+}
+
+body.localify-page .panel-header h3 {
+    margin: 0;
+}
+
+body.localify-page .panel-content {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+body.localify-page #queue-drawer {
+    width: min(600px, 90vw);
+}
+
+body.localify-page #queue-list {
+    padding: 0.5rem;
+    overflow-y: auto;
+}
+
+body.localify-page .queue-current {
+    display: grid;
+    gap: 4px;
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+}
+
+body.localify-page .queue-current small {
+    color: var(--muted-foreground);
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+body.localify-page .queue-current strong {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+body.localify-page .queue-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem;
+    margin-bottom: 2px;
+    border-radius: var(--radius);
+    transition: background-color var(--transition-fast);
+}
+
+body.localify-page .queue-row:hover {
+    background: var(--secondary);
+}
+
+body.localify-page .queue-row > div {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8125rem;
+}
+
+body.localify-page .queue-row small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+}
+
+body.localify-page .queue-row button {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    color: var(--muted-foreground);
+}
+
+body.localify-page .queue-row button:hover {
+    background: var(--background);
+    color: var(--foreground);
+}
+
+body.localify-page #lyrics-drawer.fullscreen {
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: none !important;
+    padding: clamp(12px, 2.2vw, 28px) !important;
+    background: var(--background) !important;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border: 0;
+    border-radius: 0;
+    z-index: 2147483000 !important;
+    display: flex !important;
+    flex-direction: column;
+    overflow: hidden !important;
+}
+
+body.localify-page #lyrics-drawer.fullscreen .lyrics-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: clamp(10px, 2vw, 24px);
+    min-height: 54px;
+    margin: 0 0 0.75rem;
+    padding: 0 0 10px;
+    border-bottom: 1px solid var(--border);
+}
+
+body.localify-page #lyrics-drawer.fullscreen .lyrics-heading {
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+}
+
+body.localify-page #lyrics-drawer.fullscreen .lyrics-heading h3 {
+    margin: 0;
+    font-size: clamp(18px, 2vw, 23px);
+    letter-spacing: -0.03em;
+    white-space: nowrap;
+}
+
+body.localify-page #lyrics-drawer.fullscreen #lyrics-track {
+    min-width: 0;
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 11px;
+    line-height: 1.35;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+body.localify-page #lyrics-drawer.fullscreen #lyrics-track a {
+    color: var(--foreground);
+    text-decoration-color: var(--border);
+    text-underline-offset: 3px;
+}
+
+body.localify-page .lyrics-transport-top {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+}
+
+body.localify-page .lyrics-transport-top button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    color: var(--muted-foreground);
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+body.localify-page .lyrics-transport-top button:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .lyrics-transport-top #lyrics-play {
+    width: 38px;
+    height: 38px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
+
+body.localify-page .lyrics-close,
+body.localify-page .panel-controls .modal-x {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    color: var(--muted-foreground);
+    font-size: 23px;
+    line-height: 1;
+}
+
+body.localify-page .lyrics-close:hover,
+body.localify-page .panel-controls .modal-x:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .lyrics-source {
+    display: block;
+    margin: 0 0 14px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+    line-height: 1.4;
+    text-align: center;
+}
+
+body.localify-page .lyrics-source strong {
+    color: var(--foreground);
+    font-size: 0.78rem;
+}
+
+body.localify-page .lyrics-source .source-state {
+    color: var(--muted-foreground);
+}
+
+body.localify-page #lyrics-lines {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    padding: 5vh 12px 30vh;
+    scroll-padding-block: 40vh;
+    text-align: center;
+}
+
+body.localify-page #lyrics-lines .lyric {
+    flex: 0 0 auto;
+    width: min(100%, 1000px);
+    color: #8a8a8a;
+    font-size: clamp(20px, 3vw, 38px);
+    line-height: 1.3;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    overflow-wrap: anywhere;
+    transition: color 0.2s ease, transform 0.2s ease;
+}
+
+body.localify-page #lyrics-lines .lyric.active {
+    color: var(--foreground);
+    transform: scale(1.02);
+}
+
+body.localify-page #lyrics-lines .lyric-word {
+    white-space: pre-wrap;
+    transition: color 0.12s linear, text-shadow 0.22s ease;
+}
+
+body.localify-page #lyrics-lines .lyric.active .lyric-word.active-word {
+    color: #ffffff;
+    text-shadow: 0 0 22px rgb(255 255 255 / 0.35);
+}
+
+body.localify-page #lyrics-drawer.am-lyrics-active #lyrics-lines {
+    display: none !important;
+}
+
+body.localify-page #lyrics-drawer:not(.am-lyrics-active) #localify-am-lyrics {
+    display: none !important;
+}
+
+body.localify-page #lyrics-drawer.am-lyrics-active #localify-am-lyrics {
+    display: block !important;
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto;
+    width: 100%;
+}
+
+body.localify-page am-lyrics {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 320px;
+    --am-lyrics-highlight-color: var(--highlight, #f5f5f5);
+    --highlight-color: var(--highlight, #f5f5f5);
+    --lyplus-font-size-base: clamp(24px, 3.2vw, 42px);
+    --am-lyrics-line-height: 1.25;
+    --am-lyrics-line-spacing: 20px;
+    --am-lyrics-background-vocal-font-size: 0.65em;
+    --am-lyrics-inactive-scale: 0.98;
+    --am-lyrics-highlight-surface: rgba(255, 255, 255, 0.08);
+    --lyrics-scroll-padding-top: 18%;
+    font-family: var(--font-family);
+}
+
+body.localify-page #lyrics-drawer.fullscreen am-lyrics {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    --lyplus-font-size-base: clamp(24px, 3.4vw, 48px);
+    --lyrics-scroll-padding-top: 35%;
+}
+
+/* Localify server/library panel */
+body.localify-page .lf-server-panel {
+    margin: 0 0 2rem;
+    padding: 1rem 1.25rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+body.localify-page .lf-server-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+}
+
+body.localify-page .lf-server-eyebrow {
+    display: block;
+    margin-bottom: 0.2rem;
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+body.localify-page .lf-server-head strong {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+body.localify-page .lf-server-quota {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+}
+
+body.localify-page .lf-server-actions,
+body.localify-page .lf-watch-actions,
+body.localify-page .lf-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+body.localify-page .lf-server-actions .btn,
+body.localify-page .lf-watch-actions .btn {
+    min-height: 34px;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.78rem;
+}
+
+body.localify-page .lf-server-progress,
+body.localify-page .lf-watch {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--muted-foreground);
+    font-size: 0.78rem;
+}
+
+body.localify-page .lf-server-bar {
+    height: 4px;
+    margin-bottom: 0.5rem;
+    overflow: hidden;
+    border-radius: var(--radius-full);
+    background: var(--border);
+}
+
+body.localify-page .lf-server-bar i {
+    display: block;
+    height: 100%;
+    background: var(--highlight);
+    border-radius: inherit;
+}
+
+body.localify-page .lf-server-error {
+    color: #fca5a5;
+}
+
+body.localify-page .lf-modal-backdrop {
+    backdrop-filter: blur(4px);
+    background: rgb(0 0 0 / 0.6);
+}
+
+body.localify-page .lf-modal {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-2xl);
+    color: var(--foreground);
+    padding: 1.25rem;
+}
+
+body.localify-page .lf-modal-head h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+}
+
+body.localify-page .lf-modal-x {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-full);
+    color: var(--muted-foreground);
+}
+
+body.localify-page .lf-modal-x:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .lf-share-hint,
+body.localify-page .lf-share-status {
+    color: var(--muted-foreground);
+    font-size: 0.78rem;
+}
+
+body.localify-page .lf-share-list {
+    background: var(--secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+body.localify-page .lf-share-check,
+body.localify-page .lf-share-global {
+    color: var(--secondary-foreground);
+}
+
+/* Floating player (Localify feature) */
+body.localify-page .float-launch {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    display: grid;
+    place-items: center;
+}
+
+body.localify-page .float-launch:hover,
+body.localify-page .float-launch[aria-pressed='true'] {
+    background: var(--muted);
+    color: var(--foreground);
+}
+
+body.localify-page #floating-player {
+    position: fixed;
+    z-index: 2080;
+    right: 22px;
+    bottom: 118px;
+    width: min(360px, calc(100vw - 24px));
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-2xl);
+    overflow: hidden;
+    color: var(--foreground);
+}
+
+body.localify-page #floating-player[hidden] {
+    display: none;
+}
+
+body.localify-page .float-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--secondary);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+}
+
+body.localify-page .float-head strong {
+    font-size: 11px;
+    color: var(--muted-foreground);
+}
+
+body.localify-page .float-head button,
+body.localify-page .float-tabs button {
+    background: transparent;
+    border: 0;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    border-radius: var(--radius);
+    padding: 6px 9px;
+}
+
+body.localify-page .float-head button:hover,
+body.localify-page .float-tabs button:hover {
+    background: var(--muted);
+    color: var(--foreground);
+}
+
+body.localify-page .float-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 9px 12px 0;
+}
+
+body.localify-page .float-tabs button {
+    font-size: 11px;
+    border: 1px solid transparent;
+}
+
+body.localify-page .float-tabs button[aria-pressed='true'] {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+body.localify-page .float-body {
+    padding: 13px 14px 15px;
+}
+
+body.localify-page .float-track {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+}
+
+body.localify-page .float-track .cover {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+}
+
+body.localify-page .float-track strong,
+body.localify-page .float-track span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body.localify-page .float-track strong {
+    font-size: 12px;
+}
+
+body.localify-page .float-track span {
+    font-size: 10px;
+    color: var(--muted-foreground);
+    margin-top: 4px;
+}
+
+body.localify-page .float-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 15px;
+    margin: 12px 0 8px;
+}
+
+body.localify-page .float-controls button {
+    border: 0;
+    background: none;
+    color: var(--muted-foreground);
+    font-size: 17px;
+    cursor: pointer;
+    padding: 5px;
+}
+
+body.localify-page .float-controls button:hover {
+    color: var(--foreground);
+}
+
+body.localify-page .float-controls #float-play {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 13px;
+}
+
+body.localify-page .float-seek {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted-foreground);
+    font-size: 10px;
+}
+
+body.localify-page .float-seek input {
+    width: 100%;
+    min-width: 0;
+    accent-color: var(--highlight);
+}
+
+body.localify-page #float-lyrics {
+    max-height: 230px;
+    overflow: auto;
+    text-align: center;
+    display: grid;
+    gap: 12px;
+    padding: 10px 4px 4px;
+    scroll-behavior: smooth;
+}
+
+body.localify-page #float-lyrics .lyric {
+    font-size: 13px;
+    line-height: 1.55;
+    color: #8a8a8a;
+}
+
+body.localify-page #float-lyrics .lyric.active {
+    font-size: 16px;
+    color: var(--foreground);
+    font-weight: 800;
+}
+
+body.localify-page #floating-player[data-mode='controls'] #float-lyrics {
+    display: none;
+}
+
+body.localify-page #floating-player[data-mode='lyrics'] .float-controls,
+body.localify-page #floating-player[data-mode='lyrics'] .float-seek,
+body.localify-page #floating-player[data-mode='lyrics'] .float-track {
+    display: none;
+}
+
+/* Island player overrides */
+body.localify-page .lfic-player {
+    color: var(--foreground);
+    font-family: var(--font-family);
+    text-shadow: none;
+}
+
+body.localify-page .lfic-summary {
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    box-shadow: var(--shadow-lg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+}
+
+body.localify-page .lfic-title {
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+body.localify-page .lfic-artist {
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+body.localify-page .lfic-lyric {
+    color: var(--muted-foreground);
+    font-size: 0.72rem;
+}
+
+body.localify-page .lfic-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-full);
+    color: var(--muted-foreground);
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+body.localify-page .lfic-btn:hover {
+    background: var(--secondary);
+    color: var(--foreground);
+}
+
+body.localify-page .lfic-btn.lfic-play {
+    width: 36px;
+    height: 36px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+}
+
+body.localify-page .lfic-btn[aria-pressed='true'] {
+    color: var(--active-highlight);
+}
+
+body.localify-page .lfic-progress {
+    color: var(--muted-foreground);
+    font-size: 0.7rem;
+}
+
+body.localify-page .lfic-track {
+    height: 4px;
+    background: var(--border);
+    border-radius: var(--radius-full);
+}
+
+body.localify-page .lfic-fill {
+    background: var(--highlight);
+    border-radius: var(--radius-full);
+}
+
+/* Mobile layout: keep Localify's compact horizontal sidebar */
+@media (max-width: 768px) {
+    body.localify-page .app-container.layout {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    body.localify-page .sidebar {
+        position: relative;
+        inset: auto;
+        width: 100%;
+        height: auto;
+        flex: 0 0 auto;
+        padding: 10px 12px 8px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border);
+        transform: none !important;
+        z-index: 20;
+        overflow: visible;
+    }
+
+    body.localify-page .sidebar-logo {
+        display: none;
+    }
+
+    body.localify-page .sidebar-nav.main ul {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    body.localify-page .sidebar-nav .nav-item button {
+        justify-content: center;
+        min-height: 42px;
+        padding: 10px 6px;
+        gap: 6px;
+        font-size: 0.75rem;
+        white-space: nowrap;
+    }
+
+    body.localify-page .sidebar-bottom-container {
+        display: none;
+    }
+
+    body.localify-page .main-content {
+        flex: 1 1 auto;
+        width: 100%;
+        min-height: 0;
+        height: auto;
+        overflow-y: auto;
+        padding: 12px 12px 150px;
+    }
+
+    body.localify-page .main-header {
+        margin-bottom: 1rem;
+        gap: 8px;
+    }
+
+    body.localify-page .main-header .search-bar {
+        flex: 1 1 auto;
+        max-width: none;
+        min-width: 0;
+    }
+
+    body.localify-page .main-header .btn-primary {
+        flex: 0 0 42px;
+        width: 42px;
+        height: 42px;
+        min-width: 42px;
+        padding: 0;
+        margin-left: 0;
+        border-radius: var(--radius);
+    }
+
+    body.localify-page .main-header .btn-primary .btn-label {
+        display: none;
+    }
+
+    body.localify-page .page {
+        padding: 0;
+    }
+
+    body.localify-page .hero {
+        padding: 1.25rem 1rem;
+    }
+
+    body.localify-page .hero h1 {
+        font-size: clamp(2rem, 10vw, 2.75rem);
+    }
+
+    body.localify-page .import {
+        display: grid;
+        grid-template-columns: 42px minmax(0, 1fr);
+        align-items: start;
+        gap: 10px;
+        padding: 0.875rem;
+    }
+
+    body.localify-page .import .btn-primary {
+        grid-column: 1 / -1;
+        margin-left: 0;
+        min-height: 44px;
+    }
+
+    body.localify-page .features {
+        grid-template-columns: 1fr;
+    }
+
+    body.localify-page .tracks thead th:nth-child(3),
+    body.localify-page .tracks tbody td:nth-child(3) {
+        display: none;
+    }
+
+    body.localify-page .tracks thead th,
+    body.localify-page .tracks tbody td {
+        padding: 8px 6px;
+    }
+
+    body.localify-page .title {
+        max-width: 150px;
+    }
+
+    body.localify-page .now-playing-bar {
+        left: 8px !important;
+        right: 8px !important;
+        bottom: max(8px, env(safe-area-inset-bottom)) !important;
+        width: auto !important;
+        height: 130px;
+        grid-template:
+            'track controls' auto
+            'progress progress' auto / minmax(0, 1fr) auto;
+        gap: 0.35rem 0.5rem;
+        padding: 0.5rem 0.75rem;
+    }
+
+    body.localify-page .now-playing-bar .track-info {
+        grid-area: track;
+    }
+
+    body.localify-page .now-playing-bar .track-info .cover {
+        width: 42px;
+        height: 42px;
+    }
+
+    body.localify-page .now-playing-bar .player-controls {
+        grid-area: progress;
+        width: 100%;
+    }
+
+    body.localify-page .now-playing-bar .player-controls .buttons {
+        gap: 0.9rem;
+        padding: 0 10%;
+    }
+
+    body.localify-page .now-playing-bar .volume-controls {
+        grid-area: controls;
+        flex-direction: row;
+        gap: 0.15rem;
+        justify-content: flex-end;
+    }
+
+    body.localify-page .now-playing-bar .volume-slider-row {
+        display: none;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen {
+        padding: 12px !important;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen .lyrics-head {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+        padding-bottom: 8px;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen .lyrics-heading {
+        display: block;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen .lyrics-heading h3 {
+        margin: 0 0 3px;
+        font-size: 18px;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen #lyrics-track {
+        max-width: 48vw;
+        font-size: 10px;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen .lyrics-transport-top {
+        grid-column: 1;
+        grid-row: 2;
+        justify-content: flex-start;
+        margin-top: 5px;
+    }
+
+    body.localify-page #lyrics-drawer.fullscreen .lyrics-close {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    body.localify-page #floating-player {
+        right: 12px;
+        bottom: max(146px, calc(env(safe-area-inset-bottom) + 140px));
+        width: min(340px, calc(100vw - 24px));
+    }
+}
+
+@media (max-width: 480px) {
+    body.localify-page .hero h1 {
+        letter-spacing: -0.03em;
+    }
+
+    body.localify-page .player-controls .buttons {
+        gap: 0.65rem;
+        padding: 0;
+    }
+
+    body.localify-page .volume-controls .player-actions-row button {
+        width: 30px;
+        height: 30px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    body.localify-page *,
+    body.localify-page *::before,
+    body.localify-page *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
