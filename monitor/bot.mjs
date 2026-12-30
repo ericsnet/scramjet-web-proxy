@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
 import { getAllMetrics, runCommand } from "./metrics.mjs";
 
 function loadEnvFile(file) {
@@ -268,6 +268,13 @@ Reglas:
   return parseAIJson(content);
 }
 
+function actionButtons() {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId("confirm_action").setLabel("CONFIRMAR").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId("cancel_action").setLabel("CANCELAR").setStyle(ButtonStyle.Danger),
+  );
+}
+
 async function handleAdminMessage(message) {
   const text = message.content.trim();
   if (!text) return;
@@ -282,6 +289,10 @@ async function handleAdminMessage(message) {
     if (action.expiresAt < Date.now()) {
       await message.reply("La acción había caducado. Pídemela de nuevo.");
       return;
+    }
+    if (action.messageId) {
+      const original = await message.channel.messages.fetch(action.messageId).catch(() => null);
+      if (original) await original.edit({ components: [] }).catch(() => {});
     }
     const running = await message.reply(`⚙️ Ejecutando en \`${action.host}\`: \`${action.raw}\``).catch(() => null);
     const result = await executeAction(action);
@@ -347,8 +358,9 @@ async function handleAdminMessage(message) {
       if (valid?.error) {
         actionField = `⚠️ ${valid.error}`;
       } else if (valid) {
+        valid.messageId = placeholder?.id;
         pending.set(message.channelId, valid);
-        actionField = `Host: \`${valid.host}\`\nComando: \`${valid.raw}\`\nMotivo: ${valid.reason || "—"}\n\nEscribe \`CONFIRMO\` en los próximos 10 minutos para ejecutarla, o \`CANCELAR\`.`;
+        actionField = `Host: \`${valid.host}\`\nComando: \`${valid.raw}\`\nMotivo: ${valid.reason || "—"}\n\nPulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`;
       }
     }
     const embed = new EmbedBuilder()
@@ -364,7 +376,7 @@ async function handleAdminMessage(message) {
       else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
     }
     if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
-    const payload = { embeds: [embed] };
+    const payload = { embeds: [embed], ...(actionField && pending.has(message.channelId) ? { components: [actionButtons()] } : {}) };
     if (placeholder) await placeholder.edit(payload);
     else await message.reply(payload);
     remember(message.channelId, "assistant", `${result?.title || "Asistente"}\n${reply}${actionField ? `\n\nAcción propuesta:\n${actionField}` : ""}`);
@@ -451,6 +463,41 @@ client.once("ready", async () => {
     }
     if (changed) writeSchedules(list);
   }, 30000);
+});
+
+client.on("interactionCreate", async (interaction) => {
+  try {
+    if (!interaction.isButton()) return;
+    if (interaction.channelId !== CHANNEL_ID) return;
+    if (interaction.user.id !== ADMIN_ID) {
+      await interaction.reply({ content: "No estás autorizado para esta acción.", ephemeral: true }).catch(() => {});
+      return;
+    }
+    if (interaction.customId === "cancel_action") {
+      pending.delete(interaction.channelId);
+      await interaction.update({ content: "❌ Acción cancelada.", embeds: [], components: [] }).catch(() => {});
+      return;
+    }
+    if (interaction.customId !== "confirm_action") return;
+    const action = pending.get(interaction.channelId);
+    if (!action) {
+      await interaction.reply({ content: "No hay ninguna acción pendiente.", ephemeral: true }).catch(() => {});
+      return;
+    }
+    pending.delete(interaction.channelId);
+    if (action.expiresAt < Date.now()) {
+      await interaction.update({ content: "La acción había caducado. Pídemela de nuevo.", embeds: [], components: [] }).catch(() => {});
+      return;
+    }
+    await interaction.deferUpdate().catch(() => {});
+    await interaction.editReply({ content: `⚙️ Ejecutando en \`${action.host}\`: \`${action.raw}\``, embeds: [], components: [] }).catch(() => {});
+    const result = await executeAction(action);
+    await interaction.editReply({ content: result.slice(0, 1900), embeds: [], components: [] }).catch(() => {});
+    remember(interaction.channelId, "user", "CONFIRMO (botón)");
+    remember(interaction.channelId, "assistant", result);
+  } catch (error) {
+    console.error("[bot] interaction error", error?.message || error);
+  }
 });
 
 client.login(TOKEN).catch((error) => {
