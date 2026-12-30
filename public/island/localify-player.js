@@ -245,7 +245,19 @@
 		}
 	};
 
+	// En /localify manda la barra normal del reproductor. La isla solo se
+	// muestra fuera de Localify (páginas del proxy, que usan localify-global.js).
+	const islandAllowed = () => {
+		if (document.body.classList.contains("lfic-proxy")) return false;
+		if (location.pathname.startsWith("/localify")) return false;
+		return true;
+	};
+
 	const show = () => {
+		if (!islandAllowed()) {
+			if (shown) hide();
+			return;
+		}
 		if (notificationActive) return;
 		if (shown && document.querySelector(".lfic-player")) return;
 		lastIslandSize = "";
