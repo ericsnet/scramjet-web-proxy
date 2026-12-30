@@ -23,6 +23,7 @@
 		"@mercuryworkshop/scramjet-controller": "0.1.0",
 		"@mercuryworkshop/scramjet-utils": "0.0.3",
 		"@mercuryworkshop/wisp-js": "0.5.3",
+		"discord.js": "^14.29.0",
 		"express": "^4.21.2",
 		"multer": "^2.5.0",
 		"music-metadata": "^13.1.0",

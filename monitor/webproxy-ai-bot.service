@@ -1,0 +1,22 @@
+[Unit]
+Description=Webproxy Discord AI admin bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=eric
+Group=eric
+WorkingDirectory=/home/eric/web-proxy
+EnvironmentFile=-/etc/webproxy/ai.env
+EnvironmentFile=-/etc/webproxy/monitor.env
+ExecStart=/usr/bin/node /home/eric/web-proxy/monitor/bot.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=read-only
+
+[Install]
+WantedBy=multi-user.target
