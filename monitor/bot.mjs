@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
 import { getAllMetrics, runCommand } from "./metrics.mjs";
 
@@ -26,7 +27,8 @@ const ADMIN_ID = String(process.env.DISCORD_AUTHORIZED_USER_ID || "").trim();
 const API_KEY = String(process.env.OPENCODE_API_KEY || "").trim();
 const MODEL = String(process.env.OPENCODE_MODEL || "beam-contributor").trim();
 const BASE_URL = String(process.env.OPENCODE_AI_BASE_URL || "https://opencode.ai/inference/go/openai/v1").replace(/\/+$/, "");
-const DATA_DIR = process.env.MONITOR_DATA_DIR || "/home/eric/web-proxy/monitor/data";
+const DATA_DIR = process.env.MONITOR_DATA_DIR || "/var/lib/webproxy-ai-bot";
+const NFS_DATA_DIR = process.env.MONITOR_NFS_DATA_DIR || "/srv/webproxy-data/data";
 const MEMORY_FILE = path.join(DATA_DIR, "discord-bot-memory.json");
 const SCHEDULES_FILE = path.join(DATA_DIR, "discord-bot-schedules.json");
 const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -45,6 +47,64 @@ const pending = new Map();
 let lastAlertAt = 0;
 let lastAlertKey = "";
 
+function withTimeout(promise, ms) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`timeout ${ms}ms`)), ms)),
+  ]);
+}
+
+const mirrorState = new Map();
+
+function mirrorToNfs(fileName) {
+  const localFile = path.join(DATA_DIR, fileName);
+  let state = mirrorState.get(fileName);
+  if (!state) {
+    state = { running: false, pending: false };
+    mirrorState.set(fileName, state);
+  }
+  state.pending = true;
+  if (state.running) return;
+  state.running = true;
+  const run = () => {
+    state.pending = false;
+    const remoteFile = path.join(NFS_DATA_DIR, fileName);
+    const tmp = `${remoteFile}.tmp-${process.pid}`;
+    const script = `timeout 4 cp -f ${JSON.stringify(localFile)} ${JSON.stringify(tmp)} && timeout 4 mv -f ${JSON.stringify(tmp)} ${JSON.stringify(remoteFile)}`;
+    execFile("bash", ["-lc", script], { timeout: 9000 }, (error) => {
+      if (error) console.error("[bot] nfs mirror error", fileName, String(error.message || error).slice(0, 200));
+      if (state.pending) run();
+      else state.running = false;
+    });
+  };
+  run();
+}
+
+async function hydrateFromNfs() {
+  for (const fileName of ["discord-bot-memory.json", "discord-bot-schedules.json"]) {
+    const local = path.join(DATA_DIR, fileName);
+    const remote = path.join(NFS_DATA_DIR, fileName);
+    try {
+      const localStat = await fs.promises.stat(local).catch(() => null);
+      const remoteStat = await withTimeout(fs.promises.stat(remote), 2000).catch(() => null);
+      if (!localStat && !remoteStat) continue;
+      if (localStat && (!remoteStat || localStat.mtimeMs > remoteStat.mtimeMs)) {
+        mirrorToNfs(fileName);
+        continue;
+      }
+      if (!remoteStat || (localStat && localStat.mtimeMs >= remoteStat.mtimeMs)) continue;
+      const data = await withTimeout(fs.promises.readFile(remote), 2000);
+      fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+      const tmp = `${local}.tmp`;
+      fs.writeFileSync(tmp, data, { mode: 0o600 });
+      fs.renameSync(tmp, local);
+      console.log("[bot] datos recuperados desde NFS:", fileName);
+    } catch (error) {
+      console.error("[bot] nfs hydrate error", fileName, error?.message || error);
+    }
+  }
+}
+
 function readMemory() {
   try {
     const parsed = JSON.parse(fs.readFileSync(MEMORY_FILE, "utf8"));
@@ -56,8 +116,10 @@ function writeMemory(memory) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const tmp = `${MEMORY_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(memory, null, 2), { mode: 0o600 });
+    const data = JSON.stringify(memory, null, 2);
+    fs.writeFileSync(tmp, data, { mode: 0o600 });
     fs.renameSync(tmp, MEMORY_FILE);
+    mirrorToNfs(path.basename(MEMORY_FILE));
   } catch (error) {
     console.error("[bot] memory save error", error?.message || error);
   }
@@ -82,8 +144,10 @@ function writeSchedules(list) {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
     const tmp = `${SCHEDULES_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(list.slice(0, 30), null, 2), { mode: 0o600 });
+    const data = JSON.stringify(list.slice(0, 30), null, 2);
+    fs.writeFileSync(tmp, data, { mode: 0o600 });
     fs.renameSync(tmp, SCHEDULES_FILE);
+    mirrorToNfs(path.basename(SCHEDULES_FILE));
   } catch (error) {
     console.error("[bot] schedules save error", error?.message || error);
   }
@@ -408,6 +472,7 @@ client.on("messageCreate", async (message) => {
 
 client.once("ready", async () => {
   console.log(`[bot] conectado como ${client.user?.tag}`);
+  await hydrateFromNfs();
   const channel = await client.channels.fetch(CHANNEL_ID).catch(() => null);
   if (!channel || !("send" in channel)) {
     console.error("[bot] canal de admin no encontrado");
