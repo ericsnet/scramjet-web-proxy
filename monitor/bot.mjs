@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Client, GatewayIntentBits, Partials } from "discord.js";
+import { Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
 import { getAllMetrics, runCommand } from "./metrics.mjs";
 
 function loadEnvFile(file) {
@@ -156,14 +156,14 @@ async function askAI(channelId, text) {
   const metrics = await getAllMetrics();
   const memory = readMemory()[channelId] || [];
   const history = memory.slice(-20).map((item) => ({ role: item.role === "assistant" ? "assistant" : "user", content: item.content }));
-  const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve.
+  const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 
 Puedes proponer como máximo una acción de consola. Devuelve SOLO JSON válido con esta forma:
-{"reply":"texto para el admin","action":null}
+{"title":"título corto","reply":"respuesta en Markdown de Discord","action":null}
 o
-{"reply":"texto para el admin","action":{"host":"pi|server","command":"comando shell","reason":"motivo"}}
+{"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"}}
 Reglas:
 - La acción NO se ejecuta hasta que el admin escriba exactamente CONFIRMO.
 - Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, reboot, shutdown -h now.
@@ -234,24 +234,39 @@ async function handleAdminMessage(message) {
   }
 
   remember(message.channelId, "user", text);
+  await message.react("👀").catch(() => {});
+  message.channel.sendTyping().catch(() => {});
+  const typingTimer = setInterval(() => message.channel.sendTyping().catch(() => {}), 7000);
+  const placeholder = await message.reply("👀 Pensando…").catch(() => null);
   try {
     const result = await askAI(message.channelId, text);
     const reply = String(result?.reply || "No tengo respuesta.");
-    let suffix = "";
+    let actionField = "";
     if (result?.action) {
       const valid = validateAction(result.action);
       if (valid?.error) {
-        suffix = `\n\n⚠️ ${valid.error}`;
+        actionField = `⚠️ ${valid.error}`;
       } else if (valid) {
         pending.set(message.channelId, valid);
-        suffix = `\n\n**Acción propuesta**\nHost: \`${valid.host}\`\nComando: \`${valid.raw}\`\nMotivo: ${valid.reason || "—"}\n\nEscribe \`CONFIRMO\` en los próximos 10 minutos para ejecutarla, o \`CANCELAR\`.`;
+        actionField = `Host: \`${valid.host}\`\nComando: \`${valid.raw}\`\nMotivo: ${valid.reason || "—"}\n\nEscribe \`CONFIRMO\` en los próximos 10 minutos para ejecutarla, o \`CANCELAR\`.`;
       }
     }
-    const full = `${reply}${suffix}`;
-    await message.reply(full.slice(0, 1950));
-    remember(message.channelId, "assistant", full);
+    const embed = new EmbedBuilder()
+      .setColor(0xf03000)
+      .setTitle(String(result?.title || "Asistente").slice(0, 240))
+      .setDescription(reply.slice(0, 3900))
+      .setTimestamp();
+    if (actionField) embed.addFields({ name: "Acción propuesta", value: actionField.slice(0, 1000) });
+    const payload = { embeds: [embed] };
+    if (placeholder) await placeholder.edit(payload);
+    else await message.reply(payload);
+    remember(message.channelId, "assistant", `${result?.title || "Asistente"}\n${reply}${actionField ? `\n\nAcción propuesta:\n${actionField}` : ""}`);
   } catch (error) {
-    await message.reply(`Error consultando la IA: ${redact(error?.message || error)}`.slice(0, 1900));
+    const content = `Error consultando la IA: ${redact(error?.message || error)}`.slice(0, 1900);
+    if (placeholder) await placeholder.edit({ content }).catch(() => {});
+    else await message.reply(content).catch(() => {});
+  } finally {
+    clearInterval(typingTimer);
   }
 }
 
