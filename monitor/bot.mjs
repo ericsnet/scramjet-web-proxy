@@ -152,8 +152,31 @@ async function executeAction(action) {
   }
 }
 
-async function askAI(channelId, text) {
+function parseAIJson(content) {
+  let text = String(content || "").trim();
+  text = text.replace(/^```(?:json)?\s*/i, "").replace(/```$/i, "").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) text = text.slice(start, end + 1);
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.reply === "string" && /^\s*\{/.test(parsed.reply)) {
+        try {
+          const nested = JSON.parse(parsed.reply);
+          if (nested && typeof nested === "object" && nested.reply) return nested;
+        } catch {}
+      }
+      return parsed;
+    }
+  } catch {}
+  return { title: "Asistente", reply: String(content || "No he podido generar una respuesta."), action: null };
+}
+
+async function askAI(channelId, text, onProgress) {
+  if (onProgress) await onProgress("🔎 Leyendo CPU, RAM, disco, usuarios y servicios de la Pi y del servidor…");
   const metrics = await getAllMetrics();
+  if (onProgress) await onProgress("🧠 Analizando los datos y preparando la respuesta…");
   const memory = readMemory()[channelId] || [];
   const history = memory.slice(-20).map((item) => ({ role: item.role === "assistant" ? "assistant" : "user", content: item.content }));
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
@@ -190,11 +213,7 @@ Reglas:
   if (!response.ok) throw new Error(`IA HTTP ${response.status}: ${raw.slice(0, 200)}`);
   const data = JSON.parse(raw);
   const content = String(data?.choices?.[0]?.message?.content || "{}");
-  try {
-    return JSON.parse(content);
-  } catch {
-    return { reply: content || "No he podido generar una respuesta.", action: null };
-  }
+  return parseAIJson(content);
 }
 
 async function handleAdminMessage(message) {
@@ -212,8 +231,10 @@ async function handleAdminMessage(message) {
       await message.reply("La acción había caducado. Pídemela de nuevo.");
       return;
     }
+    const running = await message.reply(`⚙️ Ejecutando en \`${action.host}\`: \`${action.raw}\``).catch(() => null);
     const result = await executeAction(action);
-    await message.reply(result.slice(0, 1900));
+    if (running) await running.edit(result.slice(0, 1900)).catch(() => {});
+    else await message.reply(result.slice(0, 1900));
     remember(message.channelId, "user", text);
     remember(message.channelId, "assistant", result);
     return;
@@ -237,9 +258,12 @@ async function handleAdminMessage(message) {
   await message.react("👀").catch(() => {});
   message.channel.sendTyping().catch(() => {});
   const typingTimer = setInterval(() => message.channel.sendTyping().catch(() => {}), 7000);
-  const placeholder = await message.reply("👀 Pensando…").catch(() => null);
+  const placeholder = await message.reply("👀 Te he leído. Preparando consulta…").catch(() => null);
+  const progress = async (state) => {
+    if (placeholder) await placeholder.edit(state).catch(() => {});
+  };
   try {
-    const result = await askAI(message.channelId, text);
+    const result = await askAI(message.channelId, text, progress);
     const reply = String(result?.reply || "No tengo respuesta.");
     let actionField = "";
     if (result?.action) {
