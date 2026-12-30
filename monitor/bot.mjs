@@ -28,6 +28,7 @@ const MODEL = String(process.env.OPENCODE_MODEL || "beam-contributor").trim();
 const BASE_URL = String(process.env.OPENCODE_AI_BASE_URL || "https://opencode.ai/inference/go/openai/v1").replace(/\/+$/, "");
 const DATA_DIR = process.env.MONITOR_DATA_DIR || "/srv/webproxy-data/data";
 const MEMORY_FILE = path.join(DATA_DIR, "discord-bot-memory.json");
+const SCHEDULES_FILE = path.join(DATA_DIR, "discord-bot-schedules.json");
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
 if (!TOKEN || !CHANNEL_ID || !ADMIN_ID) {
@@ -68,6 +69,44 @@ function remember(channelId, role, content) {
   list.push({ role, content: String(content).slice(0, 3000), at: Date.now() });
   memory[channelId] = list.slice(-20);
   writeMemory(memory);
+}
+
+function readSchedules() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SCHEDULES_FILE, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+function writeSchedules(list) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const tmp = `${SCHEDULES_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(list.slice(0, 30), null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, SCHEDULES_FILE);
+  } catch (error) {
+    console.error("[bot] schedules save error", error?.message || error);
+  }
+}
+
+function addSchedule(channelId, schedule) {
+  const interval = Math.max(1, Math.min(10080, Math.round(Number(schedule?.intervalMinutes) || 0)));
+  const prompt = String(schedule?.prompt || "").trim().slice(0, 600);
+  if (!interval || prompt.length < 5) return null;
+  const list = readSchedules();
+  if (list.length >= 20) return null;
+  const task = {
+    id: "t" + Date.now().toString(36),
+    channelId,
+    intervalMinutes: interval,
+    prompt,
+    enabled: true,
+    createdAt: Date.now(),
+    nextRunAt: Date.now() + interval * 60 * 1000,
+  };
+  list.push(task);
+  writeSchedules(list);
+  return task;
 }
 
 function metricsSummary(metrics) {
@@ -189,7 +228,10 @@ ${JSON.stringify(metricsSummary(metrics))}
 Puedes proponer como máximo una acción de consola. Devuelve SOLO JSON válido con esta forma:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":null}
 o
-{"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"}}
+{"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"},"schedule":null}
+Si el admin pide programar una tarea periódica (por ejemplo “mira cada 5 minutos X y dime si está bien”), devuelve action null y:
+{"title":"Tarea programada","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder"}}
+El intervalo mínimo es 1 minuto. Las tareas programadas no ejecutan acciones: solo informan.
 Reglas:
 - La acción NO se ejecuta hasta que el admin escriba exactamente CONFIRMO.
 - Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, systemctl reboot, systemctl poweroff.
@@ -257,6 +299,30 @@ async function handleAdminMessage(message) {
     return;
   }
 
+  if (/^tareas$/i.test(text)) {
+    const list = readSchedules();
+    if (!list.length) {
+      await message.reply("No hay tareas programadas.");
+      return;
+    }
+    const lines = list.map((task) => `• \`${task.id}\` — cada ${task.intervalMinutes} min — ${task.prompt}`);
+    await message.reply(`**Tareas programadas**\n${lines.join("\n")}`.slice(0, 1900));
+    return;
+  }
+
+  const deleteMatch = text.match(/^(?:borrar|eliminar)\s+tarea\s+#?(\w+)/i);
+  if (deleteMatch) {
+    const list = readSchedules();
+    const next = list.filter((task) => task.id !== deleteMatch[1]);
+    if (next.length === list.length) {
+      await message.reply("No encontré esa tarea.");
+      return;
+    }
+    writeSchedules(next);
+    await message.reply(`Tarea \`${deleteMatch[1]}\` eliminada.`);
+    return;
+  }
+
   remember(message.channelId, "user", text);
   await message.react("👀").catch(() => {});
   message.channel.sendTyping().catch(() => {});
@@ -284,6 +350,13 @@ async function handleAdminMessage(message) {
       .setDescription(reply.slice(0, 3900))
       .setTimestamp();
     if (actionField) embed.addFields({ name: "Acción propuesta", value: actionField.slice(0, 1000) });
+    let scheduleField = "";
+    if (result?.schedule) {
+      const task = addSchedule(message.channelId, result.schedule);
+      if (task) scheduleField = `ID: \`${task.id}\`\nCada **${task.intervalMinutes} minutos**\n${task.prompt}`;
+      else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
+    }
+    if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
     const payload = { embeds: [embed] };
     if (placeholder) await placeholder.edit(payload);
     else await message.reply(payload);
@@ -336,6 +409,40 @@ client.once("ready", async () => {
     } catch (error) {
       console.error("[bot] alert check error", error?.message || error);
     }
+  }, 30000);
+
+  const runningTasks = new Set();
+  setInterval(async () => {
+    const now = Date.now();
+    const list = readSchedules();
+    let changed = false;
+    for (const task of list) {
+      if (!task.enabled || task.nextRunAt > now || runningTasks.has(task.id)) continue;
+      runningTasks.add(task.id);
+      task.nextRunAt = now + task.intervalMinutes * 60 * 1000;
+      changed = true;
+      writeSchedules(list);
+      (async () => {
+        try {
+          const target = await client.channels.fetch(task.channelId).catch(() => null);
+          if (!target || !("send" in target)) return;
+          const placeholder = await target.send(`⏰ **Tarea programada \`${task.id}\`**\n${task.prompt}\n\n🔎 Consultando…`).catch(() => null);
+          const result = await askAI(task.channelId, `[TAREA PROGRAMADA] ${task.prompt}\nNo propongas acciones; solo informa del estado.`);
+          const embed = new EmbedBuilder()
+            .setColor(0xf03000)
+            .setTitle(String(result?.title || `Tarea ${task.id}`).slice(0, 240))
+            .setDescription(String(result?.reply || "Sin respuesta.").slice(0, 3900))
+            .setTimestamp();
+          if (placeholder) await placeholder.edit({ embeds: [embed] }).catch(() => {});
+          else await target.send({ embeds: [embed] }).catch(() => {});
+        } catch (error) {
+          console.error("[bot] scheduled task error", task.id, error?.message || error);
+        } finally {
+          runningTasks.delete(task.id);
+        }
+      })();
+    }
+    if (changed) writeSchedules(list);
   }, 30000);
 });
 
