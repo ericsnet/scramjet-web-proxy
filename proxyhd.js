@@ -6,6 +6,10 @@ export const PROXYHD_PORT = Number(process.env.PROXYHD_PORT || 3046);
 export function proxyhdHttpProxy(req, res, username = "", role = "") {
   const targetPath = req.originalUrl || `/peliculas${req.url || "/"}`;
   const headers = { ...req.headers, host: `${PROXYHD_UPSTREAM}:${PROXYHD_PORT}` };
+  const originalHost = String(req.headers.host || "").trim();
+  if (originalHost) headers["x-forwarded-host"] = originalHost;
+  headers["x-forwarded-proto"] =
+    String(req.headers["x-forwarded-proto"] || (req.socket?.encrypted ? "https" : "http")).split(",")[0].trim();
   delete headers["accept-encoding"];
   delete headers["x-proxyhd-user"];
   delete headers["x-proxyhd-role"];
