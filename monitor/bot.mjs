@@ -168,6 +168,13 @@ function writeSchedules(list) {
   }
 }
 
+function cleanConditionText(value) {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim().replace(/\s+/g, " ");
+  if (!text || /^(null|none|ninguna|ninguno|n\/a|no aplica)$/i.test(text)) return null;
+  return text.slice(0, 400);
+}
+
 function addSchedule(channelId, schedule) {
   const interval = Math.max(1, Math.min(10080, Math.round(Number(schedule?.intervalMinutes) || 0)));
   const prompt = String(schedule?.prompt || "").trim().slice(0, 600);
@@ -179,6 +186,8 @@ function addSchedule(channelId, schedule) {
     channelId,
     intervalMinutes: interval,
     prompt,
+    condition: cleanConditionText(schedule?.condition),
+    stopWhen: cleanConditionText(schedule?.stopWhen),
     enabled: true,
     createdAt: Date.now(),
     nextRunAt: Date.now() + interval * 60 * 1000,
@@ -201,7 +210,29 @@ function validateSchedule(schedule) {
   if (prompt.length < 5) {
     return { error: "La tarea programada necesita una descripción de al menos 5 caracteres." };
   }
-  return { intervalMinutes: Math.round(rawInterval), prompt };
+  return {
+    intervalMinutes: Math.round(rawInterval),
+    prompt,
+    condition: cleanConditionText(schedule.condition),
+    stopWhen: cleanConditionText(schedule.stopWhen),
+  };
+}
+
+function stopSchedule(taskId) {
+  const list = readSchedules();
+  const task = list.find((item) => item.id === taskId);
+  if (!task || task.enabled === false) return false;
+  task.enabled = false;
+  task.stoppedAt = Date.now();
+  writeSchedules(list);
+  return true;
+}
+
+function scheduleSummaryLines(task) {
+  const lines = [`Cada **${task.intervalMinutes} minutos**`, task.prompt];
+  if (task.condition) lines.push(`Avisar solo si: ${task.condition}`);
+  if (task.stopWhen) lines.push(`Detener automáticamente cuando: ${task.stopWhen}`);
+  return lines;
 }
 
 function createPending(channelId, proposal = {}) {
@@ -365,9 +396,7 @@ async function executeProposal(item) {
   if (item.schedule) {
     const task = addSchedule(item.channelId, item.schedule);
     if (task) {
-      parts.push(
-        `✅ **Tarea programada**\nID: \`${task.id}\`\nCada **${task.intervalMinutes} minutos**\n${task.prompt}`,
-      );
+      parts.push(`✅ **Tarea programada**\nID: \`${task.id}\`\n${scheduleSummaryLines(task).join("\n")}`);
     } else {
       parts.push("❌ No se pudo programar la tarea (límite de 20 tareas o datos inválidos).");
     }
@@ -446,8 +475,20 @@ Puedes proponer como máximo una acción de consola o una tarea programada. Tú 
 La acción propuesta:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"},"schedule":null}
 La tarea propuesta:
-{"title":"Tarea propuesta","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder"}}
+{"title":"Tarea propuesta","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder","condition":null,"stopWhen":null}}
+- condition (opcional): condición que debe cumplirse para que la tarea envíe aviso. Si es null, avisa siempre.
+- stopWhen (opcional): condición que, al cumplirse, detiene la tarea automáticamente. Si es null, no se detiene sola.
+Ejemplos:
+- “cada 5 minutos avísame si hay usuarios conectados y para cuando entre el primero”:
+{"intervalMinutes":5,"prompt":"Comprueba si hay usuarios conectados e informa con nombre y hora","condition":"hay al menos un usuario conectado","stopWhen":"hay al menos un usuario conectado"}
+- “avísame del estado cada 10 minutos mientras no pase X”:
+{"intervalMinutes":10,"prompt":"Informa del estado actual","condition":"X no ha pasado","stopWhen":"X ha pasado"}
 El intervalo debe estar entre 1 y 10080 minutos. Las tareas programadas no ejecutan acciones: solo informan.
+Si el mensaje contiene [TAREA PROGRAMADA], devuelve SOLO JSON con esta forma:
+{"title":"título corto","reply":"respuesta en Markdown de Discord","notify":true,"stop":false,"action":null,"schedule":null}
+- notify=false si hay “Condición para avisar” y NO se cumple (reply puede ser ""); notify=true si corresponde avisar o si no hay condición para avisar.
+- stop=true solo si hay “Condición para detener la tarea” y se cumple en esta ejecución; en ese caso notify debe ser true y reply debe avisar claramente de que la tarea se ha detenido por la condición.
+- Evalúa las condiciones con los datos reales actuales. No propongas acciones ni tareas nuevas.
 Reglas:
 - No digas que has ejecutado, programado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
 - No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada propuesta.
@@ -515,8 +556,7 @@ Motivo: ${valid.reason || "—"}`.slice(0, 1000),
         proposal.schedule = validSchedule;
         fields.push({
           name: "Tarea propuesta (sin programar)",
-          value: `Cada **${validSchedule.intervalMinutes} minutos**
-${validSchedule.prompt}`.slice(0, 1000),
+          value: scheduleSummaryLines(validSchedule).join("\n").slice(0, 1000),
         });
       }
     }
@@ -552,7 +592,9 @@ ${validSchedule.prompt}`.slice(0, 1000),
   }
   if (proposal.schedule) {
     proposalLines.push(
-      `Tarea propuesta (pendiente de confirmar por el admin, sin programar): cada ${proposal.schedule.intervalMinutes} min; ${proposal.schedule.prompt}`,
+      `Tarea propuesta (pendiente de confirmar por el admin, sin programar): cada ${proposal.schedule.intervalMinutes} min; ${proposal.schedule.prompt}${
+        proposal.schedule.condition ? `; avisar solo si: ${proposal.schedule.condition}` : ""
+      }${proposal.schedule.stopWhen ? `; detener cuando: ${proposal.schedule.stopWhen}` : ""}`,
     );
   }
   const memoryText = `${result?.title || "Asistente"}
@@ -661,7 +703,10 @@ async function handleAdminMessage(message) {
       await message.reply(mentionText("No hay tareas programadas."));
       return;
     }
-    const lines = list.map((task) => `• \`${task.id}\` — cada ${task.intervalMinutes} min — ${task.prompt}`);
+    const lines = list.map((task) => {
+      const state = task.enabled === false ? " (detenida)" : "";
+      return `• \`${task.id}\`${state} — ${scheduleSummaryLines(task).join(" · ")}`;
+    });
     await message.reply(mentionText(`**Tareas programadas**\n${lines.join("\n")}`));
     return;
   }
@@ -676,7 +721,7 @@ async function handleAdminMessage(message) {
     }
     await requestConfirmation(
       message,
-      `🗑️ **Confirmación requerida por la app**\n¿Eliminar la tarea programada \`${task.id}\` (cada ${task.intervalMinutes} min)?\n\n${task.prompt}\n\nPulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`,
+      `🗑️ **Confirmación requerida por la app**\n¿Eliminar la tarea programada \`${task.id}\`?\n\n${scheduleSummaryLines(task).join("\n")}\n\nPulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`,
       { deleteSchedule: { taskId: task.id, intervalMinutes: task.intervalMinutes, prompt: task.prompt } },
     );
     return;
@@ -777,15 +822,29 @@ client.once("ready", async () => {
         try {
           const target = await client.channels.fetch(task.channelId).catch(() => null);
           if (!target || !("send" in target)) return;
+          const conditional = Boolean(task.condition || task.stopWhen);
           const placeholder = await target
             .send(mentionText(`⏰ **Tarea programada \`${task.id}\`**\n${task.prompt}\n\n🔎 Consultando…`))
             .catch(() => null);
-          const result = await askAI(task.channelId, `[TAREA PROGRAMADA] ${task.prompt}\nNo propongas acciones; solo informa del estado.`);
+          const taskPrompt = `[TAREA PROGRAMADA] \`${task.id}\`
+Tarea: ${task.prompt}
+${task.condition ? `Condición para avisar: ${task.condition}` : "Condición para avisar: ninguna (avisa siempre)"}
+${task.stopWhen ? `Condición para detener la tarea: ${task.stopWhen}` : "Condición para detener la tarea: ninguna"}
+Evalúa las condiciones con los datos reales y responde con el JSON de tarea programada (title, reply, notify, stop). No propongas acciones ni cambios.`;
+          const result = await askAI(task.channelId, taskPrompt);
+          const notify = conditional ? (typeof result?.notify === "boolean" ? result.notify : true) : true;
+          const stop = conditional && result?.stop === true;
+          if (!notify && !stop) {
+            if (placeholder) await placeholder.delete().catch(() => {});
+            return;
+          }
+          if (stop) stopSchedule(task.id);
           const embed = new EmbedBuilder()
             .setColor(0xf03000)
             .setTitle(String(result?.title || `Tarea ${task.id}`).slice(0, 240))
             .setDescription(String(result?.reply || "Sin respuesta.").slice(0, 3900))
             .setTimestamp();
+          if (stop) embed.setFooter({ text: `Tarea ${task.id} detenida automáticamente por su condición` });
           if (placeholder) await placeholder.edit(withMention({ content: "", embeds: [embed] })).catch(() => {});
           else await target.send(withMention({ embeds: [embed] })).catch(() => {});
         } catch (error) {
