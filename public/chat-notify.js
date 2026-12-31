@@ -361,6 +361,9 @@
 			});
 		}
 		setInterval(poll, 5000);
+		document.addEventListener("visibilitychange", () => {
+			if (!document.hidden && ready) void poll();
+		});
 	}
 
 	init();

@@ -15,6 +15,29 @@
   let fallbackTimer = 0;
   let raf = 0;
   let componentReady = false;
+  let started = false;
+  let startPromise = null;
+
+  const loadAmLyrics = () => {
+    if (customElements.get("am-lyrics")) return Promise.resolve(true);
+    if (!window.__localifyAmLyricsModule) {
+      window.__localifyAmLyricsModule = new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.type = "module";
+        script.src = window.LOCALIFY_AM_LYRICS_SRC || "/vendor/am-lyrics.js";
+        script.onload = () => {
+          if (customElements.get("am-lyrics")) return resolve(true);
+          Promise.race([
+            customElements.whenDefined("am-lyrics").then(() => true),
+            new Promise((done) => setTimeout(() => done(Boolean(customElements.get("am-lyrics"))), 2500)),
+          ]).then(resolve);
+        };
+        script.onerror = () => resolve(false);
+        document.head.appendChild(script);
+      });
+    }
+    return window.__localifyAmLyricsModule;
+  };
 
   const escapeXml = (value) =>
     String(value ?? "")
@@ -169,6 +192,7 @@
   };
 
   const loop = () => {
+    if (!lyricsEl) return;
     syncTime();
     if (!audio.paused && !audio.ended) raf = requestAnimationFrame(loop);
   };
@@ -200,42 +224,57 @@
 
   audio.addEventListener("play", () => {
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(loop);
+    if (started && lyricsEl) raf = requestAnimationFrame(loop);
   });
   audio.addEventListener("pause", syncTime);
   audio.addEventListener("seeked", syncTime);
   audio.addEventListener("timeupdate", syncTime);
   audio.addEventListener("loadedmetadata", () => {
-    tick();
-    syncTime();
-  });
-  $("#lyrics-toggle")?.addEventListener("click", () => {
-    tick();
-    syncTime();
+    if (started) {
+      tick();
+      syncTime();
+    }
   });
 
-  const boot = async () => {
-    try {
-      if (!customElements.get("am-lyrics")) {
-        await Promise.race([
-          customElements.whenDefined("am-lyrics"),
-          new Promise((resolve) => setTimeout(resolve, 3500)),
-        ]);
+  const start = () => {
+    if (startPromise) return startPromise;
+    startPromise = (async () => {
+      try {
+        const ok = await loadAmLyrics();
+        if (!ok || started) return;
+        started = true;
+        componentReady = true;
+        ensureElement();
+        tick();
+        setInterval(tick, 400);
+        if (!audio.paused && !audio.ended) raf = requestAnimationFrame(loop);
+      } catch (error) {
+        console.warn("Localify am-lyrics no disponible:", error);
       }
-      if (!customElements.get("am-lyrics")) return;
-      componentReady = true;
-      ensureElement();
-      tick();
-      setInterval(tick, 400);
-      if (!audio.paused && !audio.ended) raf = requestAnimationFrame(loop);
-    } catch (error) {
-      console.warn("Localify am-lyrics no disponible:", error);
-    }
+    })();
+    return startPromise;
   };
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => void boot(), { once: true });
-  } else {
-    void boot();
-  }
+  const startOnDemand = () => {
+    void start().then(() => {
+      if (!started) return;
+      tick();
+      syncTime();
+    });
+  };
+
+  $("#lyrics-toggle")?.addEventListener("click", startOnDemand);
+  const drawerObserver = new MutationObserver(() => {
+    if (!drawer.hidden) startOnDemand();
+  });
+  drawerObserver.observe(drawer, { attributes: true, attributeFilter: ["hidden", "class"] });
+  if (!drawer.hidden) startOnDemand();
+
+  audio.addEventListener(
+    "play",
+    () => {
+      void loadAmLyrics();
+    },
+    { once: true },
+  );
 })();

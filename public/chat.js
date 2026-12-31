@@ -2603,6 +2603,7 @@
 		}
 	}
 	async function refreshChannels() {
+		if (document.hidden) return;
 		const requestId = ++channelsRequest;
 		const data = await request("/api/chat/channels").catch(() => null);
 		if (!data || requestId !== channelsRequest) return;
@@ -4095,6 +4096,7 @@
 		if (!document.hidden) {
 			markChatPresence(true);
 			refresh();
+			refreshChannels();
 			markRead();
 		}
 	});

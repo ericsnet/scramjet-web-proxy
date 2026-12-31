@@ -130,7 +130,7 @@
 	}
 
 	async function load() {
-		if (modal) return;
+		if (modal || document.hidden) return;
 		try {
 			const response = await fetch("/api/announcements/unseen", {
 				credentials: "same-origin",

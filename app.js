@@ -3251,12 +3251,12 @@ app.get(["/icon-192.png", "/icon-512.png"], (req, res) => {
 });
 
 app.get("/page-i18n.js", (req, res) => {
-	res.set("Cache-Control", "public, max-age=3600");
+	setAssetCacheHeaders(req, res, "public, max-age=3600");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/page-i18n.js"));
 });
 
 app.get("/global-search.js", (req, res) => {
-	res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+	setAssetCacheHeaders(req, res, "no-store, no-cache, must-revalidate");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/global-search.js"));
 });
 
@@ -4119,36 +4119,47 @@ app.post("/api/invite/accept", sameOrigin, (req, res) => {
 	sendLoginRedirect(req, res, session, "/");
 });
 
-app.use("/css", express.static(path.join(__dirname, "public/css"), { maxAge: "1h" }));
+function setAssetCacheHeaders(req, res, fallback) {
+	if (req.query?.v) res.set("Cache-Control", "public, max-age=31536000, immutable");
+	else res.set("Cache-Control", fallback);
+}
+
+function versionedStatic(rootDir, options = {}) {
+	const base = express.static(rootDir, options);
+	const versioned = express.static(rootDir, { ...options, maxAge: "365d", immutable: true });
+	return (req, res, next) => (req.query?.v ? versioned(req, res, next) : base(req, res, next));
+}
+
+app.use("/css", versionedStatic(path.join(__dirname, "public/css"), { maxAge: "1h" }));
 app.use("/fonts", express.static(path.join(__dirname, "public/fonts"), { maxAge: "30d", immutable: true }));
-app.use("/island", express.static(path.join(__dirname, "public/island"), { maxAge: 0, etag: true, lastModified: true }));
+app.use("/island", versionedStatic(path.join(__dirname, "public/island"), { maxAge: 0, etag: true, lastModified: true }));
 app.use("/vendor", express.static(path.join(__dirname, "public/vendor"), { maxAge: "30d", immutable: true }));
 app.get("/theme.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/theme.js"));
 });
 app.get("/busy.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/busy.js"));
 });
 app.get("/custom-select.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/custom-select.js"));
 });
 app.get("/usage.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public/usage.js"));
 });
 app.get("/form-error-rules.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public", "form-error-rules.js"));
 });
 app.get("/form-errors.js", (req, res) => {
-	res.set("Cache-Control", "no-cache");
+	setAssetCacheHeaders(req, res, "no-cache");
 	res.type("application/javascript").sendFile(path.join(__dirname, "public", "form-errors.js"));
 });
 app.get("/password-manager.css", (req, res) => {
-	res.set("Cache-Control", "public, max-age=3600");
+	setAssetCacheHeaders(req, res, "public, max-age=3600");
 	res.type("text/css").sendFile(path.join(__dirname, "public/password-manager.css"));
 });
 
@@ -12859,10 +12870,20 @@ app.get("/sw.js", (req, res) => {
 	res.type("application/javascript").sendFile(path.join(__dirname, "sw.js"));
 });
 
+let landingHtmlCache = { mtimeMs: 0, at: 0, html: "" };
+
 function landingHtml() {
 	const file = path.join(__dirname, "public/index.html");
-	let html = fs.readFileSync(file, "utf8");
-	return html.replace(
+	const stat = fs.statSync(file);
+	const now = Date.now();
+	if (
+		landingHtmlCache.html &&
+		landingHtmlCache.mtimeMs === stat.mtimeMs &&
+		now - landingHtmlCache.at < 5000
+	) {
+		return landingHtmlCache.html;
+	}
+	const html = fs.readFileSync(file, "utf8").replace(
 		/(href|src)="(\/[^"?]+\.(?:css|js))(?:\?v=[^"]*)?"/g,
 		(match, attr, url) => {
 			try {
@@ -12874,6 +12895,8 @@ function landingHtml() {
 			}
 		},
 	);
+	landingHtmlCache = { mtimeMs: stat.mtimeMs, at: now, html };
+	return html;
 }
 
 app.get(["/", "/index.html"], (req, res) => {

@@ -1652,5 +1652,10 @@ if (goto) {
 		for (const extra of icons) extra.remove();
 	};
 	keepBranding();
-	setInterval(keepBranding, 1500);
+	setInterval(() => {
+		if (!document.hidden) keepBranding();
+	}, 3000);
+	document.addEventListener("visibilitychange", () => {
+		if (!document.hidden) keepBranding();
+	});
 })();

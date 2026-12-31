@@ -8006,10 +8006,23 @@ ${streamUrl ? `<div class="lyrics-box"><am-lyrics id="public-lyrics" song-title=
 </html>`;
 }
 
+let localifyTemplateCache = null;
+
+function readLocalifyTemplate() {
+	const file = path.join(__dirname, "localify", "index.html");
+	const stat = fs.statSync(file);
+	if (localifyTemplateCache && localifyTemplateCache.mtimeMs === stat.mtimeMs) {
+		return localifyTemplateCache.source;
+	}
+	const source = fs.readFileSync(file, "utf8");
+	localifyTemplateCache = { mtimeMs: stat.mtimeMs, source };
+	return source;
+}
+
 export function localifyPage(user = null) {
 	let source = "";
 	try {
-		source = fs.readFileSync(path.join(__dirname, "localify", "index.html"), "utf8");
+		source = readLocalifyTemplate();
 	} catch {
 		return shell(
 			"Localify · Proxy Web",
@@ -8056,8 +8069,8 @@ export function localifyPage(user = null) {
 		role: user?.role || "user",
 		group: user?.group || "",
 	}).replace(/</g, "\\u003c");
-	const serverScripts = `<script>window.LOCALIFY_USER = ${userJson};</script>
-<script type="module" src="${asset("vendor/am-lyrics.js")}"></script>
+	const amLyricsSrc = JSON.stringify(asset("vendor/am-lyrics.js")).replace(/</g, "\\u003c");
+	const serverScripts = `<script>window.LOCALIFY_USER = ${userJson};window.LOCALIFY_AM_LYRICS_SRC = ${amLyricsSrc};</script>
 <script src="${asset("localify-server.js")}" defer></script>
 <script src="${asset("island/localify-am-lyrics.js")}" defer></script>`;
 	html = html.replace("</body>", `${serverScripts}</body>`);
