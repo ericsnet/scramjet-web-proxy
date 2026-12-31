@@ -226,22 +226,35 @@ function hostLabel(host) {
   return host === "server" ? "el servidor 192.168.1.250" : "la Raspberry Pi";
 }
 
-function describeActionEffect(action) {
+function describeActionEffect(action, { executed = false } = {}) {
   const command = String(action?.raw || "").trim();
   const service = command.match(/^(?:sudo\s+)?systemctl\s+(restart|start|stop)\s+(webproxy|proxyhd)$/i);
   if (service) {
-    const verbs = { restart: "Reiniciará", start: "Iniciará", stop: "Detendrá" };
-    return `${verbs[service[1].toLowerCase()]} el servicio ${service[2].toLowerCase()} en ${hostLabel(action.host)}.${
-      service[1].toLowerCase() === "stop" ? " El servicio dejará de responder hasta que se vuelva a iniciar." : " El servicio quedará en marcha tras la operación."
-    }`;
+    const verbs = executed
+      ? { restart: "Reinició", start: "Inició", stop: "Detuvo" }
+      : { restart: "Reiniciará", start: "Iniciará", stop: "Detendrá" };
+    const future = executed
+      ? service[1].toLowerCase() === "stop"
+        ? " El servicio queda detenido hasta que se vuelva a iniciar."
+        : " El servicio queda en marcha tras la operación."
+      : service[1].toLowerCase() === "stop"
+        ? " El servicio dejará de responder hasta que se vuelva a iniciar."
+        : " El servicio quedará en marcha tras la operación.";
+    return `${verbs[service[1].toLowerCase()]} el servicio ${service[2].toLowerCase()} en ${hostLabel(action.host)}.${future}`;
   }
   if (/^(?:sudo\s+)?systemctl\s+reboot$/i.test(command)) {
-    return `Reiniciará ${hostLabel(action.host)}; la conexión se cortará unos instantes y volverá a estar disponible.`;
+    return executed
+      ? `Reinició ${hostLabel(action.host)}; la conexión puede cortarse unos instantes hasta que vuelva a estar disponible.`
+      : `Reiniciará ${hostLabel(action.host)}; la conexión se cortará unos instantes y volverá a estar disponible.`;
   }
   if (/^(?:sudo\s+)?systemctl\s+poweroff$/i.test(command)) {
-    return `Apagará ${hostLabel(action.host)}; dejará de responder hasta que se encienda de nuevo.`;
+    return executed
+      ? `Apagó ${hostLabel(action.host)}; dejará de responder hasta que se encienda de nuevo.`
+      : `Apagará ${hostLabel(action.host)}; dejará de responder hasta que se encienda de nuevo.`;
   }
-  return `Ejecutará el comando en ${hostLabel(action.host)}; el efecto exacto depende del comando y de su salida.`;
+  return executed
+    ? `Ejecutó el comando en ${hostLabel(action.host)}; el efecto exacto depende del comando y de su salida.`
+    : `Ejecutará el comando en ${hostLabel(action.host)}; el efecto exacto depende del comando y de su salida.`;
 }
 
 function receiptColor(status) {
@@ -278,7 +291,25 @@ function scheduleProposalDetails(schedule) {
   ];
 }
 
+function reminderProposalDetails(reminder) {
+  const when = Date.now() + reminder.delayMinutes * 60 * 1000;
+  return [
+    `• **Cuándo:** dentro de ${reminder.delayMinutes} minutos (${formatTimestamp(when)})`,
+    `• **Recordatorio:** ${reminder.text}`,
+  ];
+}
+
 function scheduleTaskDetails(task) {
+  if (task.type === "reminder") {
+    const lines = [
+      `• **Recordatorio:** \`${task.id}\``,
+      `• **Cuándo:** ${formatTimestamp(task.nextRunAt)}`,
+      `• **Texto:** ${task.prompt}`,
+    ];
+    if (task.enabled === false) lines.push("• **Estado:** ya entregado, no se repetirá");
+    else lines.push("• **Estado:** pendiente de entregar");
+    return lines;
+  }
   const lines = [
     `• **Tarea:** \`${task.id}\``,
     ...scheduleProposalDetails(task),
@@ -338,6 +369,43 @@ function validateSchedule(schedule) {
   };
 }
 
+function addReminder(channelId, reminder) {
+  const delay = Math.round(Number(reminder?.delayMinutes) || 0);
+  const text = String(reminder?.text || "").trim().slice(0, 500);
+  if (!Number.isFinite(delay) || delay < 1 || delay > 43200 || text.length < 2) return null;
+  const list = readSchedules();
+  if (list.length >= 20) return null;
+  const dueAt = Date.now() + delay * 60 * 1000;
+  const task = {
+    id: "r" + Date.now().toString(36),
+    type: "reminder",
+    channelId,
+    prompt: text,
+    enabled: true,
+    createdAt: Date.now(),
+    nextRunAt: dueAt,
+  };
+  list.push(task);
+  writeSchedules(list);
+  return task;
+}
+
+function validateReminder(reminder) {
+  if (!reminder || typeof reminder !== "object") return null;
+  const delay = Number(reminder.delayMinutes);
+  const text = String(reminder.text || reminder.prompt || "").trim().slice(0, 500);
+  if (!Number.isFinite(delay) || delay < 1) {
+    return { error: "El recordatorio debe ser dentro de al menos 1 minuto." };
+  }
+  if (delay > 43200) {
+    return { error: "El recordatorio máximo es dentro de 43200 minutos (30 días)." };
+  }
+  if (text.length < 2) {
+    return { error: "El recordatorio necesita un texto de al menos 2 caracteres." };
+  }
+  return { delayMinutes: Math.round(delay), text };
+}
+
 function stopSchedule(taskId) {
   const list = readSchedules();
   const task = list.find((item) => item.id === taskId);
@@ -349,6 +417,9 @@ function stopSchedule(taskId) {
 }
 
 function scheduleSummaryLines(task) {
+  if (task.type === "reminder") {
+    return [`Una vez, el **${formatTimestamp(task.nextRunAt)}**`, task.prompt];
+  }
   const lines = [`Cada **${task.intervalMinutes} minutos**`, task.prompt];
   if (task.condition) lines.push(`Avisar solo si: ${task.condition}`);
   if (task.stopWhen) lines.push(`Detener automáticamente cuando: ${task.stopWhen}`);
@@ -362,6 +433,7 @@ function createPending(channelId, proposal = {}) {
     channelId,
     action: proposal.action || null,
     schedule: proposal.schedule || null,
+    reminder: proposal.reminder || null,
     deleteSchedule: proposal.deleteSchedule || null,
     forget: Boolean(proposal.forget),
     messageId: proposal.messageId || null,
@@ -396,6 +468,7 @@ function describePending(item) {
   const labels = [];
   if (item.action) labels.push(`comando en \`${item.action.host}\``);
   if (item.schedule) labels.push("programar una tarea");
+  if (item.reminder) labels.push("programar un recordatorio");
   if (item.deleteSchedule) labels.push(`eliminar la tarea \`${item.deleteSchedule.taskId}\``);
   if (item.forget) labels.push("borrar la memoria de la conversación");
   return labels.join(" + ") || "cambio";
@@ -413,13 +486,18 @@ async function requestConfirmation(message, text, proposal) {
   let receipt;
   if (proposal.deleteSchedule) {
     const task = proposal.deleteSchedule;
+    const isReminder = task.type === "reminder";
     receipt = appReceipt("Pendiente de confirmación", {
       done: "Todavía no se ha hecho nada; la app solo ha preparado la propuesta.",
-      effect: `Si confirmas, la app eliminará la tarea \`${task.taskId}\` y ya no se ejecutará ninguna vez más.`,
+      effect: `Si confirmas, la app eliminará ${isReminder ? "el recordatorio" : "la tarea"} \`${task.taskId}\` y ya no se ${
+        isReminder ? "enviará" : "ejecutará"
+      } ninguna vez más.`,
       details: [
-        `• **Tarea:** \`${task.taskId}\``,
-        `• **Intervalo:** cada ${task.intervalMinutes} minutos`,
-        `• **Qué hacía:** ${task.prompt}`,
+        `• **${isReminder ? "Recordatorio" : "Tarea"}:** \`${task.taskId}\``,
+        isReminder
+          ? `• **Texto:** ${task.prompt}`
+          : `• **Intervalo:** cada ${task.intervalMinutes} minutos`,
+        isReminder ? "" : `• **Qué hacía:** ${task.prompt}`,
         task.condition ? `• **Avisar solo si:** ${task.condition}` : "",
         task.stopWhen ? `• **Detener cuando:** ${task.stopWhen}` : "",
         "• **Confirmación:** pulsa CONFIRMAR o escribe `CONFIRMO` en los próximos 10 minutos",
@@ -566,7 +644,7 @@ async function executeProposal(item) {
     done.push(
       `Ejecutó en ${hostLabel(item.action.host)}: \`${item.action.raw}\` (${result.ok ? "correcto" : "error"}).`,
     );
-    effects.push(describeActionEffect(item.action));
+    effects.push(describeActionEffect(item.action, { executed: true }));
     details.push(
       `• **Host:** ${hostLabel(item.action.host)}`,
       `• **Comando:** \`${item.action.raw}\``,
@@ -613,6 +691,31 @@ async function executeProposal(item) {
     }
   }
 
+  if (item.reminder) {
+    const task = addReminder(item.channelId, item.reminder);
+    if (task) {
+      parts.push(`⏰ **Recordatorio programado**\nID: \`${task.id}\`\n${scheduleSummaryLines(task).join("\n")}`);
+      done.push(`Programó el recordatorio \`${task.id}\` para ${formatTimestamp(task.nextRunAt)}.`);
+      effects.push(
+        `La app enviará el recordatorio una sola vez el ${formatTimestamp(task.nextRunAt)}: ${task.prompt}. Después no se repetirá.`,
+      );
+      details.push(...scheduleTaskDetails(task));
+      logActivity("recordatorio_creado", "hecho", `Programó el recordatorio ${task.id}`, {
+        taskId: task.id,
+        text: task.prompt,
+        nextRunAt: task.nextRunAt,
+      });
+    } else {
+      hadError = true;
+      parts.push("❌ No se pudo programar el recordatorio (límite de 20 elementos o datos inválidos).");
+      done.push("Intentó programar un recordatorio, pero no se pudo (límite de 20 elementos o datos inválidos).");
+      effects.push("No se ha programado ningún recordatorio.");
+      logActivity("recordatorio_creado", "error", `No pudo programar el recordatorio de ${item.channelId}`, {
+        reminder: item.reminder,
+      });
+    }
+  }
+
   if (item.deleteSchedule) {
     const taskId = item.deleteSchedule.taskId;
     const list = readSchedules();
@@ -624,12 +727,17 @@ async function executeProposal(item) {
       effects.push("La tarea no existe o ya había sido eliminada.");
       logActivity("tarea_eliminada", "no_encontrada", `No encontró la tarea ${taskId}`, { taskId });
     } else {
+      const removed = list.find((task) => task.id === taskId);
+      const isReminder = removed?.type === "reminder";
       writeSchedules(next);
-      parts.push(`🗑️ Tarea \`${taskId}\` eliminada.`);
-      done.push(`Eliminó la tarea programada \`${taskId}\`.`);
-      effects.push("Ya no se ejecutará ninguna vez más.");
-      details.push(`• **Tarea eliminada:** \`${taskId}\``);
-      logActivity("tarea_eliminada", "hecho", `Eliminó la tarea ${taskId}`, { taskId });
+      parts.push(`${isReminder ? "🗑️ Recordatorio" : "🗑️ Tarea"} \`${taskId}\` eliminado.`);
+      done.push(`Eliminó ${isReminder ? "el recordatorio" : "la tarea programada"} \`${taskId}\`.`);
+      effects.push(`Ya no se ${isReminder ? "enviará" : "ejecutará"} ninguna vez más.`);
+      details.push(`• **${isReminder ? "Recordatorio" : "Tarea"} eliminado:** \`${taskId}\``);
+      logActivity("tarea_eliminada", "hecho", `Eliminó ${isReminder ? "el recordatorio" : "la tarea"} ${taskId}`, {
+        taskId,
+        type: isReminder ? "reminder" : "schedule",
+      });
     }
   }
 
@@ -692,6 +800,7 @@ async function askAI(channelId, text, onProgress) {
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
+Fecha y hora actual: ${formatTimestamp(Date.now(), { seconds: true })} (Europe/Madrid) — timestamp ${Date.now()}.
 Si serverOnline es false, dilo claramente: el servidor 192.168.1.250 está apagado o no responde por SSH, y no inventes sus métricas.
 Datos de la app web (app):
 - app.users.total = usuarios registrados; app.users.onlineNow = usuarios con sesión activa reciente (últimos 5 min); app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
@@ -704,34 +813,41 @@ Datos de la app web (app):
 - app.traffic.note explica las limitaciones: no hay histórico de peticiones HTTP por día ni de concurrencia simultánea exacta. Si te preguntan por "tráfico medio", aclara que es media de acciones/actividad del panel.
 - Si app.available es false, di que ahora mismo no puedes leer los datos de la app (servidor/NFS no disponible) y no inventes cifras.
 
-Puedes proponer como máximo una acción de consola o una tarea programada. Tú NUNCA ejecutas, programas ni cambias nada: solo propones, y la app de Discord pide confirmación al admin con un botón. Devuelve SOLO JSON válido con esta forma:
-{"title":"título corto","reply":"respuesta en Markdown de Discord","action":null,"schedule":null}
-La acción propuesta:
-{"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"},"schedule":null}
-La tarea propuesta:
-{"title":"Tarea propuesta","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder","condition":null,"stopWhen":null}}
+No tienes herramientas, shell ni capacidad de ejecutar comandos, crear tareas, crear recordatorios ni cambiar nada. Para CUALQUIER operación (ejecutar un comando, programar una tarea, crear un recordatorio...) debes pedírsela a la app devolviendo un objeto "request". La app valida la petición, muestra el aviso de CONFIRMAR y solo ejecuta tras la confirmación del admin; después la app te pasará el resultado cuando corresponda.
+Devuelve SOLO JSON válido con esta forma:
+{"title":"título corto","reply":"respuesta en Markdown de Discord","request":null}
+La petición puede ser una de estas (máximo UNA por respuesta):
+- Comando:
+{"title":"Comando propuesto","reply":"...","request":{"type":"command","host":"pi|server","command":"comando shell","reason":"motivo"}}
+- Tarea periódica:
+{"title":"Tarea propuesta","reply":"...","request":{"type":"schedule","intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder","condition":null,"stopWhen":null}}
+- Recordatorio único:
+{"title":"Recordatorio propuesto","reply":"...","request":{"type":"reminder","delayMinutes":30,"text":"texto del recordatorio"}}
+- Sin operación: request debe ser null.
+Detalles:
 - condition (opcional): condición que debe cumplirse para que la tarea envíe aviso. Si es null, avisa siempre.
 - stopWhen (opcional): condición que, al cumplirse, detiene la tarea automáticamente. Si es null, no se detiene sola.
+- delayMinutes del recordatorio: minutos desde ahora (1 a 43200; calcula con la fecha/hora actual). El recordatorio se envía una sola vez.
+- El intervalo de tareas debe estar entre 1 y 10080 minutos. Las tareas programadas no ejecutan acciones: solo informan.
 Ejemplos:
 - “cada 5 minutos avísame si hay usuarios conectados y para cuando entre el primero”:
-{"intervalMinutes":5,"prompt":"Comprueba si hay usuarios conectados e informa con nombre y hora","condition":"hay al menos un usuario conectado","stopWhen":"hay al menos un usuario conectado"}
+{"type":"schedule","intervalMinutes":5,"prompt":"Comprueba si hay usuarios conectados e informa con nombre y hora","condition":"hay al menos un usuario conectado","stopWhen":"hay al menos un usuario conectado"}
 - “avísame del estado cada 10 minutos mientras no pase X”:
-{"intervalMinutes":10,"prompt":"Informa del estado actual","condition":"X no ha pasado","stopWhen":"X ha pasado"}
-El intervalo debe estar entre 1 y 10080 minutos. Las tareas programadas no ejecutan acciones: solo informan.
+{"type":"schedule","intervalMinutes":10,"prompt":"Informa del estado actual","condition":"X no ha pasado","stopWhen":"X ha pasado"}
 Si el mensaje contiene [TAREA PROGRAMADA], devuelve SOLO JSON con esta forma:
-{"title":"título corto","reply":"respuesta en Markdown de Discord","notify":true,"stop":false,"action":null,"schedule":null}
+{"title":"título corto","reply":"respuesta en Markdown de Discord","notify":true,"stop":false,"request":null}
 - notify=false si hay “Condición para avisar” y NO se cumple (reply puede ser ""); notify=true si corresponde avisar o si no hay condición para avisar.
 - stop=true solo si hay “Condición para detener la tarea” y se cumple en esta ejecución; en ese caso notify debe ser true y reply debe avisar claramente de que la tarea se ha detenido por la condición.
-- Evalúa las condiciones con los datos reales actuales. No propongas acciones ni tareas nuevas.
+- Evalúa las condiciones con los datos reales actuales. No propongas peticiones nuevas.
 Reglas:
-- Tu campo reply es solo análisis/consulta. No narres acciones, tareas, confirmaciones ni cambios: la app añade su propio bloque “Registro de la app” con lo que ha hecho o hará.
-- No digas que has ejecutado, programado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
-- No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada propuesta.
-- Propón como máximo una acción O una tarea por respuesta, no ambas a la vez.
-- Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, propón como máximo un comando adicional para continuar. Esa nueva acción tampoco se ejecuta hasta que el admin la confirme en la app.
+- Tu campo reply es solo análisis/consulta. No narres acciones, tareas, recordatorios, confirmaciones ni cambios: la app añade su propio bloque “Registro de la app” con lo que ha hecho o hará.
+- No digas que has ejecutado, programado, creado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
+- No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada petición.
+- No incluyas comandos en reply esperando que se ejecuten: todo debe ir en request.
+- Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, puedes pedir otro comando en request para continuar. Esa nueva petición tampoco se ejecuta hasta que el admin la confirme en la app.
 - Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, systemctl reboot, systemctl poweroff.
 - No inventes métricas: usa los datos reales anteriores.
-- Si no hace falta acción ni tarea, action y schedule deben ser null.`;
+- Si no hace falta ninguna operación, request debe ser null.`;
   const response = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
     headers: {
@@ -765,31 +881,56 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
   const proposal = { messageId };
   const rejected = [];
 
-  if (result?.action) {
-    const valid = validateAction(result.action);
-    if (valid?.error) {
-      rejected.push(valid.error);
-    } else if (valid) {
-      proposal.action = valid;
-    }
+  // Toda petición de la IA pasa por la app. La IA no tiene herramientas ni
+  // ejecuta nada: solo puede pedir una operación y la app decide si es válida.
+  const rawRequests = [];
+  if (result?.request && typeof result.request === "object") {
+    rawRequests.push(result.request);
+  } else {
+    if (result?.action) rawRequests.push({ type: "command", ...result.action });
+    if (result?.schedule) rawRequests.push({ type: "schedule", ...result.schedule });
+    if (result?.reminder) rawRequests.push({ type: "reminder", ...result.reminder });
   }
 
-  if (allowSchedule && result?.schedule) {
-    const validSchedule = validateSchedule(result.schedule);
-    if (validSchedule?.error) {
-      rejected.push(validSchedule.error);
-    } else if (validSchedule) {
-      if (readSchedules().length >= 20) {
-        rejected.push("Ya hay 20 tareas programadas.");
+  if (rawRequests.length > 1) {
+    rejected.push("Solo se permite una petición de la IA por respuesta.");
+  } else if (rawRequests.length === 1) {
+    const request = rawRequests[0];
+    const type = String(request.type || "").trim().toLowerCase();
+    if (type === "command" || type === "action" || type === "exec") {
+      const valid = validateAction(request);
+      if (valid?.error) rejected.push(valid.error);
+      else if (valid) proposal.action = valid;
+    } else if (type === "schedule" || type === "task") {
+      if (!allowSchedule) {
+        rejected.push("La app no permite programar tareas en este contexto.");
       } else {
-        proposal.schedule = validSchedule;
+        const validSchedule = validateSchedule(request);
+        if (validSchedule?.error) rejected.push(validSchedule.error);
+        else if (validSchedule) {
+          if (readSchedules().length >= 20) rejected.push("Ya hay 20 tareas programadas.");
+          else proposal.schedule = validSchedule;
+        }
       }
+    } else if (type === "reminder") {
+      if (!allowSchedule) {
+        rejected.push("La app no permite programar recordatorios en este contexto.");
+      } else {
+        const validReminder = validateReminder(request);
+        if (validReminder?.error) rejected.push(validReminder.error);
+        else if (validReminder) {
+          if (readSchedules().length >= 20) rejected.push("Ya hay 20 tareas o recordatorios programados.");
+          else proposal.reminder = validReminder;
+        }
+      }
+    } else {
+      rejected.push(`Tipo de petición no permitido por la app: ${type || "(vacío)"}.`);
     }
   }
 
   let pendingItem = null;
   let receipt = null;
-  if (proposal.action || proposal.schedule) {
+  if (proposal.action || proposal.schedule || proposal.reminder) {
     pendingItem = createPending(channelId, proposal);
     const details = [];
     const effects = [];
@@ -811,6 +952,13 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
         }${proposal.schedule.stopWhen ? ` Se detendrá automáticamente cuando: ${proposal.schedule.stopWhen}.` : " No se detendrá automáticamente."}`,
       );
     }
+    if (proposal.reminder) {
+      details.push(...reminderProposalDetails(proposal.reminder));
+      const when = Date.now() + proposal.reminder.delayMinutes * 60 * 1000;
+      effects.push(
+        `Si confirmas, la app programará un recordatorio para el ${formatTimestamp(when)} y enviará un aviso una sola vez.`,
+      );
+    }
     details.push("• **Confirmación:** pulsa CONFIRMAR o escribe `CONFIRMO` en los próximos 10 minutos");
     receipt = appReceipt("Pendiente de confirmación", {
       done: "Todavía no se ha hecho nada; la app solo ha preparado la propuesta.",
@@ -824,6 +972,7 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
         ? { host: proposal.action.host, command: proposal.action.raw, reason: proposal.action.reason }
         : null,
       schedule: proposal.schedule || null,
+      reminder: proposal.reminder || null,
     });
   } else if (rejected.length) {
     receipt = appReceipt("Rechazada", {
@@ -859,6 +1008,11 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
       }${proposal.schedule.stopWhen ? `; detener cuando: ${proposal.schedule.stopWhen}` : ""}`,
     );
   }
+  if (proposal.reminder) {
+    proposalLines.push(
+      `Recordatorio propuesto (pendiente de confirmar por el admin, sin programar): dentro de ${proposal.reminder.delayMinutes} min; ${proposal.reminder.text}`,
+    );
+  }
   const memoryText = `${result?.title || "Asistente"}
 ${reply}${proposalLines.length ? `\n\n${proposalLines.join("\n")}` : ""}`;
   return { payload, memoryText, pending: pendingItem };
@@ -882,7 +1036,7 @@ Comando: ${action.raw}
 Resultado:
 ${String(result || "").slice(0, 3000)}
 
-Explica al admin qué significa este resultado en español, claro y breve. Si el comando ha fallado o falta información para responder, puedes proponer un comando adicional para continuar. Si no hace falta nada más, action debe ser null.`;
+Explica al admin qué significa este resultado en español, claro y breve. Si el comando ha fallado o falta información para responder, puedes pedir otro comando en request para continuar. Si no hace falta nada más, request debe ser null.`;
     const aiResult = await askAI(channelId, prompt, progress);
     const { payload, memoryText, pending: pendingItem } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
     if (placeholder) {
@@ -934,6 +1088,7 @@ async function handleAdminMessage(message) {
       pendingId: item.id,
       action: item.action ? { host: item.action.host, command: item.action.raw } : null,
       schedule: item.schedule || null,
+      reminder: item.reminder || null,
       deleteSchedule: item.deleteSchedule || null,
       forget: Boolean(item.forget),
     });
@@ -996,7 +1151,14 @@ async function handleAdminMessage(message) {
       return;
     }
     const lines = list.map((task) => {
-      const state = task.enabled === false ? " (detenida)" : "";
+      const state =
+        task.type === "reminder"
+          ? task.enabled === false
+            ? " (entregado)"
+            : " (pendiente)"
+          : task.enabled === false
+            ? " (detenida)"
+            : "";
       return `• \`${task.id}\`${state} — ${scheduleSummaryLines(task).join(" · ")}`;
     });
     await message.reply(mentionText(`**Tareas programadas**\n${lines.join("\n")}`));
@@ -1032,6 +1194,7 @@ async function handleAdminMessage(message) {
       {
         deleteSchedule: {
           taskId: task.id,
+          type: task.type || "schedule",
           intervalMinutes: task.intervalMinutes,
           prompt: task.prompt,
           condition: task.condition || null,
@@ -1134,6 +1297,41 @@ client.once("ready", async () => {
     for (const task of list) {
       if (!task.enabled || task.nextRunAt > now || runningTasks.has(task.id)) continue;
       runningTasks.add(task.id);
+      if (task.type === "reminder") {
+        task.enabled = false;
+        task.deliveredAt = now;
+        writeSchedules(list);
+        (async () => {
+          let target = null;
+          try {
+            target = await client.channels.fetch(task.channelId).catch(() => null);
+            if (!target || !("send" in target)) return;
+            const receipt = appReceipt("Recordatorio entregado", {
+              done: `Envió el recordatorio \`${task.id}\` programado para ${formatTimestamp(now)}.`,
+              effect: "El recordatorio se ha enviado una sola vez; no se repetirá.",
+              details: scheduleTaskDetails({ ...task, enabled: false }),
+            });
+            const sent = await target
+              .send(withMention({ content: `⏰ **Recordatorio:** ${task.prompt}`, embeds: [receipt] }))
+              .catch(() => null);
+            logActivity(
+              "recordatorio_entregado",
+              sent ? "entregado" : "error",
+              sent ? `Recordatorio ${task.id} enviado` : `Recordatorio ${task.id}: no se pudo enviar`,
+              { taskId: task.id, text: task.prompt },
+            );
+          } catch (error) {
+            console.error("[bot] reminder error", task.id, error?.message || error);
+            logActivity("recordatorio_entregado", "error", `Recordatorio ${task.id}: error al entregar`, {
+              taskId: task.id,
+              error: redact(error?.message || error),
+            });
+          } finally {
+            runningTasks.delete(task.id);
+          }
+        })();
+        continue;
+      }
       task.nextRunAt = now + task.intervalMinutes * 60 * 1000;
       changed = true;
       writeSchedules(list);
@@ -1282,6 +1480,7 @@ client.on("interactionCreate", async (interaction) => {
       pendingId: item.id,
       action: item.action ? { host: item.action.host, command: item.action.raw } : null,
       schedule: item.schedule || null,
+      reminder: item.reminder || null,
       deleteSchedule: item.deleteSchedule || null,
       forget: Boolean(item.forget),
     });
