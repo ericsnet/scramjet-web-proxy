@@ -688,6 +688,102 @@ function querySummaryLine(request, result) {
   return `• \`${resource}\`${filters ? ` (${filters})` : ""}: ${result?.count ?? 0} resultado(s)`;
 }
 
+function extractHistoryUsername(text) {
+  const value = String(text || "").trim();
+  const patterns = [
+    /historial\s+(?:de\s+|del\s+)?@?([A-Za-z0-9_.-]{2,32})/i,
+    /(?:qu[eé]\s+ha\s+hecho|actividad\s+(?:de\s+|del\s+)?|uso\s+(?:de\s+|del\s+)?|sesiones\s+(?:de\s+|del\s+)?)@?([A-Za-z0-9_.-]{2,32})/i,
+  ];
+  const stop = new Set([
+    "el", "la", "los", "las", "de", "del", "usuario", "usuarios", "hoy", "ayer",
+    "reciente", "completo", "general", "pagina", "página", "app", "web",
+  ]);
+  for (const pattern of patterns) {
+    const match = value.match(pattern);
+    if (!match) continue;
+    const candidate = match[1].replace(/^@/, "");
+    if (candidate && !/^\d+$/.test(candidate) && !stop.has(candidate.toLowerCase())) return candidate;
+  }
+  return "";
+}
+
+function formatUserHistoryText(username, data) {
+  const lines = [`**Historial de ${username}**`];
+  const activity = Array.isArray(data?.activity) ? data.activity : [];
+  lines.push("", "**Actividad reciente:**");
+  if (activity.length) {
+    for (const entry of activity.slice(0, 6)) {
+      const when = entry.at ? formatTimestamp(Date.parse(entry.at)) : "—";
+      const what = entry.query ? `búsqueda: ${entry.query}` : entry.game ? `juego: ${entry.game}` : entry.url || "—";
+      lines.push(`• ${when} — ${what}`);
+    }
+  } else {
+    lines.push("• Sin registros en el periodo consultado.");
+  }
+  const audit = Array.isArray(data?.audit) ? data.audit : [];
+  if (audit.length) {
+    lines.push("", "**Auditoría reciente:**");
+    for (const event of audit.slice(0, 5)) {
+      const when = event.at ? formatTimestamp(Date.parse(event.at)) : "—";
+      lines.push(`• ${when} — ${event.actor || "sistema"} — \`${event.action}\`${event.target ? ` → ${event.target}` : ""}${event.detail ? ` — ${event.detail}` : ""}`);
+    }
+  }
+  const usage = Array.isArray(data?.usage) ? data.usage[0] : null;
+  if (usage) {
+    const top = (usage.topFeatures || []).slice(0, 5).map((item) => `${item.feature} (${item.count})`).join(", ");
+    lines.push(
+      "",
+      `**Uso del panel:** ${usage.events} acciones; primer uso ${usage.firstAt ? formatTimestamp(Date.parse(usage.firstAt)) : "—"}; último uso ${usage.lastAt ? formatTimestamp(Date.parse(usage.lastAt)) : "—"}.`,
+      top ? `Top funciones: ${top}` : "",
+    );
+  }
+  const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+  if (sessions.length) {
+    lines.push("", "**Sesiones recientes:**");
+    for (const session of sessions.slice(0, 4)) {
+      const when = session.lastActiveAt ? formatTimestamp(Date.parse(session.lastActiveAt)) : "—";
+      lines.push(`• ${when} — ${session.online ? "en línea" : "fuera de línea"} — IP ${session.ip || "—"}`);
+    }
+  }
+  return lines.filter((line) => line !== "").join("\n").slice(0, 3500);
+}
+
+async function autoQueryUserHistory(channelId, result, userText, progress) {
+  const reply = String(result?.reply || "");
+  const capability = extractCapabilityRequest(result);
+  const noAccess = CAPABILITY_GAP_PATTERNS.some((pattern) => pattern.test(reply));
+  if (!capability && !noAccess) return null;
+  const username = extractHistoryUsername(userText);
+  if (!username) return null;
+  const queryRequest = { resource: "user", username, days: 30, limit: 15 };
+  const data = await queryUserData(queryRequest);
+  if (!data || data.error) return null;
+  logQueryActivity(queryRequest, data);
+  if (progress) await progress("🔎 Consultando historial del usuario en la app…");
+  let next = await askAI(
+    channelId,
+    `[RESULTADO DE CONSULTA DE LA APP]
+Solicitud: ${JSON.stringify(queryRequest)}
+Resultado real (JSON):
+${JSON.stringify(data).slice(0, 12000)}
+
+Responde al admin usando estos datos reales. No digas que no tienes acceso; resume la actividad, auditoría, uso y sesiones de ${username} con claridad.`,
+    progress,
+    { maxUserChars: 13000 },
+  );
+  const stillGap =
+    extractCapabilityRequest(next) ||
+    CAPABILITY_GAP_PATTERNS.some((pattern) => pattern.test(String(next?.reply || "")));
+  if (stillGap) {
+    next = {
+      title: `Historial de ${username}`,
+      reply: formatUserHistoryText(username, data),
+      request: null,
+    };
+  }
+  return { result: next, queryLogEntry: { request: queryRequest, result: data } };
+}
+
 function queryReceiptFromResults(queryLog) {
   if (!queryLog.length) return null;
   return appReceipt("Consulta realizada", {
@@ -1124,6 +1220,7 @@ async function askAI(channelId, text, onProgress, options = {}) {
   const presenceNames = metrics.users?.names || [];
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
 DATO OFICIAL DE PRESENCIA AHORA MISMO (calculado por la app; no lo contradigas ni lo sustituyas por memoria antigua): usuarios conectados = ${presenceNames.length}; nombres = ${presenceNames.length ? presenceNames.join(", ") : "ninguno"}; sesiones activas = ${Number(metrics.users?.sessions) || 0}. Si esta lista no está vacía, NUNCA respondas que hay 0 usuarios conectados.
+CAPACIDADES ACTUALES DE LA APP (tienen prioridad sobre cualquier recuerdo antiguo de la memoria): SÍ puedes consultar el historial individual de un usuario, su actividad de navegación, auditoría, uso del panel, sesiones y chat usando request type "query" (resource "user" o "activity"/"audit"/"usage"/"sessions"/"chat"). Si el admin pide el historial de una persona, pide SIEMPRE una query con resource "user", username y days (por ejemplo days: 30, limit: 15). Los mensajes antiguos de la memoria que digan "no tengo acceso al historial individual" están OBSOLETOS: ignóralos y usa la query.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 Fecha y hora actual: ${formatTimestamp(Date.now(), { seconds: true })} (Europe/Madrid) — timestamp ${Date.now()}.
@@ -1641,6 +1738,22 @@ async function handleAdminMessage(message) {
     return;
   }
 
+  const userHistoryCmd = text.match(
+    /^(?:dime\s+|mu[eé]strame\s+|ver\s+)?(?:el\s+)?historial\s+(?:de\s+|del\s+)?@?([A-Za-z0-9_.-]{2,32})$/i,
+  );
+  if (userHistoryCmd && !/^\d+$/.test(userHistoryCmd[1])) {
+    const username = userHistoryCmd[1];
+    const request = { resource: "user", username, days: 30, limit: 15 };
+    const data = await queryUserData(request);
+    logQueryActivity(request, data);
+    if (data.error) {
+      await message.reply(mentionText(`No pude consultar el historial de **${username}**: ${data.error}`));
+      return;
+    }
+    await message.reply(mentionText(formatUserHistoryText(username, data)));
+    return;
+  }
+
   const capabilityListCmd = text.match(/^(?:peticiones|solicitudes|capacidades)(?:\s+(\d{1,2}))?$/i);
   if (capabilityListCmd) {
     const list = readCapabilityRequests().sort(
@@ -1859,7 +1972,12 @@ async function handleAdminMessage(message) {
   };
   try {
     const initialResult = await askAI(message.channelId, text, progress);
-    const { result, queryLog } = await resolveAIQueries(message.channelId, initialResult, progress, 2);
+    let { result, queryLog } = await resolveAIQueries(message.channelId, initialResult, progress, 2);
+    const autoHistory = await autoQueryUserHistory(message.channelId, result, text, progress);
+    if (autoHistory) {
+      result = autoHistory.result;
+      queryLog = [...queryLog, autoHistory.queryLogEntry];
+    }
     const capabilityGap = maybeRegisterCapabilityGap(message.channelId, result, text);
     const responseResult =
       capabilityGap && result?.request && typeof result.request === "object"
