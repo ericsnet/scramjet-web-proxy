@@ -1726,7 +1726,7 @@ class AmLyrics extends i$2 {
             this.isLoading = false;
             return;
           }
-          const result = await GoogleService.translate(textToTranslate, 'en');
+          const result = await GoogleService.translate(textToTranslate, 'es');
           const translations = Array.isArray(result) ? result : [result];
           const newLyrics = this.lyrics.map((line, index) => {
             if (line.translation) return line;
