@@ -43,7 +43,11 @@ const client = new Client({
   partials: [Partials.Channel],
 });
 
+// Confirmaciones pendientes de la app (no del agente). Cada propuesta tiene su
+// propio id para que los botones solo puedan confirmar la propuesta concreta.
 const pending = new Map();
+const latestPendingByChannel = new Map();
+let pendingSeq = 0;
 let lastAlertAt = 0;
 let lastAlertKey = "";
 
@@ -173,6 +177,84 @@ function addSchedule(channelId, schedule) {
   return task;
 }
 
+function validateSchedule(schedule) {
+  if (!schedule || typeof schedule !== "object") return null;
+  const rawInterval = Number(schedule.intervalMinutes);
+  const prompt = String(schedule.prompt || "").trim().slice(0, 600);
+  if (!Number.isFinite(rawInterval) || rawInterval < 1) {
+    return { error: "El intervalo debe ser de al menos 1 minuto." };
+  }
+  if (rawInterval > 10080) {
+    return { error: "El intervalo máximo es 10080 minutos (7 días)." };
+  }
+  if (prompt.length < 5) {
+    return { error: "La tarea programada necesita una descripción de al menos 5 caracteres." };
+  }
+  return { intervalMinutes: Math.round(rawInterval), prompt };
+}
+
+function createPending(channelId, proposal = {}) {
+  const id = `p${Date.now().toString(36)}${(++pendingSeq).toString(36)}`;
+  const item = {
+    id,
+    channelId,
+    action: proposal.action || null,
+    schedule: proposal.schedule || null,
+    deleteSchedule: proposal.deleteSchedule || null,
+    forget: Boolean(proposal.forget),
+    messageId: proposal.messageId || null,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + PENDING_TTL_MS,
+  };
+  for (const [key, value] of pending) {
+    if (value.expiresAt < Date.now()) {
+      pending.delete(key);
+      if (latestPendingByChannel.get(value.channelId) === key) latestPendingByChannel.delete(value.channelId);
+    }
+  }
+  pending.set(id, item);
+  latestPendingByChannel.set(channelId, id);
+  return item;
+}
+
+function findPending(channelId, id = null) {
+  const key = id || latestPendingByChannel.get(channelId);
+  const item = key ? pending.get(key) : null;
+  if (!item || item.channelId !== channelId) return null;
+  return item;
+}
+
+function clearPending(item) {
+  if (!item) return;
+  pending.delete(item.id);
+  if (latestPendingByChannel.get(item.channelId) === item.id) latestPendingByChannel.delete(item.channelId);
+}
+
+function describePending(item) {
+  const labels = [];
+  if (item.action) labels.push(`comando en \`${item.action.host}\``);
+  if (item.schedule) labels.push("programar una tarea");
+  if (item.deleteSchedule) labels.push(`eliminar la tarea \`${item.deleteSchedule.taskId}\``);
+  if (item.forget) labels.push("borrar la memoria de la conversación");
+  return labels.join(" + ") || "cambio";
+}
+
+function confirmationButtons(pendingId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(`confirm:${pendingId}`).setLabel("CONFIRMAR").setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId(`cancel:${pendingId}`).setLabel("CANCELAR").setStyle(ButtonStyle.Danger),
+  );
+}
+
+async function requestConfirmation(message, text, proposal) {
+  const item = createPending(message.channelId, proposal);
+  const sent = await message
+    .reply({ content: text.slice(0, 1900), components: [confirmationButtons(item.id)] })
+    .catch(() => null);
+  if (sent) item.messageId = sent.id;
+  return item;
+}
+
 function metricsSummary(metrics) {
   const host = (m, name) => m ? {
     host: name,
@@ -262,6 +344,47 @@ async function executeAction(action) {
   }
 }
 
+async function executeProposal(item) {
+  const parts = [];
+  let executedAction = null;
+  if (item.action) {
+    executedAction = item.action;
+    parts.push(await executeAction(item.action));
+  }
+  if (item.schedule) {
+    const task = addSchedule(item.channelId, item.schedule);
+    if (task) {
+      parts.push(
+        `✅ **Tarea programada**\nID: \`${task.id}\`\nCada **${task.intervalMinutes} minutos**\n${task.prompt}`,
+      );
+    } else {
+      parts.push("❌ No se pudo programar la tarea (límite de 20 tareas o datos inválidos).");
+    }
+  }
+  if (item.deleteSchedule) {
+    const taskId = item.deleteSchedule.taskId;
+    const list = readSchedules();
+    const next = list.filter((task) => task.id !== taskId);
+    if (next.length === list.length) {
+      parts.push(`No encontré la tarea \`${taskId}\`; puede que ya se haya borrado.`);
+    } else {
+      writeSchedules(next);
+      parts.push(`🗑️ Tarea \`${taskId}\` eliminada.`);
+    }
+  }
+  if (item.forget) {
+    const memory = readMemory();
+    delete memory[item.channelId];
+    writeMemory(memory);
+    parts.push("🧹 Memoria de esta conversación borrada.");
+  }
+  return {
+    text: parts.join("\n\n") || "No se hizo ningún cambio.",
+    execution: executedAction,
+    forget: item.forget,
+  };
+}
+
 function parseAIJson(content) {
   let text = String(content || "").trim();
   text = text.replace(/^```(?:json)?\s*/i, "").replace(/```$/i, "").trim();
@@ -307,19 +430,21 @@ Datos de la app web (app):
 - app.traffic.note explica las limitaciones: no hay histórico de peticiones HTTP por día ni de concurrencia simultánea exacta. Si te preguntan por "tráfico medio", aclara que es media de acciones/actividad del panel.
 - Si app.available es false, di que ahora mismo no puedes leer los datos de la app (servidor/NFS no disponible) y no inventes cifras.
 
-Puedes proponer como máximo una acción de consola. Devuelve SOLO JSON válido con esta forma:
-{"title":"título corto","reply":"respuesta en Markdown de Discord","action":null}
-o
+Puedes proponer como máximo una acción de consola o una tarea programada. Tú NUNCA ejecutas, programas ni cambias nada: solo propones, y la app de Discord pide confirmación al admin con un botón. Devuelve SOLO JSON válido con esta forma:
+{"title":"título corto","reply":"respuesta en Markdown de Discord","action":null,"schedule":null}
+La acción propuesta:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","action":{"host":"pi|server","command":"comando shell","reason":"motivo"},"schedule":null}
-Si el admin pide programar una tarea periódica (por ejemplo “mira cada 5 minutos X y dime si está bien”), devuelve action null y:
-{"title":"Tarea programada","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder"}}
-El intervalo mínimo es 1 minuto. Las tareas programadas no ejecutan acciones: solo informan.
+La tarea propuesta:
+{"title":"Tarea propuesta","reply":"...","action":null,"schedule":{"intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder"}}
+El intervalo debe estar entre 1 y 10080 minutos. Las tareas programadas no ejecutan acciones: solo informan.
 Reglas:
-- Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, propón como máximo un comando adicional para continuar. Esa nueva acción tampoco se ejecuta hasta que el admin confirme.
-- La acción NO se ejecuta hasta que el admin escriba exactamente CONFIRMO.
+- No digas que has ejecutado, programado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
+- No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada propuesta.
+- Propón como máximo una acción O una tarea por respuesta, no ambas a la vez.
+- Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, propón como máximo un comando adicional para continuar. Esa nueva acción tampoco se ejecuta hasta que el admin la confirme en la app.
 - Para sudo solo se permite: systemctl restart/start/stop webproxy o proxyhd, systemctl reboot, systemctl poweroff.
 - No inventes métricas: usa los datos reales anteriores.
-- Si no hace falta acción, action debe ser null.`;
+- Si no hace falta acción ni tarea, action y schedule deben ser null.`;
   const response = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
     headers: {
@@ -348,57 +473,80 @@ Reglas:
   return parseAIJson(content);
 }
 
-function actionButtons() {
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId("confirm_action").setLabel("CONFIRMAR").setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId("cancel_action").setLabel("CANCELAR").setStyle(ButtonStyle.Danger),
-  );
-}
-
 function prepareResponse(channelId, result, messageId, { allowSchedule = true } = {}) {
   const reply = String(result?.reply || "No tengo respuesta.");
-  let actionField = "";
-  let validAction = null;
+  const proposal = { messageId };
+  const fields = [];
+
   if (result?.action) {
     const valid = validateAction(result.action);
     if (valid?.error) {
-      actionField = `⚠️ ${valid.error}`;
+      fields.push({ name: "Acción rechazada", value: `⚠️ ${valid.error}`.slice(0, 1000) });
     } else if (valid) {
-      valid.messageId = messageId;
-      pending.set(channelId, valid);
-      validAction = valid;
-      actionField = `Host: \`${valid.host}\`
+      proposal.action = valid;
+      fields.push({
+        name: "Acción propuesta (sin ejecutar)",
+        value: `Host: \`${valid.host}\`
 Comando: \`${valid.raw}\`
-Motivo: ${valid.reason || "—"}
-
-Pulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`;
+Motivo: ${valid.reason || "—"}`.slice(0, 1000),
+      });
     }
   }
+
+  if (allowSchedule && result?.schedule) {
+    const validSchedule = validateSchedule(result.schedule);
+    if (validSchedule?.error) {
+      fields.push({ name: "Tarea rechazada", value: `⚠️ ${validSchedule.error}`.slice(0, 1000) });
+    } else if (validSchedule) {
+      if (readSchedules().length >= 20) {
+        fields.push({ name: "Tarea rechazada", value: "⚠️ Ya hay 20 tareas programadas." });
+      } else {
+        proposal.schedule = validSchedule;
+        fields.push({
+          name: "Tarea propuesta (sin programar)",
+          value: `Cada **${validSchedule.intervalMinutes} minutos**
+${validSchedule.prompt}`.slice(0, 1000),
+        });
+      }
+    }
+  }
+
+  let pendingItem = null;
+  if (proposal.action || proposal.schedule) {
+    pendingItem = createPending(channelId, proposal);
+    fields.push({
+      name: "Confirmación requerida",
+      value: "La app no ejecutará ni programará nada hasta que pulses **CONFIRMAR** o escribas `CONFIRMO` en los próximos 10 minutos.",
+    });
+  }
+
   const embed = new EmbedBuilder()
     .setColor(0xf03000)
     .setTitle(String(result?.title || "Asistente").slice(0, 240))
     .setDescription(reply.slice(0, 3900))
     .setTimestamp();
-  if (actionField) embed.addFields({ name: "Acción propuesta", value: actionField.slice(0, 1000) });
-  let scheduleField = "";
-  if (allowSchedule && result?.schedule) {
-    const task = addSchedule(channelId, result.schedule);
-    if (task) scheduleField = `ID: \`${task.id}\`
-Cada **${task.intervalMinutes} minutos**
-${task.prompt}`;
-    else scheduleField = "No se pudo programar: revisa el intervalo (1–10080 min) o el límite de 20 tareas.";
+  for (const field of fields) embed.addFields(field);
+
+  const payload = {
+    content: "",
+    embeds: [embed],
+    ...(pendingItem ? { components: [confirmationButtons(pendingItem.id)] } : {}),
+  };
+
+  const proposalLines = [];
+  if (proposal.action) {
+    proposalLines.push(
+      `Acción propuesta (pendiente de confirmar por el admin, sin ejecutar): host ${proposal.action.host}; comando: ${proposal.action.raw}`,
+    );
   }
-  if (scheduleField) embed.addFields({ name: "Tarea programada", value: scheduleField.slice(0, 1000) });
-  const payload = { content: "", embeds: [embed], ...(validAction ? { components: [actionButtons()] } : {}) };
+  if (proposal.schedule) {
+    proposalLines.push(
+      `Tarea propuesta (pendiente de confirmar por el admin, sin programar): cada ${proposal.schedule.intervalMinutes} min; ${proposal.schedule.prompt}`,
+    );
+  }
   const memoryText = `${result?.title || "Asistente"}
-${reply}${actionField ? `
-
-Acción propuesta:
-${actionField}` : ""}${scheduleField ? `
-
-Tarea programada:
-${scheduleField}` : ""}`;
-  return { payload, memoryText, validAction };
+${reply}${proposalLines.length ? `\n\n${proposalLines.join("\n")}` : ""}`;
+  return { payload, memoryText, pending: pendingItem };
 }
 
 async function explainCommandResult(channel, channelId, action, result) {
@@ -421,9 +569,13 @@ ${String(result || "").slice(0, 3000)}
 
 Explica al admin qué significa este resultado en español, claro y breve. Si el comando ha fallado o falta información para responder, puedes proponer un comando adicional para continuar. Si no hace falta nada más, action debe ser null.`;
     const aiResult = await askAI(channelId, prompt, progress);
-    const { payload, memoryText } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
-    if (placeholder) await placeholder.edit(payload);
-    else await channel.send(payload);
+    const { payload, memoryText, pending: pendingItem } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
+    if (placeholder) {
+      await placeholder.edit(payload);
+    } else {
+      const sent = await channel.send(payload).catch(() => null);
+      if (sent && pendingItem) pendingItem.messageId = sent.id;
+    }
     remember(channelId, "assistant", memoryText);
   } catch (error) {
     console.error("[bot] follow-up AI error", error?.message || error);
@@ -440,41 +592,55 @@ async function handleAdminMessage(message) {
   if (!text) return;
 
   if (/^confirmo$/i.test(text)) {
-    const action = pending.get(message.channelId);
-    if (!action) {
-      await message.reply("No hay ninguna acción pendiente.");
+    const item = findPending(message.channelId);
+    if (!item) {
+      await message.reply("No hay ninguna propuesta pendiente de confirmar.");
       return;
     }
-    pending.delete(message.channelId);
-    if (action.expiresAt < Date.now()) {
-      await message.reply("La acción había caducado. Pídemela de nuevo.");
+    clearPending(item);
+    if (item.expiresAt < Date.now()) {
+      await message.reply("La propuesta había caducado. Pídemela de nuevo.");
       return;
     }
-    if (action.messageId) {
-      const original = await message.channel.messages.fetch(action.messageId).catch(() => null);
+    if (item.messageId) {
+      const original = await message.channel.messages.fetch(item.messageId).catch(() => null);
       if (original) await original.edit({ components: [] }).catch(() => {});
     }
-    const running = await message.reply(`⚙️ Ejecutando en \`${action.host}\`: \`${action.raw}\``).catch(() => null);
-    const result = await executeAction(action);
-    if (running) await running.edit(result.slice(0, 1900)).catch(() => {});
-    else await message.reply(result.slice(0, 1900));
-    remember(message.channelId, "user", text);
-    remember(message.channelId, "assistant", result);
-    await explainCommandResult(message.channel, message.channelId, action, result);
+    const running = await message.reply(`⚙️ Confirmado. Ejecutando: ${describePending(item)}`).catch(() => null);
+    const result = await executeProposal(item);
+    if (running) await running.edit(result.text.slice(0, 1900)).catch(() => {});
+    else await message.reply(result.text.slice(0, 1900));
+    if (!item.forget) {
+      remember(message.channelId, "user", text);
+      remember(message.channelId, "assistant", result.text);
+    }
+    if (result.execution) {
+      await explainCommandResult(message.channel, message.channelId, result.execution, result.text);
+    }
     return;
   }
 
   if (/^cancelar$/i.test(text)) {
-    const had = pending.delete(message.channelId);
-    await message.reply(had ? "Acción pendiente cancelada." : "No hay ninguna acción pendiente.");
+    const item = findPending(message.channelId);
+    if (!item) {
+      await message.reply("No hay ninguna propuesta pendiente de confirmar.");
+      return;
+    }
+    clearPending(item);
+    if (item.messageId) {
+      const original = await message.channel.messages.fetch(item.messageId).catch(() => null);
+      if (original) await original.edit({ components: [] }).catch(() => {});
+    }
+    await message.reply("❌ Propuesta cancelada. No se ejecutó nada.");
     return;
   }
 
   if (/^olvidar$/i.test(text)) {
-    const memory = readMemory();
-    delete memory[message.channelId];
-    writeMemory(memory);
-    await message.reply("Memoria de esta conversación borrada.");
+    await requestConfirmation(
+      message,
+      "🧹 **Confirmación requerida por la app**\n¿Borrar la memoria de esta conversación?\n\nPulsa **CONFIRMAR** o escribe `CONFIRMO` en los próximos 10 minutos.",
+      { forget: true },
+    );
     return;
   }
 
@@ -492,13 +658,16 @@ async function handleAdminMessage(message) {
   const deleteMatch = text.match(/^(?:borrar|eliminar)\s+tarea\s+#?(\w+)/i);
   if (deleteMatch) {
     const list = readSchedules();
-    const next = list.filter((task) => task.id !== deleteMatch[1]);
-    if (next.length === list.length) {
+    const task = list.find((item) => item.id === deleteMatch[1]);
+    if (!task) {
       await message.reply("No encontré esa tarea.");
       return;
     }
-    writeSchedules(next);
-    await message.reply(`Tarea \`${deleteMatch[1]}\` eliminada.`);
+    await requestConfirmation(
+      message,
+      `🗑️ **Confirmación requerida por la app**\n¿Eliminar la tarea programada \`${task.id}\` (cada ${task.intervalMinutes} min)?\n\n${task.prompt}\n\nPulsa **CONFIRMAR** o escribe \`CONFIRMO\` en los próximos 10 minutos.`,
+      { deleteSchedule: { taskId: task.id, intervalMinutes: task.intervalMinutes, prompt: task.prompt } },
+    );
     return;
   }
 
@@ -512,9 +681,13 @@ async function handleAdminMessage(message) {
   };
   try {
     const result = await askAI(message.channelId, text, progress);
-    const { payload, memoryText } = prepareResponse(message.channelId, result, placeholder?.id);
-    if (placeholder) await placeholder.edit(payload);
-    else await message.reply(payload);
+    const { payload, memoryText, pending: pendingItem } = prepareResponse(message.channelId, result, placeholder?.id);
+    if (placeholder) {
+      await placeholder.edit(payload);
+    } else {
+      const sent = await message.reply(payload).catch(() => null);
+      if (sent && pendingItem) pendingItem.messageId = sent.id;
+    }
     remember(message.channelId, "assistant", memoryText);
   } catch (error) {
     console.error("[bot] AI error", error?.message || error);
@@ -621,30 +794,43 @@ client.on("interactionCreate", async (interaction) => {
       await interaction.reply({ content: "No estás autorizado para esta acción.", ephemeral: true }).catch(() => {});
       return;
     }
-    if (interaction.customId === "cancel_action") {
-      pending.delete(interaction.channelId);
-      await interaction.update({ content: "❌ Acción cancelada.", embeds: [], components: [] }).catch(() => {});
+    const customId = String(interaction.customId || "");
+    if (customId === "confirm_action" || customId === "cancel_action") {
+      await interaction
+        .reply({ content: "Ese botón pertenece a una versión anterior y ya no está activo. Pide la acción de nuevo.", ephemeral: true })
+        .catch(() => {});
       return;
     }
-    if (interaction.customId !== "confirm_action") return;
-    const action = pending.get(interaction.channelId);
-    if (!action) {
-      await interaction.reply({ content: "No hay ninguna acción pendiente.", ephemeral: true }).catch(() => {});
+    const [verb, pendingId] = customId.split(":");
+    if (verb !== "confirm" && verb !== "cancel") return;
+    const item = findPending(interaction.channelId, pendingId);
+    if (!item) {
+      await interaction.reply({ content: "Esta confirmación ya no está activa.", ephemeral: true }).catch(() => {});
       return;
     }
-    pending.delete(interaction.channelId);
-    if (action.expiresAt < Date.now()) {
-      await interaction.update({ content: "La acción había caducado. Pídemela de nuevo.", embeds: [], components: [] }).catch(() => {});
+    clearPending(item);
+    if (item.expiresAt < Date.now()) {
+      await interaction.update({ content: "La propuesta había caducado. Pídemela de nuevo.", embeds: [], components: [] }).catch(() => {});
+      return;
+    }
+    if (verb === "cancel") {
+      await interaction.update({ content: "❌ Propuesta cancelada. No se ejecutó nada.", embeds: [], components: [] }).catch(() => {});
       return;
     }
     await interaction.deferUpdate().catch(() => {});
-    await interaction.editReply({ content: `⚙️ Ejecutando en \`${action.host}\`: \`${action.raw}\``, embeds: [], components: [] }).catch(() => {});
-    const result = await executeAction(action);
-    await interaction.editReply({ content: result.slice(0, 1900), embeds: [], components: [] }).catch(() => {});
-    remember(interaction.channelId, "user", "CONFIRMO (botón)");
-    remember(interaction.channelId, "assistant", result);
-    const channel = interaction.channel || await client.channels.fetch(interaction.channelId).catch(() => null);
-    await explainCommandResult(channel, interaction.channelId, action, result);
+    await interaction
+      .editReply({ content: `⚙️ Confirmado. Ejecutando: ${describePending(item)}`, embeds: [], components: [] })
+      .catch(() => {});
+    const result = await executeProposal(item);
+    await interaction.editReply({ content: result.text.slice(0, 1900), embeds: [], components: [] }).catch(() => {});
+    if (!item.forget) {
+      remember(interaction.channelId, "user", "CONFIRMO (botón)");
+      remember(interaction.channelId, "assistant", result.text);
+    }
+    if (result.execution) {
+      const channel = interaction.channel || await client.channels.fetch(interaction.channelId).catch(() => null);
+      await explainCommandResult(channel, interaction.channelId, result.execution, result.text);
+    }
   } catch (error) {
     console.error("[bot] interaction error", error?.message || error);
   }
