@@ -114,6 +114,7 @@
 	function activate(media) {
 		if (!(media instanceof HTMLMediaElement)) return;
 		const info = infoFor(media);
+		if (media.tagName === "VIDEO" && info.generic) return;
 		current = media;
 		lastLine = "";
 		lastTrail = "";
