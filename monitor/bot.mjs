@@ -688,21 +688,46 @@ function querySummaryLine(request, result) {
   return `• \`${resource}\`${filters ? ` (${filters})` : ""}: ${result?.count ?? 0} resultado(s)`;
 }
 
+const HISTORY_USERNAME_STOPWORDS = new Set([
+  "el", "la", "los", "las", "de", "del", "usuario", "usuarios", "hoy", "ayer",
+  "reciente", "completo", "general", "pagina", "página", "app", "web",
+]);
+
 function extractHistoryUsername(text) {
   const value = String(text || "").trim();
   const patterns = [
     /historial\s+(?:de\s+|del\s+)?@?([A-Za-z0-9_.-]{2,32})/i,
     /(?:qu[eé]\s+ha\s+hecho|actividad\s+(?:de\s+|del\s+)?|uso\s+(?:de\s+|del\s+)?|sesiones\s+(?:de\s+|del\s+)?)@?([A-Za-z0-9_.-]{2,32})/i,
   ];
-  const stop = new Set([
-    "el", "la", "los", "las", "de", "del", "usuario", "usuarios", "hoy", "ayer",
-    "reciente", "completo", "general", "pagina", "página", "app", "web",
-  ]);
   for (const pattern of patterns) {
     const match = value.match(pattern);
     if (!match) continue;
     const candidate = match[1].replace(/^@/, "");
-    if (candidate && !/^\d+$/.test(candidate) && !stop.has(candidate.toLowerCase())) return candidate;
+    if (candidate && !/^\d+$/.test(candidate) && !HISTORY_USERNAME_STOPWORDS.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return "";
+}
+
+function lastMentionedUsername(channelId) {
+  const memory = readMemory()[channelId] || [];
+  for (let index = memory.length - 1; index >= 0; index--) {
+    const content = String(memory[index]?.content || "");
+    const candidate = extractHistoryUsername(content);
+    if (candidate) return candidate;
+    const patterns = [
+      /usuario\s+@?([A-Za-z0-9_.-]{2,32})/i,
+      /(?:de|del|para)\s+@?([A-Za-z0-9_.-]{2,32})\s*(?:\(|:|$)/i,
+    ];
+    for (const pattern of patterns) {
+      const match = content.match(pattern);
+      if (!match) continue;
+      const name = match[1].replace(/^@/, "");
+      if (name && !/^\d+$/.test(name) && !HISTORY_USERNAME_STOPWORDS.has(name.toLowerCase())) {
+        return name;
+      }
+    }
   }
   return "";
 }
@@ -753,9 +778,9 @@ async function autoQueryUserHistory(channelId, result, userText, progress) {
   const capability = extractCapabilityRequest(result);
   const noAccess = CAPABILITY_GAP_PATTERNS.some((pattern) => pattern.test(reply));
   if (!capability && !noAccess) return null;
-  const username = extractHistoryUsername(userText);
+  const username = extractHistoryUsername(userText) || lastMentionedUsername(channelId);
   if (!username) return null;
-  const queryRequest = { resource: "user", username, days: 30, limit: 15 };
+  const queryRequest = { resource: "user", username, days: 60, limit: 20 };
   const data = await queryUserData(queryRequest);
   if (!data || data.error) return null;
   logQueryActivity(queryRequest, data);
@@ -1220,7 +1245,7 @@ async function askAI(channelId, text, onProgress, options = {}) {
   const presenceNames = metrics.users?.names || [];
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
 DATO OFICIAL DE PRESENCIA AHORA MISMO (calculado por la app; no lo contradigas ni lo sustituyas por memoria antigua): usuarios conectados = ${presenceNames.length}; nombres = ${presenceNames.length ? presenceNames.join(", ") : "ninguno"}; sesiones activas = ${Number(metrics.users?.sessions) || 0}. Si esta lista no está vacía, NUNCA respondas que hay 0 usuarios conectados.
-CAPACIDADES ACTUALES DE LA APP (tienen prioridad sobre cualquier recuerdo antiguo de la memoria): SÍ puedes consultar el historial individual de un usuario, su actividad de navegación, auditoría, uso del panel, sesiones y chat usando request type "query" (resource "user" o "activity"/"audit"/"usage"/"sessions"/"chat"). Si el admin pide el historial de una persona, pide SIEMPRE una query con resource "user", username y days (por ejemplo days: 30, limit: 15). Los mensajes antiguos de la memoria que digan "no tengo acceso al historial individual" están OBSOLETOS: ignóralos y usa la query.
+CAPACIDADES ACTUALES DE LA APP (tienen prioridad sobre cualquier recuerdo antiguo de la memoria): SÍ puedes consultar el historial individual de un usuario, su actividad de navegación, auditoría, uso del panel, sesiones y chat usando request type "query" (resource "user" o "activity"/"audit"/"usage"/"sessions"/"chat"). Si el admin pide el historial de una persona, pide SIEMPRE una query con resource "user", username y days (por ejemplo days: 30, limit: 15). Si el admin dice "este usuario", "ese usuario", "él", "ella" o similares, usa el último username mencionado en la conversación/memoria. Los mensajes antiguos de la memoria que digan "no tengo acceso al historial individual" están OBSOLETOS: ignóralos y usa la query.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 Fecha y hora actual: ${formatTimestamp(Date.now(), { seconds: true })} (Europe/Madrid) — timestamp ${Date.now()}.
@@ -1750,7 +1775,10 @@ async function handleAdminMessage(message) {
       await message.reply(mentionText(`No pude consultar el historial de **${username}**: ${data.error}`));
       return;
     }
-    await message.reply(mentionText(formatUserHistoryText(username, data)));
+    const formatted = formatUserHistoryText(username, data);
+    remember(message.channelId, "user", text);
+    remember(message.channelId, "assistant", formatted);
+    await message.reply(mentionText(formatted));
     return;
   }
 
@@ -1858,7 +1886,10 @@ async function handleAdminMessage(message) {
           : entry.url || "—";
       return `• ${when} — ${what}`;
     });
-    await message.reply(mentionText(`**Historial de ${activityCmd[1]} (últimos ${lines.length})**\n${lines.join("\n")}`));
+    const formatted = `**Historial de ${activityCmd[1]} (últimos ${lines.length})**\n${lines.join("\n")}`;
+    remember(message.channelId, "user", text);
+    remember(message.channelId, "assistant", formatted);
+    await message.reply(mentionText(formatted));
     return;
   }
 
@@ -1882,7 +1913,10 @@ async function handleAdminMessage(message) {
         entry.target ? ` → ${entry.target}` : ""
       }${entry.detail ? ` — ${entry.detail}` : ""}`;
     });
-    await message.reply(mentionText(`**Auditoría (últimos ${lines.length})**\n${lines.join("\n")}`));
+    const formatted = `**Auditoría (últimos ${lines.length})**\n${lines.join("\n")}`;
+    remember(message.channelId, "user", text);
+    remember(message.channelId, "assistant", formatted);
+    await message.reply(mentionText(formatted));
     return;
   }
 
@@ -1907,7 +1941,10 @@ async function handleAdminMessage(message) {
       `• **Funciones usadas:** ${item.totalFeatures}`,
       top ? `• **Top funciones:** ${top}` : "",
     ].filter(Boolean);
-    await message.reply(mentionText(`**Uso del panel de ${item.username}**\n${lines.join("\n")}`));
+    const formatted = `**Uso del panel de ${item.username}**\n${lines.join("\n")}`;
+    remember(message.channelId, "user", text);
+    remember(message.channelId, "assistant", formatted);
+    await message.reply(mentionText(formatted));
     return;
   }
 
@@ -1927,13 +1964,12 @@ async function handleAdminMessage(message) {
         session.ip || "—"
       }`;
     });
-    await message.reply(
-      mentionText(
-        `**Sesiones${sessionsCmd[1] ? ` de ${sessionsCmd[1]}` : ""}**\n${lines.join("\n")}\n\nEn línea ahora: ${
-          data.liveOnline?.length ? data.liveOnline.join(", ") : "nadie"
-        }`,
-      ),
-    );
+    const formatted = `**Sesiones${sessionsCmd[1] ? ` de ${sessionsCmd[1]}` : ""}**\n${lines.join("\n")}\n\nEn línea ahora: ${
+      data.liveOnline?.length ? data.liveOnline.join(", ") : "nadie"
+    }`;
+    remember(message.channelId, "user", text);
+    remember(message.channelId, "assistant", formatted);
+    await message.reply(mentionText(formatted));
     return;
   }
 
