@@ -38,6 +38,17 @@ if (!TOKEN || !CHANNEL_ID || !ADMIN_ID) {
   process.exit(1);
 }
 
+const ADMIN_MENTION = `<@${ADMIN_ID}>`;
+function mentionText(content = "") {
+  const text = String(content || "").trim();
+  if (text.includes(ADMIN_MENTION) || text.includes(`<@!${ADMIN_ID}>`)) return text.slice(0, 1900);
+  return (text ? `${ADMIN_MENTION} ${text}` : ADMIN_MENTION).slice(0, 1900);
+}
+function withMention(payload) {
+  if (typeof payload === "string") return mentionText(payload);
+  return { ...(payload || {}), content: mentionText(payload?.content) };
+}
+
 const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.DirectMessages],
   partials: [Partials.Channel],
@@ -249,7 +260,7 @@ function confirmationButtons(pendingId) {
 async function requestConfirmation(message, text, proposal) {
   const item = createPending(message.channelId, proposal);
   const sent = await message
-    .reply({ content: text.slice(0, 1900), components: [confirmationButtons(item.id)] })
+    .reply(withMention({ content: text, components: [confirmationButtons(item.id)] }))
     .catch(() => null);
   if (sent) item.messageId = sent.id;
   return item;
@@ -551,14 +562,14 @@ ${reply}${proposalLines.length ? `\n\n${proposalLines.join("\n")}` : ""}`;
 
 async function explainCommandResult(channel, channelId, action, result) {
   if (!channel) return;
-  const placeholder = await channel.send("🧠 Explicando el resultado…").catch(() => null);
+  const placeholder = await channel.send(mentionText("🧠 Explicando el resultado…")).catch(() => null);
   const sendTyping = () => {
     if (typeof channel.sendTyping === "function") channel.sendTyping().catch(() => {});
   };
   sendTyping();
   const typingTimer = setInterval(sendTyping, 7000);
   const progress = async (state) => {
-    if (placeholder) await placeholder.edit({ content: state }).catch(() => {});
+    if (placeholder) await placeholder.edit({ content: mentionText(state) }).catch(() => {});
   };
   try {
     const prompt = `[RESULTADO DE COMANDO EJECUTADO]
@@ -571,15 +582,15 @@ Explica al admin qué significa este resultado en español, claro y breve. Si el
     const aiResult = await askAI(channelId, prompt, progress);
     const { payload, memoryText, pending: pendingItem } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
     if (placeholder) {
-      await placeholder.edit(payload);
+      await placeholder.edit(withMention(payload));
     } else {
-      const sent = await channel.send(payload).catch(() => null);
+      const sent = await channel.send(withMention(payload)).catch(() => null);
       if (sent && pendingItem) pendingItem.messageId = sent.id;
     }
     remember(channelId, "assistant", memoryText);
   } catch (error) {
     console.error("[bot] follow-up AI error", error?.message || error);
-    const content = `No pude pedir explicación a la IA: ${redact(error?.message || error)}`.slice(0, 1900);
+    const content = mentionText(`No pude pedir explicación a la IA: ${redact(error?.message || error)}`);
     if (placeholder) await placeholder.edit({ content }).catch(() => {});
     else await channel.send(content).catch(() => {});
   } finally {
@@ -594,22 +605,22 @@ async function handleAdminMessage(message) {
   if (/^confirmo$/i.test(text)) {
     const item = findPending(message.channelId);
     if (!item) {
-      await message.reply("No hay ninguna propuesta pendiente de confirmar.");
+      await message.reply(mentionText("No hay ninguna propuesta pendiente de confirmar."));
       return;
     }
     clearPending(item);
     if (item.expiresAt < Date.now()) {
-      await message.reply("La propuesta había caducado. Pídemela de nuevo.");
+      await message.reply(mentionText("La propuesta había caducado. Pídemela de nuevo."));
       return;
     }
     if (item.messageId) {
       const original = await message.channel.messages.fetch(item.messageId).catch(() => null);
       if (original) await original.edit({ components: [] }).catch(() => {});
     }
-    const running = await message.reply(`⚙️ Confirmado. Ejecutando: ${describePending(item)}`).catch(() => null);
+    const running = await message.reply(mentionText(`⚙️ Confirmado. Ejecutando: ${describePending(item)}`)).catch(() => null);
     const result = await executeProposal(item);
-    if (running) await running.edit(result.text.slice(0, 1900)).catch(() => {});
-    else await message.reply(result.text.slice(0, 1900));
+    if (running) await running.edit(mentionText(result.text)).catch(() => {});
+    else await message.reply(mentionText(result.text));
     if (!item.forget) {
       remember(message.channelId, "user", text);
       remember(message.channelId, "assistant", result.text);
@@ -623,7 +634,7 @@ async function handleAdminMessage(message) {
   if (/^cancelar$/i.test(text)) {
     const item = findPending(message.channelId);
     if (!item) {
-      await message.reply("No hay ninguna propuesta pendiente de confirmar.");
+      await message.reply(mentionText("No hay ninguna propuesta pendiente de confirmar."));
       return;
     }
     clearPending(item);
@@ -631,7 +642,7 @@ async function handleAdminMessage(message) {
       const original = await message.channel.messages.fetch(item.messageId).catch(() => null);
       if (original) await original.edit({ components: [] }).catch(() => {});
     }
-    await message.reply("❌ Propuesta cancelada. No se ejecutó nada.");
+    await message.reply(mentionText("❌ Propuesta cancelada. No se ejecutó nada."));
     return;
   }
 
@@ -647,11 +658,11 @@ async function handleAdminMessage(message) {
   if (/^tareas$/i.test(text)) {
     const list = readSchedules();
     if (!list.length) {
-      await message.reply("No hay tareas programadas.");
+      await message.reply(mentionText("No hay tareas programadas."));
       return;
     }
     const lines = list.map((task) => `• \`${task.id}\` — cada ${task.intervalMinutes} min — ${task.prompt}`);
-    await message.reply(`**Tareas programadas**\n${lines.join("\n")}`.slice(0, 1900));
+    await message.reply(mentionText(`**Tareas programadas**\n${lines.join("\n")}`));
     return;
   }
 
@@ -660,7 +671,7 @@ async function handleAdminMessage(message) {
     const list = readSchedules();
     const task = list.find((item) => item.id === deleteMatch[1]);
     if (!task) {
-      await message.reply("No encontré esa tarea.");
+      await message.reply(mentionText("No encontré esa tarea."));
       return;
     }
     await requestConfirmation(
@@ -675,23 +686,23 @@ async function handleAdminMessage(message) {
   await message.react("👀").catch(() => {});
   message.channel.sendTyping().catch(() => {});
   const typingTimer = setInterval(() => message.channel.sendTyping().catch(() => {}), 7000);
-  const placeholder = await message.reply("👀 Te he leído. Preparando consulta…").catch(() => null);
+  const placeholder = await message.reply(mentionText("👀 Te he leído. Preparando consulta…")).catch(() => null);
   const progress = async (state) => {
-    if (placeholder) await placeholder.edit(state).catch(() => {});
+    if (placeholder) await placeholder.edit({ content: mentionText(state) }).catch(() => {});
   };
   try {
     const result = await askAI(message.channelId, text, progress);
     const { payload, memoryText, pending: pendingItem } = prepareResponse(message.channelId, result, placeholder?.id);
     if (placeholder) {
-      await placeholder.edit(payload);
+      await placeholder.edit(withMention(payload));
     } else {
-      const sent = await message.reply(payload).catch(() => null);
+      const sent = await message.reply(withMention(payload)).catch(() => null);
       if (sent && pendingItem) pendingItem.messageId = sent.id;
     }
     remember(message.channelId, "assistant", memoryText);
   } catch (error) {
     console.error("[bot] AI error", error?.message || error);
-    const content = `Error consultando la IA: ${redact(error?.message || error)}`.slice(0, 1900);
+    const content = mentionText(`Error consultando la IA: ${redact(error?.message || error)}`);
     if (placeholder) await placeholder.edit({ content }).catch(() => {});
     else await message.reply(content).catch(() => {});
   } finally {
@@ -745,7 +756,7 @@ client.once("ready", async () => {
         topServer ? `**Servidor — más consumo:**\n${topServer}` : "",
         "Puedes responderme aquí para preguntar o pedir una acción.",
       ].filter(Boolean).join("\n\n");
-      await channel.send(detail.slice(0, 1900));
+      await channel.send(mentionText(detail));
     } catch (error) {
       console.error("[bot] alert check error", error?.message || error);
     }
@@ -766,15 +777,17 @@ client.once("ready", async () => {
         try {
           const target = await client.channels.fetch(task.channelId).catch(() => null);
           if (!target || !("send" in target)) return;
-          const placeholder = await target.send(`⏰ **Tarea programada \`${task.id}\`**\n${task.prompt}\n\n🔎 Consultando…`).catch(() => null);
+          const placeholder = await target
+            .send(mentionText(`⏰ **Tarea programada \`${task.id}\`**\n${task.prompt}\n\n🔎 Consultando…`))
+            .catch(() => null);
           const result = await askAI(task.channelId, `[TAREA PROGRAMADA] ${task.prompt}\nNo propongas acciones; solo informa del estado.`);
           const embed = new EmbedBuilder()
             .setColor(0xf03000)
             .setTitle(String(result?.title || `Tarea ${task.id}`).slice(0, 240))
             .setDescription(String(result?.reply || "Sin respuesta.").slice(0, 3900))
             .setTimestamp();
-          if (placeholder) await placeholder.edit({ content: "", embeds: [embed] }).catch(() => {});
-          else await target.send({ embeds: [embed] }).catch(() => {});
+          if (placeholder) await placeholder.edit(withMention({ content: "", embeds: [embed] })).catch(() => {});
+          else await target.send(withMention({ embeds: [embed] })).catch(() => {});
         } catch (error) {
           console.error("[bot] scheduled task error", task.id, error?.message || error);
         } finally {
@@ -810,19 +823,25 @@ client.on("interactionCreate", async (interaction) => {
     }
     clearPending(item);
     if (item.expiresAt < Date.now()) {
-      await interaction.update({ content: "La propuesta había caducado. Pídemela de nuevo.", embeds: [], components: [] }).catch(() => {});
+      await interaction
+        .update({ content: mentionText("La propuesta había caducado. Pídemela de nuevo."), embeds: [], components: [] })
+        .catch(() => {});
       return;
     }
     if (verb === "cancel") {
-      await interaction.update({ content: "❌ Propuesta cancelada. No se ejecutó nada.", embeds: [], components: [] }).catch(() => {});
+      await interaction
+        .update({ content: mentionText("❌ Propuesta cancelada. No se ejecutó nada."), embeds: [], components: [] })
+        .catch(() => {});
       return;
     }
     await interaction.deferUpdate().catch(() => {});
     await interaction
-      .editReply({ content: `⚙️ Confirmado. Ejecutando: ${describePending(item)}`, embeds: [], components: [] })
+      .editReply({ content: mentionText(`⚙️ Confirmado. Ejecutando: ${describePending(item)}`), embeds: [], components: [] })
       .catch(() => {});
     const result = await executeProposal(item);
-    await interaction.editReply({ content: result.text.slice(0, 1900), embeds: [], components: [] }).catch(() => {});
+    await interaction
+      .editReply({ content: mentionText(result.text), embeds: [], components: [] })
+      .catch(() => {});
     if (!item.forget) {
       remember(interaction.channelId, "user", "CONFIRMO (botón)");
       remember(interaction.channelId, "assistant", result.text);
