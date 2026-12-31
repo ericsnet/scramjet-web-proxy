@@ -646,6 +646,7 @@ function metricsSummary(metrics) {
   return {
     at: metrics.at,
     onlineUsers: metrics.users?.count || 0,
+    onlineNames: metrics.users?.names || [],
     activeSessions: metrics.users?.sessions || 0,
     app: metrics.app || null,
     pi: host(metrics.pi, "pi"),
@@ -898,7 +899,9 @@ async function askAI(channelId, text, onProgress, options = {}) {
   if (onProgress) await onProgress("🧠 Analizando los datos y preparando la respuesta…");
   const memory = readMemory()[channelId] || [];
   const history = memory.slice(-20).map((item) => ({ role: item.role === "assistant" ? "assistant" : "user", content: item.content }));
+  const presenceNames = metrics.users?.names || [];
   const system = `Eres el asistente de administración de una Raspberry Pi (web-proxy) y un servidor 192.168.1.250 (ProxyHD). Responde en español, claro y breve, con Markdown de Discord bonito: usa **negritas**, listas con • y secciones cortas. No uses tablas.
+DATO OFICIAL DE PRESENCIA AHORA MISMO (calculado por la app; no lo contradigas ni lo sustituyas por memoria antigua): usuarios conectados = ${presenceNames.length}; nombres = ${presenceNames.length ? presenceNames.join(", ") : "ninguno"}; sesiones activas = ${Number(metrics.users?.sessions) || 0}. Si esta lista no está vacía, NUNCA respondas que hay 0 usuarios conectados.
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 Fecha y hora actual: ${formatTimestamp(Date.now(), { seconds: true })} (Europe/Madrid) — timestamp ${Date.now()}.
@@ -906,7 +909,7 @@ Tareas y recordatorios actuales de la app (JSON):
 ${JSON.stringify(tasksContextSummary())}
 Si serverOnline es false, dilo claramente: el servidor 192.168.1.250 está apagado o no responde por SSH, y no inventes sus métricas.
 Datos de la app web (app):
-- app.users.total = usuarios registrados; app.users.onlineNow y app.users.onlineNames = usuarios conectados AHORA MISMO según la presencia en vivo real de la app (incluye pestañas abiertas con SSE, no solo actividad reciente). app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
+- app.users.total = usuarios registrados; app.users.onlineNow y app.users.onlineNames = usuarios conectados AHORA MISMO según la presencia en vivo real de la app (incluye pestañas abiertas con SSE, ProxyHD y actividad reciente). Usa también onlineUsers/onlineNames/activeSessions de este prompt como dato oficial. app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
 - app.traffic.avgPanelActionsPerDay y avgPanelActionsLast7Days = media de acciones del panel por día (usage.json).
 - app.traffic.avgActivityEntriesPerDay = media de entradas de actividad por día (activity.json).
 - app.traffic.peakPanelActionDays = días con más acciones del panel.

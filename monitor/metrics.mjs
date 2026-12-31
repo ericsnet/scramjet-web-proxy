@@ -87,46 +87,56 @@ function topN(list, score, n = 5) {
 let appCache = { at: 0, data: null };
 let appFailureAt = 0;
 let livePresenceCache = { at: 0, data: null };
+let livePresenceInflight = null;
+
+async function fetchLivePresence() {
+  const now = Date.now();
+  if (livePresenceCache.data && now - livePresenceCache.at < 5000) return livePresenceCache.data;
+  if (livePresenceInflight) return livePresenceInflight;
+  livePresenceInflight = (async () => {
+    try {
+      const secret = fs.readFileSync(INTERNAL_SECRET_FILE, "utf8").trim();
+      if (!secret) throw new Error("sin secreto interno");
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      let response;
+      try {
+        response = await fetch(`${APP_BASE_URL}/api/internal/presence`, {
+          headers: {
+            Accept: "application/json",
+            "x-webproxy-internal-token": secret,
+          },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const names = Array.isArray(data?.onlineUsers)
+        ? data.onlineUsers.map((name) => String(name)).filter(Boolean).slice(0, 50)
+        : [];
+      const presence = {
+        available: true,
+        at: String(data?.generatedAt || new Date().toISOString()),
+        names,
+        count: Number(data?.onlineCount) || names.length,
+        sessions: Number(data?.activeSessions) || 0,
+      };
+      livePresenceCache = { at: now, data: presence };
+      return presence;
+    } catch {
+      livePresenceCache = { at: now, data: null };
+      return { available: false, at: new Date().toISOString(), names: [], count: 0, sessions: 0 };
+    } finally {
+      livePresenceInflight = null;
+    }
+  })();
+  return livePresenceInflight;
+}
 
 async function getLivePresence() {
-	const now = Date.now();
-	if (livePresenceCache.data && now - livePresenceCache.at < 5000) return livePresenceCache.data;
-	try {
-		const secret = fs.readFileSync(INTERNAL_SECRET_FILE, "utf8").trim();
-		if (!secret) throw new Error("sin secreto interno");
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), 2000);
-		let response;
-		try {
-			response = await fetch(`${APP_BASE_URL}/api/internal/presence`, {
-				headers: {
-					Accept: "application/json",
-					"x-webproxy-internal-token": secret,
-				},
-				signal: controller.signal,
-			});
-		} finally {
-			clearTimeout(timer);
-		}
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const data = await response.json();
-		const names = Array.isArray(data?.onlineUsers)
-			? data.onlineUsers.map((name) => String(name)).filter(Boolean).slice(0, 50)
-			: [];
-		const presence = {
-			available: true,
-			at: String(data?.generatedAt || new Date().toISOString()),
-			names,
-			count: Number(data?.onlineCount) || names.length,
-			sessions: Number(data?.activeSessions) || 0,
-		};
-		livePresenceCache = { at: now, data: presence };
-		return presence;
-	} catch {
-		const unavailable = { available: false, at: new Date().toISOString(), names: [], count: 0, sessions: 0 };
-		livePresenceCache = { at: now, data: null };
-		return unavailable;
-	}
+  return fetchLivePresence();
 }
 
 export async function getAppSummary() {
@@ -357,10 +367,9 @@ async function collectServices(host) {
 }
 
 export async function getAllMetrics() {
-  const [users, appRaw, live, localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
+  const [users, appRaw, localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
     getOnlineUsers(),
     getAppSummary().catch(() => ({ available: false })),
-    getLivePresence(),
     collectLocalText().catch(() => ""),
     collectRemoteText().catch(() => ""),
     collectServices("pi"),
@@ -369,14 +378,14 @@ export async function getAllMetrics() {
     collectTop("server"),
   ]);
   let app = appRaw;
-  if (live.available && app && typeof app === "object") {
+  if (users && app && typeof app === "object") {
     app = {
       ...app,
       users: {
         ...(app.users || {}),
-        onlineNow: live.count,
-        onlineNames: live.names.slice(0, 10),
-        activeSessions: live.sessions,
+        onlineNow: Number(users.count) || 0,
+        onlineNames: Array.isArray(users.names) ? users.names.slice(0, 10) : [],
+        activeSessions: Number(users.sessions) || 0,
       },
     };
   }
