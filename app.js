@@ -595,6 +595,44 @@ import {
 } from "./lyrics.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INTERNAL_API_SECRET_FILE = path.join(__dirname, "data", "internal-api-secret");
+
+function ensureInternalApiSecret() {
+	try {
+		const existing = fs.readFileSync(INTERNAL_API_SECRET_FILE, "utf8").trim();
+		if (existing.length >= 32) return existing;
+	} catch {}
+	try {
+		fs.mkdirSync(path.dirname(INTERNAL_API_SECRET_FILE), { recursive: true, mode: 0o700 });
+		const generated = crypto.randomBytes(32).toString("hex");
+		try {
+			fs.writeFileSync(INTERNAL_API_SECRET_FILE, `${generated}\n`, { mode: 0o600, flag: "wx" });
+			return generated;
+		} catch (error) {
+			if (error?.code !== "EEXIST") throw error;
+			return fs.readFileSync(INTERNAL_API_SECRET_FILE, "utf8").trim();
+		}
+	} catch (error) {
+		console.error("[internal] no se pudo preparar el secreto interno:", error?.message || error);
+		return "";
+	}
+}
+
+const INTERNAL_API_SECRET = ensureInternalApiSecret();
+
+function isInternalLoopback(req) {
+	const address = String(req.socket?.remoteAddress || "");
+	return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
+
+function isInternalAuthorized(req) {
+	const provided = String(req.get("x-webproxy-internal-token") || "");
+	if (!INTERNAL_API_SECRET || !provided) return false;
+	const expected = Buffer.from(INTERNAL_API_SECRET);
+	const actual = Buffer.from(provided);
+	return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
 const ANNOUNCEMENT_IMAGE_DIR = path.join(__dirname, "data", "announcement-images");
 const ANNOUNCEMENT_AUDIO_DIR = path.join(__dirname, "data", "announcement-audio");
 const ANNOUNCEMENT_IMAGE_TYPES = {
@@ -3148,6 +3186,30 @@ const ADMIN_OK = {
 /* --------------------------- rutas públicas --------------------------- */
 
 app.get("/healthz", (req, res) => res.type("text/plain").send("ok"));
+
+app.get("/api/internal/presence", (req, res) => {
+	res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+	if (!isInternalLoopback(req) || !isInternalAuthorized(req)) {
+		return res.status(403).json({ error: "forbidden" });
+	}
+	const onlineUsers = liveOnlineUsers();
+	const liveSessionIds = new Set();
+	for (const set of sessionStreams.values()) {
+		for (const entry of set) {
+			if (entry.sessionId) liveSessionIds.add(entry.sessionId);
+		}
+	}
+	let activeSessions = liveSessionIds.size;
+	for (const name of onlineUsers) {
+		if (!sessionStreams.has(String(name).toLowerCase())) activeSessions += 1;
+	}
+	res.json({
+		generatedAt: new Date().toISOString(),
+		onlineUsers,
+		onlineCount: onlineUsers.length,
+		activeSessions,
+	});
+});
 
 app.get("/robots.txt", (req, res) => {
 	res.type("text/plain").send("User-agent: *\nDisallow: /\n");

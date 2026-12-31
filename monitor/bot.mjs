@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
-import { getAllMetrics, runCommand } from "./metrics.mjs";
+import { getAllMetrics, queryUserData, runCommand } from "./metrics.mjs";
 
 function loadEnvFile(file) {
   try {
@@ -426,6 +426,106 @@ function scheduleSummaryLines(task) {
   return lines;
 }
 
+function tasksContextSummary() {
+  return readSchedules().slice(0, 30).map((task) => ({
+    id: task.id,
+    tipo: task.type === "reminder" ? "recordatorio" : "tarea",
+    estado:
+      task.enabled === false
+        ? task.type === "reminder"
+          ? "entregado"
+          : "detenida"
+        : "activa",
+    ...(task.type === "reminder" ? {} : { intervaloMin: task.intervalMinutes }),
+    proximaEjecucion: task.nextRunAt ? formatTimestamp(task.nextRunAt, { seconds: true }) : null,
+    prompt: task.prompt,
+    condition: task.condition || null,
+    stopWhen: task.stopWhen || null,
+  }));
+}
+
+function resolveTaskForDeletion(request = {}) {
+  const list = readSchedules();
+  const id = String(request.taskId || request.id || "").trim();
+  if (id) {
+    const task = list.find((item) => item.id.toLowerCase() === id.toLowerCase());
+    return task ? { task } : { error: `No encontré ninguna tarea o recordatorio con ID \`${id}\`.` };
+  }
+  const needle = String(request.task || request.prompt || request.name || request.search || "")
+    .trim()
+    .toLowerCase();
+  if (!needle) {
+    return { error: "Falta el taskId de la tarea o recordatorio que se quiere cancelar." };
+  }
+  const matches = list.filter(
+    (task) =>
+      String(task.id).toLowerCase() === needle ||
+      String(task.prompt || "").toLowerCase().includes(needle) ||
+      String(task.condition || "").toLowerCase().includes(needle),
+  );
+  if (!matches.length) {
+    return { error: `No encontré ninguna tarea o recordatorio que coincida con "${needle}".` };
+  }
+  if (matches.length > 1) {
+    return {
+      error: `Hay varias tareas que coinciden (${matches.map((task) => task.id).join(", ")}). Indica el ID.`,
+    };
+  }
+  return { task: matches[0] };
+}
+
+function extractQueryRequest(result) {
+  const request = result?.request;
+  if (!request || typeof request !== "object") return null;
+  const type = String(request.type || "").trim().toLowerCase();
+  const queryTypes = new Set([
+    "query",
+    "consulta",
+    "logs",
+    "log",
+    "history",
+    "historial",
+    "activity",
+    "actividad",
+    "audit",
+    "auditoria",
+    "usage",
+    "uso",
+    "sessions",
+    "sesiones",
+    "chat",
+    "user",
+    "usuario",
+  ]);
+  if (!queryTypes.has(type)) return null;
+  if (type === "query" || type === "consulta") return request;
+  return { ...request, resource: request.resource || type };
+}
+
+function querySummaryLine(request, result) {
+  const resource = String(result?.resource || request?.resource || "consulta");
+  if (result?.error) return `• \`${resource}\`: error — ${result.error}`;
+  if (resource === "user") {
+    return `• \`user\` (${request?.username || result?.username || "?"}): ${result?.activity?.length || 0} actividad, ${result?.audit?.length || 0} auditoría, ${result?.usage?.length || 0} uso, ${result?.sessions?.length || 0} sesiones`;
+  }
+  const filters = result?.filters
+    ? Object.entries(result.filters)
+        .filter(([, value]) => value !== null && value !== undefined && value !== "")
+        .map(([key, value]) => `${key}=${typeof value === "object" ? JSON.stringify(value) : value}`)
+        .join(", ")
+    : "";
+  return `• \`${resource}\`${filters ? ` (${filters})` : ""}: ${result?.count ?? 0} resultado(s)`;
+}
+
+function queryReceiptFromResults(queryLog) {
+  if (!queryLog.length) return null;
+  return appReceipt("Consulta realizada", {
+    done: `La app consultó logs/historial (${queryLog.length} consulta${queryLog.length === 1 ? "" : "s"}) para responder.`,
+    effect: "Solo lectura: no se ha cambiado nada.",
+    details: queryLog.map((entry) => querySummaryLine(entry.request, entry.result)),
+  });
+}
+
 function createPending(channelId, proposal = {}) {
   const id = `p${Date.now().toString(36)}${(++pendingSeq).toString(36)}`;
   const item = {
@@ -730,10 +830,10 @@ async function executeProposal(item) {
       const removed = list.find((task) => task.id === taskId);
       const isReminder = removed?.type === "reminder";
       writeSchedules(next);
-      parts.push(`${isReminder ? "🗑️ Recordatorio" : "🗑️ Tarea"} \`${taskId}\` eliminado.`);
+      parts.push(`${isReminder ? "🗑️ Recordatorio eliminado" : "🗑️ Tarea eliminada"}: \`${taskId}\`.`);
       done.push(`Eliminó ${isReminder ? "el recordatorio" : "la tarea programada"} \`${taskId}\`.`);
       effects.push(`Ya no se ${isReminder ? "enviará" : "ejecutará"} ninguna vez más.`);
-      details.push(`• **${isReminder ? "Recordatorio" : "Tarea"} eliminado:** \`${taskId}\``);
+      details.push(`• **${isReminder ? "Recordatorio eliminado" : "Tarea eliminada"}:** \`${taskId}\``);
       logActivity("tarea_eliminada", "hecho", `Eliminó ${isReminder ? "el recordatorio" : "la tarea"} ${taskId}`, {
         taskId,
         type: isReminder ? "reminder" : "schedule",
@@ -791,7 +891,8 @@ function parseAIJson(content) {
   return { title: "Asistente", reply: String(content || "No he podido generar una respuesta."), action: null };
 }
 
-async function askAI(channelId, text, onProgress) {
+async function askAI(channelId, text, onProgress, options = {}) {
+  const maxUserChars = Number(options.maxUserChars) > 0 ? Number(options.maxUserChars) : 2000;
   if (onProgress) await onProgress("🔎 Leyendo CPU, RAM, disco, usuarios y servicios de la Pi y del servidor…");
   const metrics = await getAllMetrics();
   if (onProgress) await onProgress("🧠 Analizando los datos y preparando la respuesta…");
@@ -801,9 +902,11 @@ async function askAI(channelId, text, onProgress) {
 Datos reales actuales del sistema:
 ${JSON.stringify(metricsSummary(metrics))}
 Fecha y hora actual: ${formatTimestamp(Date.now(), { seconds: true })} (Europe/Madrid) — timestamp ${Date.now()}.
+Tareas y recordatorios actuales de la app (JSON):
+${JSON.stringify(tasksContextSummary())}
 Si serverOnline es false, dilo claramente: el servidor 192.168.1.250 está apagado o no responde por SSH, y no inventes sus métricas.
 Datos de la app web (app):
-- app.users.total = usuarios registrados; app.users.onlineNow = usuarios con sesión activa reciente (últimos 5 min); app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
+- app.users.total = usuarios registrados; app.users.onlineNow y app.users.onlineNames = usuarios conectados AHORA MISMO según la presencia en vivo real de la app (incluye pestañas abiertas con SSE, no solo actividad reciente). app.users.activeUsageUsersLast7Days/Last30Days = usuarios con uso del panel en esos días.
 - app.traffic.avgPanelActionsPerDay y avgPanelActionsLast7Days = media de acciones del panel por día (usage.json).
 - app.traffic.avgActivityEntriesPerDay = media de entradas de actividad por día (activity.json).
 - app.traffic.peakPanelActionDays = días con más acciones del panel.
@@ -823,25 +926,38 @@ La petición puede ser una de estas (máximo UNA por respuesta):
 {"title":"Tarea propuesta","reply":"...","request":{"type":"schedule","intervalMinutes":5,"prompt":"qué debe mirar y qué debe responder","condition":null,"stopWhen":null}}
 - Recordatorio único:
 {"title":"Recordatorio propuesto","reply":"...","request":{"type":"reminder","delayMinutes":30,"text":"texto del recordatorio"}}
+- Cancelar/eliminar tarea o recordatorio:
+{"title":"Cancelar tarea","reply":"...","request":{"type":"delete_task","taskId":"tmybdbrks"}}
+- Consulta de logs/historial (solo lectura, no requiere confirmación):
+{"title":"Consulta propuesta","reply":"...","request":{"type":"query","resource":"activity|audit|usage|sessions|chat|user","username":null,"actor":null,"action":null,"target":null,"search":null,"channel":null,"minutes":null,"hours":null,"days":7,"limit":25}}
 - Sin operación: request debe ser null.
 Detalles:
 - condition (opcional): condición que debe cumplirse para que la tarea envíe aviso. Si es null, avisa siempre.
 - stopWhen (opcional): condición que, al cumplirse, detiene la tarea automáticamente. Si es null, no se detiene sola.
 - delayMinutes del recordatorio: minutos desde ahora (1 a 43200; calcula con la fecha/hora actual). El recordatorio se envía una sola vez.
 - El intervalo de tareas debe estar entre 1 y 10080 minutos. Las tareas programadas no ejecutan acciones: solo informan.
+- delete_task: usa el taskId exacto de la lista "Tareas y recordatorios actuales"; si no hay ID, puedes pasar task/search con texto del prompt, pero es preferible taskId. La app pedirá confirmación antes de borrar.
+- query: usa resource="activity" para historial de navegación/búsquedas/juegos (filtros username/search/minutes/hours/days/limit), resource="audit" para auditoría (actor/action/target/search/…), resource="usage" para uso del panel (username/days), resource="sessions" para sesiones (username), resource="chat" para mensajes (username/channel/search/…), resource="user" para resumen combinado de un username. Límite máximo 50 registros.
 Ejemplos:
 - “cada 5 minutos avísame si hay usuarios conectados y para cuando entre el primero”:
 {"type":"schedule","intervalMinutes":5,"prompt":"Comprueba si hay usuarios conectados e informa con nombre y hora","condition":"hay al menos un usuario conectado","stopWhen":"hay al menos un usuario conectado"}
 - “avísame del estado cada 10 minutos mientras no pase X”:
 {"type":"schedule","intervalMinutes":10,"prompt":"Informa del estado actual","condition":"X no ha pasado","stopWhen":"X ha pasado"}
+- “¿qué ha hecho Celaya hoy?”:
+{"type":"query","resource":"user","username":"Celaya","days":1,"limit":15}
+- “mira los últimos accesos fallidos”:
+{"type":"query","resource":"audit","action":"login.","days":2,"limit":25}
 Si el mensaje contiene [TAREA PROGRAMADA], devuelve SOLO JSON con esta forma:
 {"title":"título corto","reply":"respuesta en Markdown de Discord","notify":true,"stop":false,"request":null}
 - notify=false si hay “Condición para avisar” y NO se cumple (reply puede ser ""); notify=true si corresponde avisar o si no hay condición para avisar.
 - stop=true solo si hay “Condición para detener la tarea” y se cumple en esta ejecución; en ese caso notify debe ser true y reply debe avisar claramente de que la tarea se ha detenido por la condición.
 - Evalúa las condiciones con los datos reales actuales. No propongas peticiones nuevas.
+Si el mensaje contiene [RESULTADO DE CONSULTA DE LA APP], responde al admin usando esos datos reales (no inventes) y, si hace falta, puedes pedir otra consulta en request (máximo 2 consultas seguidas). No mezcles una consulta con una acción de cambio en la misma respuesta.
 Reglas:
 - Tu campo reply es solo análisis/consulta. No narres acciones, tareas, recordatorios, confirmaciones ni cambios: la app añade su propio bloque “Registro de la app” con lo que ha hecho o hará.
 - No digas que has ejecutado, programado, creado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
+- Para cancelar/eliminar una tarea o recordatorio usa siempre request type "delete_task" con su taskId; NUNCA digas que ya está cancelado/eliminado sin enviar esa petición. Si no estás seguro del ID, indica el ID de la lista actual.
+- Para consultar lo que hace la gente (historial, actividad, auditoría, uso, sesiones, chat) usa request type "query"; la app ejecutará la lectura y te devolverá [RESULTADO DE CONSULTA DE LA APP].
 - No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada petición.
 - No incluyas comandos en reply esperando que se ejecuten: todo debe ir en request.
 - Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, puedes pedir otro comando en request para continuar. Esa nueva petición tampoco se ejecuta hasta que el admin la confirme en la app.
@@ -858,7 +974,7 @@ Reglas:
     },
     body: JSON.stringify({
       model: MODEL,
-      messages: [{ role: "system", content: system }, ...history, { role: "user", content: text.slice(0, 2000) }],
+      messages: [{ role: "system", content: system }, ...history, { role: "user", content: text.slice(0, maxUserChars) }],
       temperature: 0.2,
       max_tokens: 1600,
       response_format: { type: "json_object" },
@@ -877,7 +993,7 @@ Reglas:
 }
 
 function prepareResponse(channelId, result, messageId, { allowSchedule = true } = {}) {
-  const reply = String(result?.reply || "No tengo respuesta.");
+  let reply = String(result?.reply || "No tengo respuesta.");
   const proposal = { messageId };
   const rejected = [];
 
@@ -923,14 +1039,49 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
           else proposal.reminder = validReminder;
         }
       }
+    } else if (
+      ["delete_task", "delete_schedule", "cancel_task", "cancel_schedule", "delete", "cancel"].includes(type)
+    ) {
+      const found = resolveTaskForDeletion(request);
+      if (found.error) {
+        rejected.push(found.error);
+      } else if (found.task) {
+        const task = found.task;
+        proposal.deleteSchedule = {
+          taskId: task.id,
+          type: task.type || "schedule",
+          intervalMinutes: task.intervalMinutes,
+          prompt: task.prompt,
+          condition: task.condition || null,
+          stopWhen: task.stopWhen || null,
+        };
+      }
     } else {
       rejected.push(`Tipo de petición no permitido por la app: ${type || "(vacío)"}.`);
     }
   }
 
+  const claimedActionWithoutRequest =
+    !rawRequests.length &&
+    /\b(?:he|ya he)\s+(?:cancelado|eliminado|borrado|ejecutado|programado|creado|detenido)\b|\bya\s+(?:está|esta)\s+(?:cancelad[ao]|eliminad[ao]|borrad[ao]|ejecutad[ao]|programad[ao]|detenid[ao])\b|\bya no se (?:ejecutará|repetirá)\b/i.test(
+      reply,
+    );
+
   let pendingItem = null;
   let receipt = null;
-  if (proposal.action || proposal.schedule || proposal.reminder) {
+  if (claimedActionWithoutRequest) {
+    reply =
+      "No he hecho ningún cambio: la app no ha recibido ninguna petición. Si quieres cancelar o cambiar algo, pídemelo indicando el nombre o el ID.";
+    receipt = appReceipt("Sin cambios", {
+      done: "No se ha hecho nada; la IA afirmó una acción sin enviar ninguna petición a la app.",
+      effect: "Todo sigue como estaba.",
+      details: ["• **Acción bloqueada por la app:** respuesta del agente descartada."],
+    });
+    logActivity("guardia", "bloqueado", "Se descartó una respuesta de la IA que afirmaba una acción sin petición", {
+      channelId,
+      reply: String(result?.reply || "").slice(0, 500),
+    });
+  } else if (proposal.action || proposal.schedule || proposal.reminder || proposal.deleteSchedule) {
     pendingItem = createPending(channelId, proposal);
     const details = [];
     const effects = [];
@@ -959,6 +1110,22 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
         `Si confirmas, la app programará un recordatorio para el ${formatTimestamp(when)} y enviará un aviso una sola vez.`,
       );
     }
+    if (proposal.deleteSchedule) {
+      const task = proposal.deleteSchedule;
+      const isReminder = task.type === "reminder";
+      details.push(
+        `• **${isReminder ? "Recordatorio" : "Tarea"}:** \`${task.taskId}\``,
+        `• **Qué hacía:** ${task.prompt}`,
+        ...(isReminder ? [] : [`• **Intervalo:** cada ${task.intervalMinutes} minutos`]),
+        ...(task.condition ? [`• **Avisar solo si:** ${task.condition}`] : []),
+        ...(task.stopWhen ? [`• **Detener cuando:** ${task.stopWhen}`] : []),
+      );
+      effects.push(
+        `Si confirmas, la app eliminará ${isReminder ? "el recordatorio" : "la tarea"} \`${task.taskId}\` y ya no se ${
+          isReminder ? "enviará" : "ejecutará"
+        } ninguna vez más.`,
+      );
+    }
     details.push("• **Confirmación:** pulsa CONFIRMAR o escribe `CONFIRMO` en los próximos 10 minutos");
     receipt = appReceipt("Pendiente de confirmación", {
       done: "Todavía no se ha hecho nada; la app solo ha preparado la propuesta.",
@@ -973,6 +1140,7 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
         : null,
       schedule: proposal.schedule || null,
       reminder: proposal.reminder || null,
+      deleteSchedule: proposal.deleteSchedule || null,
     });
   } else if (rejected.length) {
     receipt = appReceipt("Rechazada", {
@@ -1013,9 +1181,50 @@ function prepareResponse(channelId, result, messageId, { allowSchedule = true } 
       `Recordatorio propuesto (pendiente de confirmar por el admin, sin programar): dentro de ${proposal.reminder.delayMinutes} min; ${proposal.reminder.text}`,
     );
   }
+  if (proposal.deleteSchedule) {
+    proposalLines.push(
+      `Borrado propuesto (pendiente de confirmar por el admin, sin borrar): ${proposal.deleteSchedule.type === "reminder" ? "recordatorio" : "tarea"} ${proposal.deleteSchedule.taskId}; ${proposal.deleteSchedule.prompt}`,
+    );
+  }
   const memoryText = `${result?.title || "Asistente"}
 ${reply}${proposalLines.length ? `\n\n${proposalLines.join("\n")}` : ""}`;
   return { payload, memoryText, pending: pendingItem };
+}
+
+function logQueryActivity(request, result) {
+  logActivity("consulta", result?.error ? "error" : "hecha", `Consulta ${result?.resource || request?.resource || "?"}`, {
+    request,
+    count: result?.count ?? null,
+    error: result?.error || null,
+  });
+}
+
+async function resolveAIQueries(channelId, initialResult, progress, maxQueries = 2) {
+  let result = initialResult;
+  const queryLog = [];
+  for (let index = 0; index < maxQueries; index++) {
+    const request = extractQueryRequest(result);
+    if (!request) break;
+    const data = await queryUserData(request);
+    queryLog.push({ request, result: data });
+    logQueryActivity(request, data);
+    if (progress) await progress("🔎 Consultando logs e historial de la app…");
+    const resultJson = JSON.stringify(data).slice(0, 12000);
+    result = await askAI(
+      channelId,
+      `[RESULTADO DE CONSULTA DE LA APP]
+Solicitud: ${JSON.stringify(request)}
+Resultado real (JSON):
+${resultJson}
+
+Responde al admin usando estos datos reales. Si necesitas otra consulta, pide otra en request (máximo ${
+        maxQueries - index - 1
+      } más). No propongas acciones de cambio en la misma respuesta.`,
+      progress,
+      { maxUserChars: 13000 },
+    );
+  }
+  return { result, queryLog };
 }
 
 async function explainCommandResult(channel, channelId, action, result) {
@@ -1180,6 +1389,105 @@ async function handleAdminMessage(message) {
     return;
   }
 
+  const activityCmd = text.match(/^actividad\s+(\S+)(?:\s+(\d{1,2}))?$/i);
+  if (activityCmd) {
+    const limit = Math.min(50, Math.max(1, Number(activityCmd[2]) || 15));
+    const request = { resource: "activity", username: activityCmd[1], limit };
+    const data = await queryUserData(request);
+    logQueryActivity(request, data);
+    const items = data.items || [];
+    if (!items.length) {
+      await message.reply(mentionText(`No hay actividad registrada para **${activityCmd[1]}**${data.error ? ` (${data.error})` : "."}`));
+      return;
+    }
+    const lines = items.map((entry) => {
+      const when = entry.at ? formatTimestamp(Date.parse(entry.at), { seconds: true }) : "—";
+      const what = entry.query
+        ? `búsqueda: ${entry.query}`
+        : entry.game
+          ? `juego: ${entry.game}`
+          : entry.url || "—";
+      return `• ${when} — ${what}`;
+    });
+    await message.reply(mentionText(`**Historial de ${activityCmd[1]} (últimos ${lines.length})**\n${lines.join("\n")}`));
+    return;
+  }
+
+  const auditCmd = text.match(/^auditor(?:ia|ía)(?:\s+(.+))?$/i);
+  if (auditCmd) {
+    const parts = String(auditCmd[1] || "").trim().split(/\s+/).filter(Boolean);
+    let limit = 15;
+    if (parts.length && /^\d{1,2}$/.test(parts[parts.length - 1])) limit = Math.min(50, Math.max(1, Number(parts.pop())));
+    const search = parts.join(" ");
+    const request = { resource: "audit", search, limit };
+    const data = await queryUserData(request);
+    logQueryActivity(request, data);
+    const items = data.items || [];
+    if (!items.length) {
+      await message.reply(mentionText(`No hay eventos de auditoría${search ? ` para "${search}"` : ""}.`));
+      return;
+    }
+    const lines = items.map((entry) => {
+      const when = entry.at ? formatTimestamp(Date.parse(entry.at), { seconds: true }) : "—";
+      return `• ${when} — ${entry.actor || "sistema"} — \`${entry.action}\`${
+        entry.target ? ` → ${entry.target}` : ""
+      }${entry.detail ? ` — ${entry.detail}` : ""}`;
+    });
+    await message.reply(mentionText(`**Auditoría (últimos ${lines.length})**\n${lines.join("\n")}`));
+    return;
+  }
+
+  const usageCmd = text.match(/^uso\s+(\S+)(?:\s+(\d{1,3}))?$/i);
+  if (usageCmd) {
+    const request = { resource: "usage", username: usageCmd[1] };
+    const data = await queryUserData(request);
+    logQueryActivity(request, data);
+    const item = data.items?.[0];
+    if (!item) {
+      await message.reply(mentionText(`No hay datos de uso para **${usageCmd[1]}**.`));
+      return;
+    }
+    const top = (item.topFeatures || [])
+      .slice(0, 6)
+      .map((feature) => `${feature.feature} (${feature.count})`)
+      .join(", ");
+    const lines = [
+      `• **Acciones totales:** ${item.events}`,
+      `• **Primer uso:** ${item.firstAt ? formatTimestamp(Date.parse(item.firstAt)) : "—"}`,
+      `• **Último uso:** ${item.lastAt ? formatTimestamp(Date.parse(item.lastAt)) : "—"}`,
+      `• **Funciones usadas:** ${item.totalFeatures}`,
+      top ? `• **Top funciones:** ${top}` : "",
+    ].filter(Boolean);
+    await message.reply(mentionText(`**Uso del panel de ${item.username}**\n${lines.join("\n")}`));
+    return;
+  }
+
+  const sessionsCmd = text.match(/^sesiones(?:\s+(\S+))?$/i);
+  if (sessionsCmd) {
+    const request = { resource: "sessions", username: sessionsCmd[1] || "", limit: 20 };
+    const data = await queryUserData(request);
+    logQueryActivity(request, data);
+    const items = data.items || [];
+    if (!items.length) {
+      await message.reply(mentionText("No hay sesiones registradas."));
+      return;
+    }
+    const lines = items.map((session) => {
+      const when = session.lastActiveAt ? formatTimestamp(Date.parse(session.lastActiveAt), { seconds: true }) : "—";
+      return `• **${session.username}** ${session.online ? "🟢 en línea" : "⚪ fuera"} — última actividad ${when} — IP ${
+        session.ip || "—"
+      }`;
+    });
+    await message.reply(
+      mentionText(
+        `**Sesiones${sessionsCmd[1] ? ` de ${sessionsCmd[1]}` : ""}**\n${lines.join("\n")}\n\nEn línea ahora: ${
+          data.liveOnline?.length ? data.liveOnline.join(", ") : "nadie"
+        }`,
+      ),
+    );
+    return;
+  }
+
   const deleteMatch = text.match(/^(?:borrar|eliminar)\s+tarea\s+#?(\w+)/i);
   if (deleteMatch) {
     const list = readSchedules();
@@ -1214,15 +1522,23 @@ async function handleAdminMessage(message) {
     if (placeholder) await placeholder.edit({ content: mentionText(state) }).catch(() => {});
   };
   try {
-    const result = await askAI(message.channelId, text, progress);
+    const initialResult = await askAI(message.channelId, text, progress);
+    const { result, queryLog } = await resolveAIQueries(message.channelId, initialResult, progress, 2);
     const { payload, memoryText, pending: pendingItem } = prepareResponse(message.channelId, result, placeholder?.id);
+    if (queryLog.length) {
+      const queryReceipt = queryReceiptFromResults(queryLog);
+      if (queryReceipt) payload.embeds = [...(payload.embeds || []), queryReceipt];
+    }
     if (placeholder) {
       await placeholder.edit(withMention(payload));
     } else {
       const sent = await message.reply(withMention(payload)).catch(() => null);
       if (sent && pendingItem) pendingItem.messageId = sent.id;
     }
-    remember(message.channelId, "assistant", memoryText);
+    const queryMemory = queryLog.length
+      ? `\n\nConsultas de la app: ${queryLog.map((entry) => querySummaryLine(entry.request, entry.result)).join("; ")}`
+      : "";
+    remember(message.channelId, "assistant", memoryText + queryMemory);
   } catch (error) {
     console.error("[bot] AI error", error?.message || error);
     logActivity("error", "error", "Error consultando la IA", { error: redact(error?.message || error) });

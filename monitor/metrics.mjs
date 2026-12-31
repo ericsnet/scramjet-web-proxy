@@ -7,6 +7,10 @@ const execFileAsync = promisify(execFile);
 const REMOTE = process.env.MONITOR_REMOTE_HOST || "ericsf@192.168.1.250";
 const APP_DATA_DIR = process.env.APP_DATA_DIR || "/srv/webproxy-data/data";
 const SESSIONS_FILE = process.env.SESSIONS_FILE || "/srv/webproxy-data/data/sessions.json";
+const INTERNAL_SECRET_FILE = path.join(APP_DATA_DIR, "internal-api-secret");
+const APP_BASE_URL =
+	process.env.WEBPROXY_APP_URL ||
+	`http://127.0.0.1:${process.env.WEBPROXY_APP_PORT || process.env.PORT || 3030}`;
 
 async function run(command, args, timeout = 12000) {
   const { stdout } = await execFileAsync(command, args, {
@@ -82,6 +86,48 @@ function topN(list, score, n = 5) {
 
 let appCache = { at: 0, data: null };
 let appFailureAt = 0;
+let livePresenceCache = { at: 0, data: null };
+
+async function getLivePresence() {
+	const now = Date.now();
+	if (livePresenceCache.data && now - livePresenceCache.at < 5000) return livePresenceCache.data;
+	try {
+		const secret = fs.readFileSync(INTERNAL_SECRET_FILE, "utf8").trim();
+		if (!secret) throw new Error("sin secreto interno");
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 2000);
+		let response;
+		try {
+			response = await fetch(`${APP_BASE_URL}/api/internal/presence`, {
+				headers: {
+					Accept: "application/json",
+					"x-webproxy-internal-token": secret,
+				},
+				signal: controller.signal,
+			});
+		} finally {
+			clearTimeout(timer);
+		}
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const data = await response.json();
+		const names = Array.isArray(data?.onlineUsers)
+			? data.onlineUsers.map((name) => String(name)).filter(Boolean).slice(0, 50)
+			: [];
+		const presence = {
+			available: true,
+			at: String(data?.generatedAt || new Date().toISOString()),
+			names,
+			count: Number(data?.onlineCount) || names.length,
+			sessions: Number(data?.activeSessions) || 0,
+		};
+		livePresenceCache = { at: now, data: presence };
+		return presence;
+	} catch {
+		const unavailable = { available: false, at: new Date().toISOString(), names: [], count: 0, sessions: 0 };
+		livePresenceCache = { at: now, data: null };
+		return unavailable;
+	}
+}
 
 export async function getAppSummary() {
   const now = Date.now();
@@ -259,6 +305,10 @@ export async function getAppSummary() {
 }
 
 export async function getOnlineUsers() {
+  const live = await getLivePresence();
+  if (live.available) {
+    return { count: live.count, sessions: live.sessions, names: live.names.slice(0, 10) };
+  }
   try {
     const rawText = await Promise.race([
       fs.promises.readFile(SESSIONS_FILE, "utf8"),
@@ -307,9 +357,10 @@ async function collectServices(host) {
 }
 
 export async function getAllMetrics() {
-  const [users, app, localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
+  const [users, appRaw, live, localText, remoteText, piServices, serverServices, piTop, serverTop] = await Promise.all([
     getOnlineUsers(),
     getAppSummary().catch(() => ({ available: false })),
+    getLivePresence(),
     collectLocalText().catch(() => ""),
     collectRemoteText().catch(() => ""),
     collectServices("pi"),
@@ -317,6 +368,18 @@ export async function getAllMetrics() {
     collectTop("pi"),
     collectTop("server"),
   ]);
+  let app = appRaw;
+  if (live.available && app && typeof app === "object") {
+    app = {
+      ...app,
+      users: {
+        ...(app.users || {}),
+        onlineNow: live.count,
+        onlineNames: live.names.slice(0, 10),
+        activeSessions: live.sessions,
+      },
+    };
+  }
   return {
     at: new Date().toISOString(),
     users,
@@ -326,6 +389,335 @@ export async function getAllMetrics() {
     services: { pi: piServices, server: serverServices },
     top: { pi: piTop, server: serverTop },
   };
+}
+
+function queryInt(value, min, max, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+
+function querySinceMs(query) {
+  const minutes = Number(query?.minutes);
+  const hours = Number(query?.hours);
+  const days = Number(query?.days);
+  let duration = 0;
+  if (Number.isFinite(minutes) && minutes > 0) duration = minutes * 60 * 1000;
+  else if (Number.isFinite(hours) && hours > 0) duration = hours * 60 * 60 * 1000;
+  else if (Number.isFinite(days) && days > 0) duration = days * 24 * 60 * 60 * 1000;
+  if (!duration) return { since: 0, filters: {} };
+  const clamped = Math.min(duration, 365 * 24 * 60 * 60 * 1000);
+  return {
+    since: Date.now() - clamped,
+    filters: {
+      minutes: Number.isFinite(minutes) && minutes > 0 ? minutes : null,
+      hours: Number.isFinite(hours) && hours > 0 ? hours : null,
+      days: Number.isFinite(days) && days > 0 ? days : null,
+    },
+  };
+}
+
+function queryText(value, max) {
+  return String(value ?? "").slice(0, max);
+}
+
+function sameName(value, wanted) {
+  return String(value || "").toLowerCase() === String(wanted || "").toLowerCase();
+}
+
+function jsonTimeMs(value) {
+  const time = Date.parse(value || 0);
+  return Number.isFinite(time) ? time : 0;
+}
+
+export async function queryUserData(input = {}) {
+  const request = input && typeof input === "object" ? input : {};
+  const aliases = {
+    logs: "audit",
+    log: "audit",
+    history: "activity",
+    historial: "activity",
+    actividad: "activity",
+    auditoria: "audit",
+    usage: "usage",
+    uso: "usage",
+    sessions: "sessions",
+    sesiones: "sessions",
+    chat: "chat",
+    mensajes: "chat",
+    user: "user",
+    usuario: "user",
+  };
+  const rawResource = String(request.resource || request.what || request.kind || "").toLowerCase().trim();
+  const resource = aliases[rawResource] || rawResource;
+  const limit = queryInt(request.limit, 1, 50, 25);
+  const { since, filters: timeFilters } = querySinceMs(request);
+  const username = String(request.username || request.user || "").trim().slice(0, 64);
+  const search = String(request.search || request.query || request.filter || "").trim().toLowerCase().slice(0, 120);
+  const generatedAt = new Date().toISOString();
+
+  if (!["activity", "audit", "usage", "sessions", "chat", "user"].includes(resource)) {
+    return {
+      resource: resource || null,
+      generatedAt,
+      error: "Consulta no permitida. Usa activity, audit, usage, sessions, chat o user.",
+    };
+  }
+
+  try {
+    if (resource === "activity") {
+      const raw = await readAppJson("activity.json", 3000);
+      const entries = Array.isArray(raw?.entries) ? raw.entries : [];
+      const items = [];
+      for (let i = entries.length - 1; i >= 0 && items.length < limit; i--) {
+        const entry = entries[i];
+        if (!entry) continue;
+        if (username && !sameName(entry.username, username)) continue;
+        const atMs = jsonTimeMs(entry.at);
+        if (since && (!atMs || atMs < since)) continue;
+        if (
+          search &&
+          !`${entry.url || ""} ${entry.query || ""} ${entry.game || ""}`.toLowerCase().includes(search)
+        ) {
+          continue;
+        }
+        items.push({
+          at: entry.at || null,
+          username: entry.username || "",
+          url: queryText(entry.url, 300),
+          query: queryText(entry.query, 200),
+          ...(entry.game ? { game: queryText(entry.game, 80) } : {}),
+        });
+      }
+      return {
+        resource,
+        generatedAt,
+        filters: { username: username || null, search: search || null, ...timeFilters, limit },
+        count: items.length,
+        items,
+      };
+    }
+
+    if (resource === "audit") {
+      const raw = await readAppJson("audit.json", 3000);
+      const events = Array.isArray(raw?.events) ? raw.events : [];
+      const actor = String(request.actor || "").trim().toLowerCase();
+      const action = String(request.action || "").trim().toLowerCase();
+      const target = String(request.target || "").trim().toLowerCase();
+      const items = [];
+      for (let i = events.length - 1; i >= 0 && items.length < limit; i--) {
+        const entry = events[i];
+        if (!entry) continue;
+        if (actor && String(entry.actor || "").toLowerCase() !== actor) continue;
+        if (action) {
+          const current = String(entry.action || "").toLowerCase();
+          if (action.endsWith(".") ? !current.startsWith(action) : current !== action) continue;
+        }
+        if (target && !String(entry.target || "").toLowerCase().includes(target)) continue;
+        const atMs = jsonTimeMs(entry.at);
+        if (since && (!atMs || atMs < since)) continue;
+        if (
+          search &&
+          !`${entry.actor || ""} ${entry.action || ""} ${entry.target || ""} ${entry.detail || ""}`
+            .toLowerCase()
+            .includes(search)
+        ) {
+          continue;
+        }
+        items.push({
+          at: entry.at || null,
+          actor: entry.actor || "",
+          action: entry.action || "",
+          target: entry.target || "",
+          detail: queryText(entry.detail, 300),
+          ip: entry.ip || "",
+          userAgent: queryText(entry.userAgent, 160),
+        });
+      }
+      return {
+        resource,
+        generatedAt,
+        filters: {
+          actor: actor || null,
+          action: action || null,
+          target: target || null,
+          search: search || null,
+          ...timeFilters,
+          limit,
+        },
+        count: items.length,
+        items,
+      };
+    }
+
+    if (resource === "usage") {
+      const raw = await readAppJson("usage.json", 3000);
+      const users = raw?.users && typeof raw.users === "object" ? raw.users : {};
+      if (username) {
+        const key = Object.keys(users).find((name) => sameName(name, username));
+        if (!key) {
+          return {
+            resource,
+            generatedAt,
+            filters: { username, limit },
+            count: 0,
+            items: [],
+          };
+        }
+        const entry = users[key] || {};
+        const topFeatures = Object.entries(entry.features || {})
+          .map(([feature, value]) => ({
+            feature,
+            count: Number(value?.count ?? value) || 0,
+            lastAt: value?.lastAt || null,
+          }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 12);
+        return {
+          resource,
+          generatedAt,
+          since: raw?.since || null,
+          filters: { username: key, limit },
+          count: 1,
+          items: [
+            {
+              username: key,
+              firstAt: entry.firstAt || null,
+              lastAt: entry.lastAt || null,
+              events: Number(entry.events) || 0,
+              totalFeatures: Object.keys(entry.features || {}).length,
+              topFeatures,
+            },
+          ],
+        };
+      }
+      const items = Object.entries(users)
+        .map(([name, entry]) => ({
+          username: name,
+          firstAt: entry?.firstAt || null,
+          lastAt: entry?.lastAt || null,
+          events: Number(entry?.events) || 0,
+          totalFeatures: Object.keys(entry?.features || {}).length,
+        }))
+        .filter((entry) => !since || jsonTimeMs(entry.lastAt) >= since)
+        .sort((a, b) => b.events - a.events)
+        .slice(0, limit);
+      return {
+        resource,
+        generatedAt,
+        since: raw?.since || null,
+        filters: { ...timeFilters, limit },
+        count: items.length,
+        items,
+      };
+    }
+
+    if (resource === "sessions") {
+      const raw = await readAppJson("sessions.json", 3000);
+      const sessions = Array.isArray(raw?.sessions) ? raw.sessions : [];
+      const live = await getLivePresence();
+      const liveSet = new Set((live.available ? live.names : []).map((name) => String(name).toLowerCase()));
+      const items = sessions
+        .filter((session) => session && (!username || sameName(session.username, username)))
+        .filter((session) => {
+          if (!since) return true;
+          return jsonTimeMs(session.lastActiveAt || session.lastSeenAt || session.createdAt) >= since;
+        })
+        .sort(
+          (a, b) =>
+            jsonTimeMs(b.lastActiveAt || b.lastSeenAt || b.createdAt) -
+            jsonTimeMs(a.lastActiveAt || a.lastSeenAt || a.createdAt),
+        )
+        .slice(0, limit)
+        .map((session) => ({
+          username: session.username || "",
+          online: liveSet.has(String(session.username || "").toLowerCase()),
+          createdAt: session.createdAt || null,
+          lastSeenAt: session.lastSeenAt || null,
+          lastActiveAt: session.lastActiveAt || session.lastSeenAt || null,
+          expires: session.expires ? new Date(Number(session.expires)).toISOString() : null,
+          ip: session.ip || "",
+          userAgent: queryText(session.userAgent, 160),
+        }));
+      return {
+        resource,
+        generatedAt,
+        liveOnline: live.available ? live.names : null,
+        filters: { username: username || null, ...timeFilters, limit },
+        count: items.length,
+        items,
+      };
+    }
+
+    if (resource === "chat") {
+      const raw = await readAppJson("chat.json", 3000);
+      const messages = Array.isArray(raw?.messages) ? raw.messages : [];
+      const channels = Array.isArray(raw?.channels) ? raw.channels : [];
+      const channelNames = new Map(channels.map((channel) => [channel?.id, channel?.name || ""]));
+      const channel = String(request.channel || "").trim().toLowerCase();
+      const items = [];
+      for (let i = messages.length - 1; i >= 0 && items.length < limit; i--) {
+        const message = messages[i];
+        if (!message) continue;
+        if (username && !sameName(message.username, username)) continue;
+        if (channel) {
+          const channelId = String(message.channelId || "").toLowerCase();
+          const channelName = String(channelNames.get(message.channelId) || "").toLowerCase();
+          if (channelId !== channel && channelName !== channel) continue;
+        }
+        const atMs = jsonTimeMs(message.at);
+        if (since && (!atMs || atMs < since)) continue;
+        if (search && !String(message.text || "").toLowerCase().includes(search)) continue;
+        items.push({
+          at: message.at || null,
+          channel: channelNames.get(message.channelId) || message.channelId || "",
+          username: message.username || "",
+          displayName: message.displayName || "",
+          text: queryText(message.text, 400),
+          ...(message.bot ? { bot: true } : {}),
+        });
+      }
+      return {
+        resource,
+        generatedAt,
+        filters: {
+          username: username || null,
+          channel: channel || null,
+          search: search || null,
+          ...timeFilters,
+          limit,
+        },
+        count: items.length,
+        items,
+      };
+    }
+
+    if (resource === "user") {
+      if (!username) {
+        return { resource, generatedAt, error: "Falta el nombre de usuario para la consulta user." };
+      }
+      const subLimit = queryInt(request.limit, 1, 20, 10);
+      const [activity, audit, usage, sessions] = await Promise.all([
+        queryUserData({ resource: "activity", username, limit: subLimit, ...timeFilters }),
+        queryUserData({ resource: "audit", search: username, limit: subLimit, ...timeFilters }),
+        queryUserData({ resource: "usage", username }),
+        queryUserData({ resource: "sessions", username, limit: subLimit }),
+      ]);
+      return {
+        resource,
+        generatedAt,
+        username,
+        filters: { ...timeFilters, limit: subLimit },
+        activity: activity.items || [],
+        audit: audit.items || [],
+        usage: usage.items || [],
+        sessions: sessions.items || [],
+      };
+    }
+  } catch (error) {
+    return { resource, generatedAt, error: String(error?.message || error).slice(0, 200) };
+  }
+  return { resource, generatedAt, error: "Consulta no permitida." };
 }
 
 export async function runCommand(host, command, timeoutMs = 60000) {
