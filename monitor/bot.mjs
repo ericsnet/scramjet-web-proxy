@@ -32,6 +32,8 @@ const NFS_DATA_DIR = process.env.MONITOR_NFS_DATA_DIR || "/srv/webproxy-data/dat
 const MEMORY_FILE = path.join(DATA_DIR, "discord-bot-memory.json");
 const SCHEDULES_FILE = path.join(DATA_DIR, "discord-bot-schedules.json");
 const ACTIVITY_FILE = path.join(DATA_DIR, "discord-bot-activity.jsonl");
+const CAPABILITY_FILE = path.join(DATA_DIR, "discord-bot-capability-requests.json");
+const CAPABILITY_MD_FILE = path.join(DATA_DIR, "discord-bot-capability-requests.md");
 const PENDING_TTL_MS = 10 * 60 * 1000;
 
 if (!TOKEN || !CHANNEL_ID || !ADMIN_ID) {
@@ -97,7 +99,13 @@ function mirrorToNfs(fileName) {
 }
 
 async function hydrateFromNfs() {
-  for (const fileName of ["discord-bot-memory.json", "discord-bot-schedules.json", "discord-bot-activity.jsonl"]) {
+  for (const fileName of [
+    "discord-bot-memory.json",
+    "discord-bot-schedules.json",
+    "discord-bot-activity.jsonl",
+    "discord-bot-capability-requests.json",
+    "discord-bot-capability-requests.md",
+  ]) {
     const local = path.join(DATA_DIR, fileName);
     const remote = path.join(NFS_DATA_DIR, fileName);
     try {
@@ -205,6 +213,169 @@ function readActivity(limit = 15) {
   } catch {
     return [];
   }
+}
+
+function readCapabilityRequests() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(CAPABILITY_FILE, "utf8"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function capabilityStatusLabel(status) {
+  const value = String(status || "pendiente").toLowerCase();
+  if (value === "implementada") return "implementada";
+  if (value === "descartada") return "descartada";
+  if (value === "aceptada") return "aceptada";
+  return "pendiente";
+}
+
+function capabilityMarkdown(list) {
+  const lines = [
+    "# Peticiones de capacidad del bot de Discord",
+    "",
+    `Actualizado: ${formatTimestamp(Date.now(), { seconds: true })}`,
+    "",
+  ];
+  if (!list.length) {
+    lines.push("No hay peticiones registradas.");
+    return `${lines.join("\n")}\n`;
+  }
+  const ordered = [...list].sort((a, b) => (Number(b.lastSeenAt) || 0) - (Number(a.lastSeenAt) || 0));
+  for (const entry of ordered) {
+    lines.push(
+      `## ${entry.id} — ${capabilityStatusLabel(entry.status)}`,
+      "",
+      `- **Capacidad solicitada:** ${entry.capability || "—"}`,
+      `- **Veces pedida:** ${Number(entry.count) || 1}`,
+      `- **Primera vez:** ${formatTimestamp(entry.createdAt, { seconds: true })}`,
+      `- **Última vez:** ${formatTimestamp(entry.lastSeenAt, { seconds: true })}`,
+      `- **Petición del usuario:** ${String(entry.userRequest || "—").replace(/\n/g, " ")}`,
+      `- **Detalle / limitación:** ${String(entry.details || entry.botReply || "—").replace(/\n/g, " ")}`,
+      "",
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function writeCapabilityRequests(list) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const jsonTmp = `${CAPABILITY_FILE}.tmp`;
+    fs.writeFileSync(jsonTmp, JSON.stringify(list, null, 2), { mode: 0o600 });
+    fs.renameSync(jsonTmp, CAPABILITY_FILE);
+    mirrorToNfs(path.basename(CAPABILITY_FILE));
+    const mdTmp = `${CAPABILITY_MD_FILE}.tmp`;
+    fs.writeFileSync(mdTmp, capabilityMarkdown(list), { mode: 0o600 });
+    fs.renameSync(mdTmp, CAPABILITY_MD_FILE);
+    mirrorToNfs(path.basename(CAPABILITY_MD_FILE));
+  } catch (error) {
+    console.error("[bot] capability requests save error", error?.message || error);
+  }
+}
+
+let capabilitySeq = 0;
+function registerCapabilityRequest({ capability, details, userRequest, botReply }) {
+  const list = readCapabilityRequests();
+  const cleanCapability = String(capability || userRequest || "Capacidad no especificada").trim().slice(0, 180);
+  const key = cleanCapability.toLowerCase().replace(/\s+/g, " ").slice(0, 160);
+  const now = Date.now();
+  let entry = list.find((item) => String(item.key || "").toLowerCase() === key);
+  let created = false;
+  if (entry) {
+    entry.count = (Number(entry.count) || 1) + 1;
+    entry.lastSeenAt = now;
+    if (userRequest) entry.userRequest = String(userRequest).slice(0, 500);
+    if (details || botReply) entry.details = String(details || botReply).slice(0, 800);
+  } else {
+    created = true;
+    entry = {
+      id: `q${Date.now().toString(36)}${(++capabilitySeq).toString(36)}`,
+      key,
+      capability: cleanCapability,
+      details: String(details || botReply || "").slice(0, 800),
+      userRequest: String(userRequest || "").slice(0, 500),
+      botReply: String(botReply || "").slice(0, 800),
+      status: "pendiente",
+      count: 1,
+      createdAt: now,
+      lastSeenAt: now,
+    };
+    list.push(entry);
+  }
+  writeCapabilityRequests(list);
+  logActivity(
+    "peticion_capacidad",
+    created ? "registrada" : "actualizada",
+    `Petición ${entry.id}: ${entry.capability}`,
+    { id: entry.id, capability: entry.capability, count: entry.count, status: entry.status },
+  );
+  return { entry, created };
+}
+
+function capabilityRequestReceipt(entry, created = true) {
+  return appReceipt("Petición de capacidad registrada", {
+    done: `${created ? "Creó" : "Actualizó"} la petición \`${entry.id}\` (${Number(entry.count) || 1} ${
+      Number(entry.count) === 1 ? "vez" : "veces"
+    } pedida).`,
+    effect: "No se ha cambiado nada más; queda guardada en el backlog para revisarla e implementarla si hace falta.",
+    details: [
+      `• **Capacidad solicitada:** ${entry.capability}`,
+      entry.details ? `• **Detalle:** ${String(entry.details).slice(0, 400)}` : "",
+      entry.userRequest ? `• **Tu petición:** ${String(entry.userRequest).slice(0, 300)}` : "",
+      `• **Estado:** ${capabilityStatusLabel(entry.status)}`,
+    ],
+  });
+}
+
+function extractCapabilityRequest(result) {
+  const request = result?.request;
+  if (!request || typeof request !== "object") return null;
+  const type = String(request.type || "").trim().toLowerCase();
+  if (!["capability_request", "feature_request", "capability", "missing_capability"].includes(type)) {
+    return null;
+  }
+  const capability = String(
+    request.capability || request.name || request.title || request.details || request.reason || "",
+  )
+    .trim()
+    .slice(0, 180);
+  const details = String(request.details || request.description || request.reason || request.missing || "")
+    .trim()
+    .slice(0, 800);
+  return { capability: capability || "Capacidad no especificada", details };
+}
+
+const CAPABILITY_GAP_PATTERNS = [
+  /\bno puedo\b/i,
+  /\bno tengo (?:acceso|capacidad|permiso|herramientas?|forma de|datos|informaci[oó]n|historial|registro)\b/i,
+  /\bno (?:me es|es) posible\b/i,
+  /\bno dispongo de\b/i,
+  /\bno est[aá] disponible (?:esa|esta|la) (?:capacidad|funci[oó]n|dato|informaci[oó]n)\b/i,
+];
+
+function maybeRegisterCapabilityGap(channelId, result, userText) {
+  const explicit = extractCapabilityRequest(result);
+  if (explicit) {
+    return registerCapabilityRequest({
+      capability: explicit.capability,
+      details: explicit.details,
+      userRequest: userText,
+      botReply: result?.reply,
+    });
+  }
+  if (result?.request && typeof result.request === "object") return null;
+  if (result?.action || result?.schedule || result?.reminder) return null;
+  const reply = String(result?.reply || "");
+  if (!reply || !CAPABILITY_GAP_PATTERNS.some((pattern) => pattern.test(reply))) return null;
+  return registerCapabilityRequest({
+    capability: String(userText || reply).trim().slice(0, 180),
+    details: reply.slice(0, 800),
+    userRequest: userText,
+    botReply: reply,
+  });
 }
 
 function formatTimestamp(ts, { seconds = false } = {}) {
@@ -535,6 +706,7 @@ function createPending(channelId, proposal = {}) {
     schedule: proposal.schedule || null,
     reminder: proposal.reminder || null,
     deleteSchedule: proposal.deleteSchedule || null,
+    capabilityUpdate: proposal.capabilityUpdate || null,
     forget: Boolean(proposal.forget),
     messageId: proposal.messageId || null,
     createdAt: Date.now(),
@@ -570,6 +742,9 @@ function describePending(item) {
   if (item.schedule) labels.push("programar una tarea");
   if (item.reminder) labels.push("programar un recordatorio");
   if (item.deleteSchedule) labels.push(`eliminar la tarea \`${item.deleteSchedule.taskId}\``);
+  if (item.capabilityUpdate) {
+    labels.push(`marcar la petición \`${item.capabilityUpdate.id}\` como ${capabilityStatusLabel(item.capabilityUpdate.status)}`);
+  }
   if (item.forget) labels.push("borrar la memoria de la conversación");
   return labels.join(" + ") || "cambio";
 }
@@ -609,6 +784,19 @@ async function requestConfirmation(message, text, proposal) {
       effect: "Si confirmas, la app borrará la memoria de esta conversación; las próximas respuestas no recordarán los mensajes anteriores.",
       details: ["• **Confirmación:** pulsa CONFIRMAR o escribe `CONFIRMO` en los próximos 10 minutos"],
     });
+  } else if (proposal.capabilityUpdate) {
+    const update = proposal.capabilityUpdate;
+    const label = capabilityStatusLabel(update.status);
+    receipt = appReceipt("Pendiente de confirmación", {
+      done: "Todavía no se ha hecho nada; la app solo ha preparado el cambio de estado.",
+      effect: `Si confirmas, la app marcará la petición \`${update.id}\` como **${label}**.`,
+      details: [
+        `• **Petición:** \`${update.id}\``,
+        `• **Capacidad:** ${update.capability || "—"}`,
+        `• **Nuevo estado:** ${label}`,
+        "• **Confirmación:** pulsa CONFIRMAR o escribe `CONFIRMO` en los próximos 10 minutos",
+      ],
+    });
   } else {
     receipt = appReceipt("Pendiente de confirmación", {
       done: "Todavía no se ha hecho nada; la app solo ha preparado la propuesta.",
@@ -624,6 +812,7 @@ async function requestConfirmation(message, text, proposal) {
     pendingId: item.id,
     channelId: message.channelId,
     deleteSchedule: proposal.deleteSchedule || null,
+    capabilityUpdate: proposal.capabilityUpdate || null,
     forget: Boolean(proposal.forget),
   });
   return item;
@@ -842,6 +1031,39 @@ async function executeProposal(item) {
     }
   }
 
+  if (item.capabilityUpdate) {
+    const update = item.capabilityUpdate;
+    const list = readCapabilityRequests();
+    const entry = list.find((row) => row.id === update.id);
+    if (!entry) {
+      hadError = true;
+      parts.push(`No encontré la petición \`${update.id}\`.`);
+      done.push(`No encontró la petición de capacidad \`${update.id}\`; no se cambió nada.`);
+      effects.push("La petición no existe o ya fue eliminada.");
+      logActivity("peticion_capacidad", "no_encontrada", `No encontró la petición ${update.id}`, { id: update.id });
+    } else {
+      const previous = capabilityStatusLabel(entry.status);
+      entry.status = capabilityStatusLabel(update.status);
+      entry.updatedAt = Date.now();
+      writeCapabilityRequests(list);
+      parts.push(`✅ Petición \`${entry.id}\` marcada como **${entry.status}**.`);
+      done.push(`Cambió la petición \`${entry.id}\` de **${previous}** a **${entry.status}**.`);
+      effects.push(
+        entry.status === "implementada"
+          ? "La capacidad queda marcada como implementada en el backlog."
+          : entry.status === "descartada"
+            ? "La petición queda descartada; no se implementará por ahora."
+            : "La petición queda aceptada para revisarla e implementarla.",
+      );
+      details.push(`• **Petición:** \`${entry.id}\``, `• **Capacidad:** ${entry.capability}`, `• **Estado:** ${entry.status}`);
+      logActivity("peticion_capacidad", "actualizada", `Petición ${entry.id} marcada como ${entry.status}`, {
+        id: entry.id,
+        from: previous,
+        to: entry.status,
+      });
+    }
+  }
+
   if (item.forget) {
     const memory = readMemory();
     delete memory[item.channelId];
@@ -933,6 +1155,8 @@ La petición puede ser una de estas (máximo UNA por respuesta):
 {"title":"Cancelar tarea","reply":"...","request":{"type":"delete_task","taskId":"tmybdbrks"}}
 - Consulta de logs/historial (solo lectura, no requiere confirmación):
 {"title":"Consulta propuesta","reply":"...","request":{"type":"query","resource":"activity|audit|usage|sessions|chat|user","username":null,"actor":null,"action":null,"target":null,"search":null,"channel":null,"minutes":null,"hours":null,"days":7,"limit":25}}
+- Capacidad no disponible (cuando no puedas mirar, ejecutar o cambiar algo por falta de acceso, datos o herramienta):
+{"title":"Capacidad no disponible","reply":"...","request":{"type":"capability_request","capability":"nombre corto de la capacidad que falta","details":"qué dato o acción necesitas y para qué"}}
 - Sin operación: request debe ser null.
 Detalles:
 - condition (opcional): condición que debe cumplirse para que la tarea envíe aviso. Si es null, avisa siempre.
@@ -961,6 +1185,7 @@ Reglas:
 - No digas que has ejecutado, programado, creado, borrado o cambiado algo, ni afirmes que ya está hecho o activo. La app solo lo aplicará cuando el admin pulse CONFIRMAR o escriba CONFIRMO.
 - Para cancelar/eliminar una tarea o recordatorio usa siempre request type "delete_task" con su taskId; NUNCA digas que ya está cancelado/eliminado sin enviar esa petición. Si no estás seguro del ID, indica el ID de la lista actual.
 - Para consultar lo que hace la gente (historial, actividad, auditoría, uso, sesiones, chat) usa request type "query"; la app ejecutará la lectura y te devolverá [RESULTADO DE CONSULTA DE LA APP].
+- Si no puedes hacer algo por falta de capacidad, acceso, herramienta o datos, NO te limites a decir "no puedo": devuelve siempre request type "capability_request" con una capability corta y details; la app registrará la petición para el admin y el desarrollador. No lo uses para errores temporales del servidor.
 - No pidas confirmación por texto (nada de “¿quieres que lo active?”): la app ya muestra los botones CONFIRMAR/CANCELAR para cada petición.
 - No incluyas comandos en reply esperando que se ejecuten: todo debe ir en request.
 - Si el mensaje contiene [RESULTADO DE COMANDO EJECUTADO], explica el resultado y, si el comando falló o falta información, puedes pedir otro comando en request para continuar. Esa nueva petición tampoco se ejecuta hasta que el admin la confirme en la app.
@@ -1250,14 +1475,37 @@ ${String(result || "").slice(0, 3000)}
 
 Explica al admin qué significa este resultado en español, claro y breve. Si el comando ha fallado o falta información para responder, puedes pedir otro comando en request para continuar. Si no hace falta nada más, request debe ser null.`;
     const aiResult = await askAI(channelId, prompt, progress);
-    const { payload, memoryText, pending: pendingItem } = prepareResponse(channelId, aiResult, placeholder?.id, { allowSchedule: false });
+    const capabilityGap = maybeRegisterCapabilityGap(channelId, aiResult, `Resultado del comando: ${action.raw}`);
+    const responseResult =
+      capabilityGap && aiResult?.request && typeof aiResult.request === "object"
+        ? { ...aiResult, request: null }
+        : aiResult;
+    const { payload, memoryText, pending: pendingItem } = prepareResponse(
+      channelId,
+      responseResult,
+      placeholder?.id,
+      { allowSchedule: false },
+    );
+    if (capabilityGap) {
+      payload.embeds = [
+        ...(payload.embeds || []),
+        capabilityRequestReceipt(capabilityGap.entry, capabilityGap.created),
+      ];
+    }
     if (placeholder) {
       await placeholder.edit(withMention(payload));
     } else {
       const sent = await channel.send(withMention(payload)).catch(() => null);
       if (sent && pendingItem) pendingItem.messageId = sent.id;
     }
-    remember(channelId, "assistant", memoryText);
+    remember(
+      channelId,
+      "assistant",
+      memoryText +
+        (capabilityGap
+          ? `\n\nPetición de capacidad registrada: ${capabilityGap.entry.id} — ${capabilityGap.entry.capability}`
+          : ""),
+    );
   } catch (error) {
     console.error("[bot] follow-up AI error", error?.message || error);
     logActivity("error", "error", "Error pidiendo explicación a la IA", { error: redact(error?.message || error) });
@@ -1302,6 +1550,7 @@ async function handleAdminMessage(message) {
       schedule: item.schedule || null,
       reminder: item.reminder || null,
       deleteSchedule: item.deleteSchedule || null,
+      capabilityUpdate: item.capabilityUpdate || null,
       forget: Boolean(item.forget),
     });
     const running = await message.reply(mentionText(`⚙️ Confirmado. Ejecutando: ${describePending(item)}`)).catch(() => null);
@@ -1389,6 +1638,90 @@ async function handleAdminMessage(message) {
       (entry) => `• ${formatTimestamp(entry.at)} — \`${entry.type}\` (${entry.status}) — ${entry.summary}`,
     );
     await message.reply(mentionText(`**📋 Historial de la app (últimos ${entries.length})**\n${lines.join("\n")}`));
+    return;
+  }
+
+  const capabilityListCmd = text.match(/^(?:peticiones|solicitudes|capacidades)(?:\s+(\d{1,2}))?$/i);
+  if (capabilityListCmd) {
+    const list = readCapabilityRequests().sort(
+      (a, b) => (Number(b.lastSeenAt) || 0) - (Number(a.lastSeenAt) || 0),
+    );
+    if (!list.length) {
+      await message.reply(mentionText("No hay peticiones de capacidad registradas."));
+      return;
+    }
+    const limit = Math.min(20, Math.max(1, Number(capabilityListCmd[1]) || 15));
+    const lines = list
+      .slice(0, limit)
+      .map(
+        (entry) =>
+          `• \`${entry.id}\` [${capabilityStatusLabel(entry.status)}] (${Number(entry.count) || 1}x) — ${entry.capability}`,
+      );
+    await message.reply(
+      mentionText(`**📝 Peticiones de capacidad (${list.length})**\n${lines.join("\n")}\n\nUsa \`peticion <id>\` para ver el detalle.`),
+    );
+    return;
+  }
+
+  const capabilityShowCmd = text.match(/^(?:peticion|solicitud)\s+#?(\w+)$/i);
+  if (capabilityShowCmd) {
+    const entry = readCapabilityRequests().find(
+      (item) => item.id.toLowerCase() === capabilityShowCmd[1].toLowerCase(),
+    );
+    if (!entry) {
+      await message.reply(mentionText(`No encontré la petición \`${capabilityShowCmd[1]}\`.`));
+      return;
+    }
+    const lines = [
+      `• **Capacidad:** ${entry.capability}`,
+      `• **Estado:** ${capabilityStatusLabel(entry.status)}`,
+      `• **Veces pedida:** ${Number(entry.count) || 1}`,
+      `• **Primera vez:** ${formatTimestamp(entry.createdAt)}`,
+      `• **Última vez:** ${formatTimestamp(entry.lastSeenAt)}`,
+      entry.userRequest ? `• **Petición:** ${String(entry.userRequest).slice(0, 500)}` : "",
+      entry.details ? `• **Detalle:** ${String(entry.details).slice(0, 600)}` : "",
+    ].filter(Boolean);
+    await message.reply(mentionText(`**📝 Petición \`${entry.id}\`**\n${lines.join("\n")}`));
+    return;
+  }
+
+  let capabilityStatusTarget = "";
+  let capabilityStatusNext = "";
+  const directStatus = text.match(/^(descartar|aceptar|implementar)\s+(?:la\s+)?(?:peticion|solicitud)\s+#?(\w+)$/i);
+  if (directStatus) {
+    const verb = directStatus[1].toLowerCase();
+    capabilityStatusTarget = directStatus[2];
+    capabilityStatusNext = verb === "descartar" ? "descartada" : verb === "aceptar" ? "aceptada" : "implementada";
+  } else {
+    const markStatus = text.match(
+      /^marcar\s+(?:la\s+)?(?:peticion|solicitud)\s+#?(\w+)\s+(?:como\s+)?(descartada|aceptada|implementada)$/i,
+    );
+    if (markStatus) {
+      capabilityStatusTarget = markStatus[1];
+      capabilityStatusNext = markStatus[2].toLowerCase();
+    }
+  }
+  if (capabilityStatusTarget) {
+    const entry = readCapabilityRequests().find(
+      (item) => item.id.toLowerCase() === capabilityStatusTarget.toLowerCase(),
+    );
+    if (!entry) {
+      await message.reply(mentionText(`No encontré la petición \`${capabilityStatusTarget}\`.`));
+      return;
+    }
+    await requestConfirmation(
+      message,
+      `📝 **Confirmación requerida por la app**\n¿Marcar la petición \`${entry.id}\` como **${capabilityStatusLabel(
+        capabilityStatusNext,
+      )}**?\n\n${entry.capability}`,
+      {
+        capabilityUpdate: {
+          id: entry.id,
+          status: capabilityStatusNext,
+          capability: entry.capability,
+        },
+      },
+    );
     return;
   }
 
@@ -1527,10 +1860,25 @@ async function handleAdminMessage(message) {
   try {
     const initialResult = await askAI(message.channelId, text, progress);
     const { result, queryLog } = await resolveAIQueries(message.channelId, initialResult, progress, 2);
-    const { payload, memoryText, pending: pendingItem } = prepareResponse(message.channelId, result, placeholder?.id);
+    const capabilityGap = maybeRegisterCapabilityGap(message.channelId, result, text);
+    const responseResult =
+      capabilityGap && result?.request && typeof result.request === "object"
+        ? { ...result, request: null }
+        : result;
+    const { payload, memoryText, pending: pendingItem } = prepareResponse(
+      message.channelId,
+      responseResult,
+      placeholder?.id,
+    );
     if (queryLog.length) {
       const queryReceipt = queryReceiptFromResults(queryLog);
       if (queryReceipt) payload.embeds = [...(payload.embeds || []), queryReceipt];
+    }
+    if (capabilityGap) {
+      payload.embeds = [
+        ...(payload.embeds || []),
+        capabilityRequestReceipt(capabilityGap.entry, capabilityGap.created),
+      ];
     }
     if (placeholder) {
       await placeholder.edit(withMention(payload));
@@ -1541,7 +1889,10 @@ async function handleAdminMessage(message) {
     const queryMemory = queryLog.length
       ? `\n\nConsultas de la app: ${queryLog.map((entry) => querySummaryLine(entry.request, entry.result)).join("; ")}`
       : "";
-    remember(message.channelId, "assistant", memoryText + queryMemory);
+    const capabilityMemory = capabilityGap
+      ? `\n\nPetición de capacidad registrada: ${capabilityGap.entry.id} — ${capabilityGap.entry.capability}`
+      : "";
+    remember(message.channelId, "assistant", memoryText + queryMemory + capabilityMemory);
   } catch (error) {
     console.error("[bot] AI error", error?.message || error);
     logActivity("error", "error", "Error consultando la IA", { error: redact(error?.message || error) });
@@ -1801,6 +2152,7 @@ client.on("interactionCreate", async (interaction) => {
       schedule: item.schedule || null,
       reminder: item.reminder || null,
       deleteSchedule: item.deleteSchedule || null,
+      capabilityUpdate: item.capabilityUpdate || null,
       forget: Boolean(item.forget),
     });
     await interaction
