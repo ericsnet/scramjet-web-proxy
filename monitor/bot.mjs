@@ -3,6 +3,7 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, Partials } from "discord.js";
 import { getAllMetrics, queryUserData, runCommand } from "./metrics.mjs";
+import { isAudioAttachment, transcribeDiscordAudio } from "./voice.mjs";
 
 function loadEnvFile(file) {
   try {
@@ -1639,8 +1640,8 @@ Explica al admin qué significa este resultado en español, claro y breve. Si el
   }
 }
 
-async function handleAdminMessage(message) {
-  const text = message.content.trim();
+async function handleAdminMessage(message, inputText = null) {
+  const text = String(inputText === null ? message.content || "" : inputText).trim();
   if (!text) return;
 
   if (/^confirmo$/i.test(text)) {
@@ -2058,12 +2059,52 @@ async function handleAdminMessage(message) {
   }
 }
 
+async function handleAdminVoiceMessage(message, attachment) {
+  const status = await message.reply(mentionText("🎙️ Audio recibido. Transcribiendo…")).catch(() => null);
+  try {
+    logActivity("audio", "recibido", `Audio del admin (${Number(attachment.size || 0)} bytes)`, {
+      filename: String(attachment.name || "").slice(0, 100),
+      contentType: String(attachment.contentType || "").slice(0, 80),
+      size: Number(attachment.size || 0),
+    });
+    const transcript = await transcribeDiscordAudio(attachment);
+    if (!transcript) {
+      const content = mentionText("🎙️ No he podido entender el audio. Prueba a hablar más cerca del micrófono o con menos ruido.");
+      if (status) await status.edit({ content }).catch(() => {});
+      else await message.reply(content).catch(() => {});
+      return;
+    }
+    logActivity("audio", "transcrito", `Audio transcrito (${transcript.length} caracteres)`, {
+      characters: transcript.length,
+    });
+    if (status) {
+      await status
+        .edit(mentionText(`🎙️ **Audio transcrito:**\n${transcript.slice(0, 1500)}`))
+        .catch(() => {});
+    }
+    const prefix = String(message.content || "").trim();
+    await handleAdminMessage(message, prefix ? `${prefix}\n${transcript}` : transcript);
+  } catch (error) {
+    console.error("[bot] voice error", error?.message || error);
+    const clean = redact(error?.message || error);
+    logActivity("error", "error", "Error transcribiendo audio", { error: clean });
+    const content = mentionText(`No he podido transcribir el audio: ${clean}`);
+    if (status) await status.edit({ content }).catch(() => {});
+    else await message.reply(content).catch(() => {});
+  }
+}
+
 client.on("messageCreate", async (message) => {
   try {
     if (message.author.bot) return;
     if (message.channelId !== CHANNEL_ID) return;
     if (message.author.id !== ADMIN_ID) return;
-    console.log(`[bot] mensaje de admin: ${String(message.content || "").slice(0, 120)}`);
+    const attachment = [...message.attachments.values()].find(isAudioAttachment);
+    console.log(`[bot] mensaje de admin: ${attachment ? "[audio]" : String(message.content || "").slice(0, 120)}`);
+    if (attachment) {
+      await handleAdminVoiceMessage(message, attachment);
+      return;
+    }
     await handleAdminMessage(message);
   } catch (error) {
     console.error("[bot] message error", error);
