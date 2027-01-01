@@ -9684,7 +9684,7 @@ export function shopAdminPage({ user, products = [], purchases = [], users = [],
   <td>${esc(purchase.status)}</td>
   <td>${esc(purchase.createdAt)}</td>
 </tr>`).join("");
-	const body = `
+	let body = `
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
 <div class="card">
