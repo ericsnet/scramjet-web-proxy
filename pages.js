@@ -9055,6 +9055,356 @@ export function minecraftPage({ user } = {}) {
 	return shell("Minecraft · Administración", body, { user, topbar: topbar(user), wide: true });
 }
 
+function shopPlanFeatureKeys(product) {
+	if (!product) return [];
+	const out = [];
+	const add = (value) => {
+		for (const part of String(value ?? "").split(/[,;]+/)) {
+			const key = part.trim().slice(0, 60);
+			if (key && !out.includes(key)) out.push(key);
+		}
+	};
+	if (Array.isArray(product.featureKeys)) product.featureKeys.forEach(add);
+	if (product.featureKey) add(product.featureKey);
+	return out;
+}
+
+function shopPlanKey(keys) {
+	return [...keys].sort().join("+");
+}
+
+function shopPlanBaseTitle(product) {
+	const title = String(product?.title || "").trim();
+	return title.replace(/\s*[—–-]\s*\d+\s*mes(?:es)?\s*$/i, "").trim() || title || "Plan";
+}
+
+function shopPlanPrice(value) {
+	const n = Number(value) || 0;
+	if (n === 0) return "Gratis";
+	return Number.isInteger(n) ? `${n} €` : `${n.toFixed(2).replace(".", ",")} €`;
+}
+
+function shopPlanDate(value) {
+	if (!value) return "";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return "";
+	try {
+		return new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(date);
+	} catch {
+		return "";
+	}
+}
+
+function shopPlanActiveInfo(keys, featureStatus) {
+	const status = featureStatus && typeof featureStatus === "object" ? featureStatus : {};
+	if (!keys.length) return null;
+	let active = true;
+	let expires = null;
+	for (const key of keys) {
+		const item = status[key];
+		if (!item?.active) {
+			active = false;
+			break;
+		}
+		if (item.expiresAt) {
+			const ms = new Date(item.expiresAt).getTime();
+			if (Number.isFinite(ms) && (!expires || ms < expires)) expires = ms;
+		}
+	}
+	if (!active) return null;
+	return { expiresAt: expires ? new Date(expires).toISOString() : null };
+}
+
+function shopPlanContent(keys) {
+	const hasNoAds = keys.includes("no_ads");
+	const hasLive = keys.includes("live_tv");
+	if (hasNoAds && hasLive) {
+		return {
+			tagline: "Todo ProxyHD en un solo plan",
+			features: [
+				"Incluye Sin anuncios: Online 2 y Online 3 desbloqueados",
+				"Incluye Directo: TV española en directo",
+				"Descargas de películas, series y ánime",
+				"Sin anuncios ni ventanas emergentes",
+			],
+			icon: "sparkles",
+		};
+	}
+	if (hasNoAds) {
+		return {
+			tagline: "Reproducción limpia y proveedores premium",
+			features: [
+				"Desbloquea Online 2 y Online 3",
+				"Sin anuncios ni ventanas emergentes",
+				"Descargas de películas, series y ánime",
+				"Online 1 disponible siempre",
+			],
+			icon: "play",
+		};
+	}
+	if (hasLive) {
+		return {
+			tagline: "TV española en directo",
+			features: [
+				"Canales españoles de todas las categorías",
+				"Favoritos, último canal y zapping",
+				"Guía de programación (EPG) cuando está disponible",
+				"Selector de calidad y pantalla completa",
+			],
+			icon: "tv",
+		};
+	}
+	return {
+		tagline: "Suscripción ProxyHD",
+		features: ["Acceso al plan durante el periodo contratado"],
+		icon: "play",
+	};
+}
+
+function shopPlanIcon(name) {
+	if (name === "tv") {
+		return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg>';
+	}
+	if (name === "sparkles") {
+		return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8ZM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8ZM5 15l.6 1.4L7 17l-1.4.6L5 19l-.6-1.4L3 17l1.4-.6Z"/></svg>';
+	}
+	return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14l11-7Z"/></svg>';
+}
+
+function shopPlanCheck() {
+	return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>';
+}
+
+function shopPlanGroups(products = []) {
+	const groups = new Map();
+	for (const product of products) {
+		if (!product || product.category !== "peliculas") continue;
+		if (Number(product.subscriptionMonths) <= 0) continue;
+		const keys = shopPlanFeatureKeys(product);
+		if (!keys.length) continue;
+		const groupKey = shopPlanKey(keys);
+		if (!groups.has(groupKey)) {
+			groups.set(groupKey, { key: groupKey, keys, name: shopPlanBaseTitle(product), products: [] });
+		}
+		groups.get(groupKey).products.push(product);
+	}
+	const order = ["no_ads", "live_tv", "live_tv+no_ads"];
+	return [...groups.values()]
+		.map((group) => {
+			group.products.sort((a, b) => Number(a.subscriptionMonths) - Number(b.subscriptionMonths) || Number(a.price) - Number(b.price));
+			group.name = shopPlanBaseTitle(group.products[0]);
+			const content = shopPlanContent(group.keys);
+			return { ...group, ...content };
+		})
+		.sort((a, b) => {
+			const ai = order.indexOf(a.key);
+			const bi = order.indexOf(b.key);
+			if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+			return a.name.localeCompare(b.name, "es");
+		});
+}
+
+function shopPlanSavings(group, allGroups) {
+	const months = Number(group.products[0]?.subscriptionMonths) || 1;
+	if (group.keys.length < 2) return 0;
+	let total = 0;
+	for (const key of group.keys) {
+		const single = allGroups.find((item) => item.key === key);
+		const variant = single?.products.find((item) => Number(item.subscriptionMonths) === months);
+		if (!variant) return 0;
+		total += Number(variant.price) || 0;
+	}
+	return Math.max(0, total - (Number(group.products[0]?.price) || 0));
+}
+
+export function shopPlansPage({
+	user,
+	products = [],
+	featureStatus = {},
+	notice = "",
+	error = "",
+} = {}) {
+	const groups = shopPlanGroups(products);
+	const allGroups = groups.slice();
+	const cards = groups.map((group) => {
+		const byMonths = new Map(group.products.map((product) => [Number(product.subscriptionMonths), product]));
+		const first = group.products[0];
+		const last = group.products[group.products.length - 1];
+		const hasBoth = byMonths.has(1) && byMonths.has(6);
+		const featured = group.keys.includes("no_ads") && group.keys.includes("live_tv");
+		const active = shopPlanActiveInfo(group.keys, featureStatus);
+		const activeLabel = active ? (active.expiresAt ? `Activa hasta ${shopPlanDate(active.expiresAt)}` : "Activa") : "";
+		const ctaLabel = active ? "Renovar" : "Suscribirse";
+		const savings1 = shopPlanSavings({ ...group, products: byMonths.has(1) ? [byMonths.get(1)] : [] }, allGroups);
+		const savings6 = shopPlanSavings({ ...group, products: byMonths.has(6) ? [byMonths.get(6)] : [] }, allGroups);
+		const priceBlock = (product) => {
+			const months = Number(product.subscriptionMonths) || 1;
+			const price = Number(product.price) || 0;
+			const perMonth = months > 1 ? (price / months).toFixed(2).replace(".", ",") : "";
+			return `<span class="plan-price-${months}"><strong>${esc(shopPlanPrice(price))}</strong><small>/ ${months === 1 ? "mes" : `${months} meses`}</small>${perMonth ? `<em>${esc(perMonth)} €/mes</em>` : ""}</span>`;
+		};
+		const ctaLink = (product) => {
+			if (!product) return "";
+			const token = product.token || product.id;
+			return `<a class="plan-cta plan-cta-${Number(product.subscriptionMonths) || 1}${featured ? " is-featured" : ""}" href="/shop/peliculas/${encodeURIComponent(token)}">${esc(ctaLabel)}</a>`;
+		};
+		const priceHtml = [byMonths.get(1), byMonths.get(6)].filter(Boolean).map(priceBlock).join("");
+		const ctaHtml = [byMonths.get(1), byMonths.get(6)].filter(Boolean).map(ctaLink).join("");
+		const saveHtml = hasBoth
+			? `${savings1 > 0 ? `<span class="plan-save plan-save-1">Ahorra ${esc(shopPlanPrice(savings1))}</span>` : ""}${savings6 > 0 ? `<span class="plan-save plan-save-6">Ahorra ${esc(shopPlanPrice(savings6))}</span>` : ""}`
+			: "";
+		return `<article class="plan-card${featured ? " is-featured" : ""}">
+  <div class="plan-card-head">
+    <div class="plan-card-top">
+      <span class="plan-icon">${shopPlanIcon(group.icon)}</span>
+      ${featured ? '<span class="plan-badge">Recomendado</span>' : ""}
+      ${active ? `<span class="plan-active">${esc(activeLabel)}</span>` : ""}
+    </div>
+    <h2>${esc(group.name)}</h2>
+    <p class="plan-tagline">${esc(group.tagline)}</p>
+  </div>
+  <div class="plan-pricing">
+    <div class="plan-price">${priceHtml || `<strong>${esc(shopPlanPrice(first?.price))}</strong>`}</div>
+    <div class="plan-save-wrap">${saveHtml}</div>
+  </div>
+  <ul class="plan-features">
+    ${group.features.map((feature) => `<li><span class="plan-check">${shopPlanCheck()}</span><span>${esc(feature)}</span></li>`).join("")}
+  </ul>
+  <div class="plan-card-foot">
+    ${ctaHtml || `<a class="plan-cta${featured ? " is-featured" : ""}" href="/shop/peliculas/${encodeURIComponent(first?.token || first?.id || "")}">${esc(ctaLabel)}</a>`}
+    <p class="plan-renew">Renovación manual · el tiempo se acumula</p>
+  </div>
+</article>`;
+	}).join("");
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="plans-page" data-plans data-billing="1">
+  <header class="plans-hero">
+    <div class="plans-hero-copy">
+      <p class="plans-kicker">Suscripciones · ProxyHD</p>
+      <h1>Elige tu plan</h1>
+      <p class="plans-sub">Películas, series, ánime y TV en directo. Sin pagos automáticos: pagas y el responsable activa tu suscripción por chat.</p>
+    </div>
+    <div class="plans-billing" role="group" aria-label="Duración de la suscripción">
+      <button type="button" class="is-active" data-billing-btn="1" aria-pressed="true">1 mes</button>
+      <button type="button" data-billing-btn="6" aria-pressed="false">6 meses <span>Ahorra más</span></button>
+    </div>
+  </header>
+  ${cards ? `<div class="plans-grid">${cards}</div>` : '<div class="card"><p class="muted">No hay planes disponibles.</p></div>'}
+  <p class="plans-footnote">El pago y la entrega se gestionan por chat con el responsable (<strong>${esc(products[0]?.seller || "eric")}</strong>). La renovación es manual y, si compras antes de que caduque, el tiempo se suma.</p>
+</div>
+<script>
+(() => {
+  const root = document.querySelector("[data-plans]");
+  if (!root) return;
+  const buttons = [...root.querySelectorAll("[data-billing-btn]")];
+  const setBilling = (value) => {
+    root.dataset.billing = value;
+    for (const button of buttons) {
+      const on = button.dataset.billingBtn === value;
+      button.classList.toggle("is-active", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+  for (const button of buttons) {
+    button.addEventListener("click", () => setBilling(button.dataset.billingBtn));
+  }
+})();
+</script>`;
+	return shell("Planes · ProxyHD", body, { user, topbar: topbar(user), wide: true });
+}
+
+export function shopPlanPage({
+	user,
+	product = {},
+	products = [],
+	featureStatus = {},
+	notice = "",
+	error = "",
+} = {}) {
+	const keys = shopPlanFeatureKeys(product);
+	const groupKey = shopPlanKey(keys);
+	const allGroups = shopPlanGroups(products);
+	const group = allGroups.find((item) => item.key === groupKey) || {
+		key: groupKey,
+		keys,
+		name: shopPlanBaseTitle(product),
+		products: [product],
+		...shopPlanContent(keys),
+	};
+	const months = Number(product.subscriptionMonths) || 1;
+	const price = Number(product.price) || 0;
+	const savings = shopPlanSavings({ ...group, products: [product] }, allGroups);
+	const active = shopPlanActiveInfo(keys, featureStatus);
+	const activeLabel = active ? (active.expiresAt ? `Activa hasta ${shopPlanDate(active.expiresAt)}` : "Activa") : "";
+	const ctaLabel = active ? "Renovar suscripción" : "Suscribirse";
+	const alternatives = group.products
+		.map(
+			(item) =>
+				`<a class="plan-alt${item.id === product.id ? " is-current" : ""}" href="/shop/peliculas/${encodeURIComponent(item.token || item.id)}">${esc(Number(item.subscriptionMonths) === 1 ? "1 mes" : `${Number(item.subscriptionMonths)} meses`)} · ${esc(shopPlanPrice(item.price))}</a>`,
+		)
+		.join("");
+	const comments = Array.isArray(product.comments) ? product.comments : [];
+	const token = product.token || product.id;
+	const body = `
+${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
+${error ? `<p class="msg error">${esc(error)}</p>` : ""}
+<div class="plan-detail-page">
+  <p><a class="small" href="/shop/peliculas">← Volver a los planes</a></p>
+  <div class="plan-detail-grid">
+    <section class="plan-detail-card${group.keys.length > 1 ? " is-featured" : ""}">
+      <div class="plan-card-top">
+        <span class="plan-icon">${shopPlanIcon(group.icon)}</span>
+        <span class="plan-badge">Suscripción</span>
+        ${active ? `<span class="plan-active">${esc(activeLabel)}</span>` : ""}
+      </div>
+      <p class="plans-kicker">Plan ProxyHD</p>
+      <h1>${esc(group.name)}</h1>
+      <p class="plan-detail-tagline">${esc(group.tagline)}</p>
+      <div class="plan-detail-price">
+        <strong>${esc(shopPlanPrice(price))}</strong>
+        <span>/ ${months === 1 ? "mes" : `${months} meses`}</span>
+        ${savings > 0 ? `<em>Ahorra ${esc(shopPlanPrice(savings))} frente a los planes separados</em>` : ""}
+      </div>
+      <ul class="plan-features">
+        ${group.features.map((feature) => `<li><span class="plan-check">${shopPlanCheck()}</span><span>${esc(feature)}</span></li>`).join("")}
+      </ul>
+      <div class="plan-detail-alternatives">
+        <span>Duración:</span>
+        ${alternatives}
+      </div>
+      <form method="post" action="/api/shop/buy" class="plan-detail-form">
+        <input type="hidden" name="productId" value="${esc(product.id)}">
+        <button class="primary" type="submit">${esc(ctaLabel)}</button>
+      </form>
+      <p class="plan-renew">Renovación manual · si compras antes de caducar, el tiempo se suma</p>
+    </section>
+    <aside class="plan-detail-side">
+      <section class="plan-detail-info">
+        <h2>Detalles del plan</h2>
+        <p class="plan-detail-desc">${esc(product.description || "").replaceAll("\n", "<br>")}</p>
+        <div class="plan-detail-meta">
+          <div><span>Duración</span><strong>${months === 1 ? "1 mes" : `${months} meses`}</strong></div>
+          <div><span>Precio</span><strong>${esc(shopPlanPrice(price))}</strong></div>
+          <div><span>Responsable</span><strong>${esc(product.seller || "eric")}</strong></div>
+        </div>
+        <p class="plan-detail-note">El pago y la entrega se gestionan por chat con el responsable. La suscripción se activa al confirmar el pago y no se renueva automáticamente.</p>
+      </section>
+    </aside>
+  </div>
+  <section class="card plan-comments">
+    <h2>Comentarios</h2>
+    ${comments.length ? comments.map((comment) => `<p><strong>${esc(comment.username)}</strong>: ${esc(comment.text)}</p>`).join("") : '<p class="muted">Sin comentarios todavía.</p>'}
+    <form method="post" action="/api/shop/products/${esc(product.id)}/comments">
+      <textarea name="text" rows="2" placeholder="Escribe un comentario público"></textarea>
+      <button class="small" type="submit">Comentar</button>
+    </form>
+  </section>
+</div>`;
+	return shell(`${esc(group.name)} · Suscripción · ProxyHD`, body, { user, topbar: topbar(user), wide: true });
+}
+
 export function shopPage({
 	user,
 	products = [],

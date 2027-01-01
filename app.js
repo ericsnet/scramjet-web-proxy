@@ -126,6 +126,8 @@ import {
 	trafficPage,
 	monitorPage,
 	shopPage,
+	shopPlansPage,
+	shopPlanPage,
 	shopProductPage,
 	shopAdminPage,
 	shopManagePage,
@@ -463,6 +465,7 @@ import {
 } from "./shop.js";
 import {
 	hasFeature,
+	featureExpiresAt,
 	grantFeature,
 	revokeFeature,
 	requestTrial,
@@ -10167,39 +10170,48 @@ app.get("/shop/p/:token", requireAuth, requireCapability("shop.buy", "No tienes 
 	res.type("html").send(shopProductPage({ user: req.user, product, notice: req.query.ok === "comment" ? "Comentario publicado." : "", error: req.query.error === "empty" ? "Escribe un comentario." : "" }));
 });
 
+function subscriptionFeatureStatus(user) {
+	const username = user?.username || "";
+	return {
+		no_ads: {
+			active: hasFeature(username, "no_ads"),
+			expiresAt: featureExpiresAt(username, "no_ads"),
+		},
+		live_tv: {
+			active: hasFeature(username, "live_tv"),
+			expiresAt: featureExpiresAt(username, "live_tv"),
+		},
+	};
+}
+
 app.get("/shop/peliculas", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
 	const settings = getSettings();
 	if (settings.shopEnabled === false) return res.redirect(303, "/");
 	const products = listProducts().filter((product) => product.category === "peliculas");
 	res.set("Cache-Control", "no-store");
 	res.type("html").send(
-		shopPage({
+		shopPlansPage({
 			user: req.user,
 			products,
-			purchases: listPurchases(req.user.username),
-			heading: "Películas",
-			subtitle: "Planes de Sin anuncios (proveedores Online 2 y Online 3, más descargas), Directo (TV en directo) y el plan combinado con descuento.",
-			productBase: "/shop/peliculas",
-			showManage: false,
+			featureStatus: subscriptionFeatureStatus(req.user),
+			notice: req.query.ok === "comment" ? "Comentario publicado." : "",
+			error: req.query.error === "empty" ? "Escribe un comentario." : "",
 		}),
 	);
 });
 
 app.get("/shop/peliculas/:token", requireAuth, requireCapability("shop.buy", "No tienes permiso para usar la tienda."), (req, res) => {
+	const products = listProducts().filter((product) => product.category === "peliculas");
 	const product = getProductByToken(req.params.token);
-	if (!product || product.active === false || product.category !== "peliculas") {
-		return res.status(404).type("html").send(errorPage({ status: 404, title: "Producto no encontrado", message: "Ese producto no existe o no está disponible.", user: req.user }));
+	if (!product || product.active === false || product.category !== "peliculas" || Number(product.subscriptionMonths) <= 0) {
+		return res.status(404).type("html").send(errorPage({ status: 404, title: "Plan no encontrado", message: "Ese plan no existe o no está disponible.", user: req.user }));
 	}
-	const movieSlug = String(req.query.movie || "").trim().slice(0, 160);
-	const movieTitle = String(req.query.title || "").trim().slice(0, 200);
 	res.set("Cache-Control", "no-store");
-	res.type("html").send(shopProductPage({
+	res.type("html").send(shopPlanPage({
 		user: req.user,
 		product,
-		backHref: "/shop/peliculas",
-		backLabel: "← Volver a películas",
-		movieSlug: product.movieIndividual ? movieSlug : "",
-		movieTitle: product.movieIndividual ? movieTitle : "",
+		products,
+		featureStatus: subscriptionFeatureStatus(req.user),
 		notice: req.query.ok === "comment" ? "Comentario publicado." : "",
 		error: req.query.error === "empty" ? "Escribe un comentario." : "",
 	}));
