@@ -10178,7 +10178,7 @@ app.get("/shop/peliculas", requireAuth, requireCapability("shop.buy", "No tienes
 			products,
 			purchases: listPurchases(req.user.username),
 			heading: "Películas",
-			subtitle: "Descarga o guarda películas en el servidor. Elige un plan o compra una película individual.",
+			subtitle: "Planes de Sin anuncios (proveedores Online 2 y Online 3, más descargas), Directo (TV en directo) y el plan combinado con descuento.",
 			productBase: "/shop/peliculas",
 			showManage: false,
 		}),

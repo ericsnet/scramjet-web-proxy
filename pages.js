@@ -9186,10 +9186,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="service">Servicio personalizado</option>
       ${isCreator ? '<option value="feature">Función activable</option>' : ""}
     </select>
-    ${isCreator ? `<label>Clave de función (solo si es función)</label>
-    <input name="featureKey" placeholder="terbium" list="shop-feature-keys">
+    ${isCreator ? `<label>Clave(s) de función (separadas por comas si son varias)</label>
+    <input name="featureKey" placeholder="no_ads,live_tv" list="shop-feature-keys">
     <datalist id="shop-feature-keys">
-      ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
+      ${[...new Set(products.flatMap((product) => [...(Array.isArray(product.featureKeys) ? product.featureKeys : []), product.featureKey]).map((key) => String(key || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
     </datalist>` : ""}
     ${isCreator ? `<label>Meses de suscripción (0 = permanente)</label>
     <input name="subscriptionMonths" type="number" min="0" step="1" value="0">` : ""}
@@ -9337,10 +9337,10 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       <option value="service">Servicio personalizado</option>
       <option value="feature">Función activable</option>
     </select>
-    <label>Clave de función (solo si es función)</label>
-    <input name="featureKey" placeholder="terbium" list="admin-feature-keys">
+    <label>Clave(s) de función (separadas por comas si son varias)</label>
+    <input name="featureKey" placeholder="no_ads,live_tv" list="admin-feature-keys">
     <datalist id="admin-feature-keys">
-      ${[...new Set(products.map((product) => String(product.featureKey || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
+      ${[...new Set(products.flatMap((product) => [...(Array.isArray(product.featureKeys) ? product.featureKeys : []), product.featureKey]).map((key) => String(key || "").trim()).filter(Boolean))].map((key) => `<option value="${esc(key)}"></option>`).join("")}
     </datalist>
     <label>Meses de suscripción (0 = permanente)</label>
     <input name="subscriptionMonths" type="number" min="0" step="1" value="0">

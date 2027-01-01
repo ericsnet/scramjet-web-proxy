@@ -62,6 +62,33 @@ function clean(value, max = 200) {
 	return String(value ?? "").trim().slice(0, max);
 }
 
+function parseFeatureKeys(value) {
+	const values = Array.isArray(value) ? value : [value];
+	const out = [];
+	for (const item of values) {
+		for (const part of String(item ?? "").split(/[,;]+/)) {
+			const key = clean(part, 60);
+			if (key && !out.includes(key)) out.push(key);
+		}
+	}
+	return out;
+}
+
+export function productFeatureKeys(product) {
+	if (!product) return [];
+	const out = [];
+	if (Array.isArray(product.featureKeys)) out.push(...parseFeatureKeys(product.featureKeys));
+	if (product.featureKey) out.push(...parseFeatureKeys(product.featureKey));
+	return [...new Set(out)];
+}
+
+function featureKeysForPurchase(purchase, product) {
+	const keys = productFeatureKeys(product);
+	if (keys.length) return keys;
+	if (Array.isArray(purchase?.featureKeys)) return parseFeatureKeys(purchase.featureKeys);
+	return [];
+}
+
 function safeFileName(name) {
 	return String(name || "archivo")
 		.replace(/[^\w.\- ()]/g, "")
@@ -121,11 +148,11 @@ export function createProduct(input = {}, file = null, image = null) {
 	const price = Math.max(0, Number(input.price) || 0);
 	const description = clean(input.description, 2000);
 	const category = clean(input.category, 60) || "general";
-	let featureKey = clean(input.featureKey, 60);
+	let featureKeys = parseFeatureKeys([input.featureKeys, input.featureKey].filter(Boolean));
 	const creator = getUser(createdBy);
 	const isCreator = creator?.role === "creator" || (Array.isArray(creator?.roles) && creator.roles.includes("creator")) || creator?.role === "admin";
 	if (!isCreator) {
-		featureKey = "";
+		featureKeys = [];
 		if (input.type === "feature") input.type = "service";
 	}
 	const now = new Date().toISOString();
@@ -188,7 +215,8 @@ export function createProduct(input = {}, file = null, image = null) {
 		description,
 		price,
 		category,
-		featureKey,
+		featureKey: featureKeys[0] || "",
+		featureKeys,
 		subscriptionMonths: Math.max(0, Math.floor(Number(input.subscriptionMonths) || 0)),
 		movieIndividual: Boolean(input.movieIndividual),
 		type,
@@ -220,7 +248,11 @@ export function updateProduct(id, patch = {}) {
 	if (patch.description !== undefined) product.description = clean(patch.description, 2000);
 	if (patch.price !== undefined) product.price = Math.max(0, Number(patch.price) || 0);
 	if (patch.category !== undefined) product.category = clean(patch.category, 60) || "general";
-	if (patch.featureKey !== undefined) product.featureKey = clean(patch.featureKey, 60);
+	if (patch.featureKey !== undefined || patch.featureKeys !== undefined) {
+		const keys = parseFeatureKeys([patch.featureKeys, patch.featureKey].filter(Boolean));
+		product.featureKey = keys[0] || "";
+		product.featureKeys = keys;
+	}
 	if (patch.subscriptionMonths !== undefined) {
 		product.subscriptionMonths = Math.max(0, Math.floor(Number(patch.subscriptionMonths) || 0));
 	}
@@ -294,6 +326,7 @@ export function createPurchase(productId, buyer, metadata = {}) {
 		deliveredAt: null,
 		downloadToken: null,
 		deliveryMessage: "",
+		featureKeys: productFeatureKeys(product),
 		movieSlug: clean(metadata.movieSlug || "", 160),
 		movieTitle: clean(metadata.movieTitle || "", 200),
 	};
@@ -329,20 +362,23 @@ export function cancelPurchase(purchaseId, actor) {
 	const isSeller = actorName === String(purchase.seller || "").toLowerCase();
 	if (!isBuyer && !isSeller) return { error: "forbidden" };
 	const product = getProduct(purchase.productId);
-	const featureKey = product?.featureKey;
+	const featureKeys = featureKeysForPurchase(purchase, product);
 	purchasesDb.purchases = purchasesDb.purchases.filter((item) => item.id !== purchase.id);
 	for (const [token, entry] of Object.entries(downloadsDb.downloads)) {
 		if (entry.purchaseId === purchase.id) delete downloadsDb.downloads[token];
 	}
 	savePurchases();
 	saveDownloads();
-	if (featureKey && (purchase.status === "delivered" || purchase.featureGranted)) {
-		const stillHas = purchasesDb.purchases.some((item) => {
-			if (item.buyer !== purchase.buyer || item.status !== "delivered") return false;
-			const other = getProduct(item.productId);
-			return other?.featureKey === featureKey;
-		});
-		if (!stillHas) revokeFeature(purchase.buyer, featureKey, actor);
+	if (featureKeys.length && (purchase.status === "delivered" || purchase.featureGranted)) {
+		for (const featureKey of featureKeys) {
+			const stillHas = purchasesDb.purchases.some((item) => {
+				if (item.buyer !== purchase.buyer) return false;
+				if (item.status !== "delivered" && !item.featureGranted) return false;
+				const other = getProduct(item.productId);
+				return featureKeysForPurchase(item, other).includes(featureKey);
+			});
+			if (!stillHas) revokeFeature(purchase.buyer, featureKey, actor);
+		}
 	}
 	revokeMoviePurchaseRightsIfUnused(purchase, actor);
 	return { ok: true, purchase: { ...purchase } };
@@ -394,21 +430,30 @@ function addNaturalMonths(date, months) {
 }
 
 function applyProductFeature(purchase, product, actor) {
-	if (!product?.featureKey) return;
-	const months = Math.max(0, Math.floor(Number(product.subscriptionMonths) || 0));
+	const keys = featureKeysForPurchase(purchase, product);
+	if (!keys.length || purchase.featureGranted) return;
+	const months = Math.max(0, Math.floor(Number(product?.subscriptionMonths) || 0));
 	if (months > 0) {
-		if (purchase.featureGranted) return;
-		const current = featureExpiresAt(purchase.buyer, product.featureKey);
-		const currentMs = current ? new Date(current).getTime() : 0;
-		const base = new Date(Math.max(Date.now(), Number.isFinite(currentMs) ? currentMs : 0));
-		const expiresAt = addNaturalMonths(base, months).toISOString();
-		grantFeature(purchase.buyer, product.featureKey, actor, expiresAt);
+		const now = Date.now();
+		let latest = null;
+		for (const key of keys) {
+			const current = featureExpiresAt(purchase.buyer, key);
+			const currentMs = current ? new Date(current).getTime() : 0;
+			const base = new Date(Math.max(now, Number.isFinite(currentMs) ? currentMs : 0));
+			const expiresAt = addNaturalMonths(base, months).toISOString();
+			grantFeature(purchase.buyer, key, actor, expiresAt);
+			latest = expiresAt;
+		}
 		purchase.featureGranted = true;
-		purchase.featureExpiresAt = expiresAt;
+		purchase.featureKeysGranted = keys;
+		purchase.featureExpiresAt = latest;
 		savePurchases();
 		return;
 	}
-	grantFeature(purchase.buyer, product.featureKey, actor);
+	for (const key of keys) grantFeature(purchase.buyer, key, actor);
+	purchase.featureGranted = true;
+	purchase.featureKeysGranted = keys;
+	savePurchases();
 }
 
 export function markPaid(purchaseId, actor) {
@@ -421,7 +466,9 @@ export function markPaid(purchaseId, actor) {
 	purchase.paidAt = new Date().toISOString();
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
-	if (featureProduct?.featureKey) applyProductFeature(purchase, featureProduct, actor);
+	if (featureKeysForPurchase(purchase, featureProduct).length) {
+		applyProductFeature(purchase, featureProduct, actor);
+	}
 	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase } };
 }
@@ -457,7 +504,9 @@ export function deliverPurchase(purchaseId, actor, message = "") {
 	purchase.deliveryMessage = deliveryMessage;
 	savePurchases();
 	const featureProduct = getProduct(purchase.productId);
-	if (featureProduct?.featureKey) applyProductFeature(purchase, featureProduct, actor);
+	if (featureKeysForPurchase(purchase, featureProduct).length) {
+		applyProductFeature(purchase, featureProduct, actor);
+	}
 	grantMoviePurchaseRights(purchase, actor);
 	return { purchase: { ...purchase }, downloadToken, deliveryMessage };
 }
