@@ -10494,6 +10494,9 @@ app.post("/api/admin/shop/products/:id/delete", requireAdmin, sameOrigin, (req, 
 
 app.post("/api/shop/products/:id/comments", requireAuth, requireCapability("shop.comment", "No tienes permiso para comentar productos."), sameOrigin, (req, res) => {
 	const product = getProduct(req.params.id);
+	if (product?.category === "peliculas") {
+		return res.redirect(303, "/shop/peliculas");
+	}
 	const result = addComment(req.params.id, req.user.username, req.body?.text);
 	const productBase = product?.category === "peliculas" ? "/shop/peliculas" : "/shop/p";
 	if (result.error) return res.redirect(303, product ? `${productBase}/${encodeURIComponent(productToken(product))}?error=empty` : "/shop");

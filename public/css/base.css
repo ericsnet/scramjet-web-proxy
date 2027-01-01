@@ -4027,10 +4027,6 @@ input[type="file"]:disabled::file-selector-button {
 	line-height: 1.55;
 }
 
-.plan-comments {
-	margin-top: 0;
-}
-
 @media (max-width: 900px) {
 	.plans-grid {
 		grid-template-columns: minmax(0, 1fr);

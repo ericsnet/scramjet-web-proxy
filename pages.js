@@ -9377,8 +9377,6 @@ export function shopPlanPage({
 				`<a class="plan-alt${item.id === product.id ? " is-current" : ""}" href="/shop/peliculas/${encodeURIComponent(item.token || item.id)}">${esc(Number(item.subscriptionMonths) === 1 ? "1 mes" : `${Number(item.subscriptionMonths)} meses`)} · ${esc(shopPlanPrice(item.price))}</a>`,
 		)
 		.join("");
-	const comments = Array.isArray(product.comments) ? product.comments : [];
-	const token = product.token || product.id;
 	const body = `
 ${notice ? `<p class="msg ok">${esc(notice)}</p>` : ""}
 ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
@@ -9425,14 +9423,6 @@ ${error ? `<p class="msg error">${esc(error)}</p>` : ""}
       </section>
     </aside>
   </div>
-  <section class="card plan-comments">
-    <h2>Comentarios</h2>
-    ${comments.length ? comments.map((comment) => `<p><strong>${esc(comment.username)}</strong>: ${esc(comment.text)}</p>`).join("") : '<p class="muted">Sin comentarios todavía.</p>'}
-    <form method="post" action="/api/shop/products/${esc(product.id)}/comments">
-      <textarea name="text" rows="2" placeholder="Escribe un comentario público"></textarea>
-      <button class="small" type="submit">Comentar</button>
-    </form>
-  </section>
 </div>`;
 	return shell(`${esc(group.name)} · Suscripción · ProxyHD`, body, { user, topbar: topbar(user), wide: true });
 }
