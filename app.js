@@ -10193,6 +10193,7 @@ app.get("/shop/peliculas", requireAuth, requireCapability("shop.buy", "No tienes
 		shopPlansPage({
 			user: req.user,
 			products,
+			purchases: listPurchases(req.user.username),
 			featureStatus: subscriptionFeatureStatus(req.user),
 			notice: req.query.ok === "comment" ? "Comentario publicado." : "",
 			error: req.query.error === "empty" ? "Escribe un comentario." : "",
@@ -10211,6 +10212,7 @@ app.get("/shop/peliculas/:token", requireAuth, requireCapability("shop.buy", "No
 		user: req.user,
 		product,
 		products,
+		purchases: listPurchases(req.user.username),
 		featureStatus: subscriptionFeatureStatus(req.user),
 		notice: req.query.ok === "comment" ? "Comentario publicado." : "",
 		error: req.query.error === "empty" ? "Escribe un comentario." : "",

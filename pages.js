@@ -9115,6 +9115,32 @@ function shopPlanActiveInfo(keys, featureStatus) {
 	return { expiresAt: expires ? new Date(expires).toISOString() : null };
 }
 
+function shopPlanPurchasedKeys(purchases = [], user, products = []) {
+	const buyer = String(user?.username || "").toLowerCase();
+	const byId = new Map(products.map((product) => [String(product.id), product]));
+	const out = new Set();
+	if (!buyer) return out;
+	for (const purchase of purchases) {
+		if (String(purchase?.buyer || "").toLowerCase() !== buyer) continue;
+		if (!(purchase.status === "delivered" || purchase.status === "paid" || purchase.featureGranted)) continue;
+		const product = byId.get(String(purchase.productId));
+		const keys = shopPlanFeatureKeys(product);
+		if (!keys.length) continue;
+		out.add(shopPlanKey(keys));
+	}
+	return out;
+}
+
+function shopPlanWasPurchased(group, purchasedKeys) {
+	if (!group?.keys?.length) return false;
+	if (purchasedKeys.has(group.key)) return true;
+	for (const purchasedKey of purchasedKeys) {
+		const keys = String(purchasedKey).split("+").filter(Boolean);
+		if (group.keys.every((key) => keys.includes(key))) return true;
+	}
+	return false;
+}
+
 function shopPlanContent(keys) {
 	const hasNoAds = keys.includes("no_ads");
 	const hasLive = keys.includes("live_tv");
@@ -9220,21 +9246,23 @@ function shopPlanSavings(group, allGroups) {
 export function shopPlansPage({
 	user,
 	products = [],
+	purchases = [],
 	featureStatus = {},
 	notice = "",
 	error = "",
 } = {}) {
 	const groups = shopPlanGroups(products);
 	const allGroups = groups.slice();
+	const purchasedKeys = shopPlanPurchasedKeys(purchases, user, products);
 	const cards = groups.map((group) => {
 		const byMonths = new Map(group.products.map((product) => [Number(product.subscriptionMonths), product]));
 		const first = group.products[0];
-		const last = group.products[group.products.length - 1];
 		const hasBoth = byMonths.has(1) && byMonths.has(6);
 		const featured = group.keys.includes("no_ads") && group.keys.includes("live_tv");
-		const active = shopPlanActiveInfo(group.keys, featureStatus);
+		const wasPurchased = shopPlanWasPurchased(group, purchasedKeys);
+		const active = wasPurchased ? shopPlanActiveInfo(group.keys, featureStatus) : null;
 		const activeLabel = active ? (active.expiresAt ? `Activa hasta ${shopPlanDate(active.expiresAt)}` : "Activa") : "";
-		const ctaLabel = active ? "Renovar" : "Suscribirse";
+		const ctaLabel = wasPurchased ? "Renovar" : "Suscribirse";
 		const savings1 = shopPlanSavings({ ...group, products: byMonths.has(1) ? [byMonths.get(1)] : [] }, allGroups);
 		const savings6 = shopPlanSavings({ ...group, products: byMonths.has(6) ? [byMonths.get(6)] : [] }, allGroups);
 		const priceBlock = (product) => {
@@ -9319,6 +9347,7 @@ export function shopPlanPage({
 	user,
 	product = {},
 	products = [],
+	purchases = [],
 	featureStatus = {},
 	notice = "",
 	error = "",
@@ -9336,9 +9365,12 @@ export function shopPlanPage({
 	const months = Number(product.subscriptionMonths) || 1;
 	const price = Number(product.price) || 0;
 	const savings = shopPlanSavings({ ...group, products: [product] }, allGroups);
-	const active = shopPlanActiveInfo(keys, featureStatus);
+	const purchaseSource = products.some((item) => String(item.id) === String(product.id)) ? products : [...products, product];
+	const purchasedKeys = shopPlanPurchasedKeys(purchases, user, purchaseSource);
+	const wasPurchased = shopPlanWasPurchased(group, purchasedKeys);
+	const active = wasPurchased ? shopPlanActiveInfo(keys, featureStatus) : null;
 	const activeLabel = active ? (active.expiresAt ? `Activa hasta ${shopPlanDate(active.expiresAt)}` : "Activa") : "";
-	const ctaLabel = active ? "Renovar suscripción" : "Suscribirse";
+	const ctaLabel = wasPurchased ? "Renovar suscripción" : "Suscribirse";
 	const alternatives = group.products
 		.map(
 			(item) =>
